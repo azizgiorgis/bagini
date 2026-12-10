@@ -1,0 +1,20 @@
+# Dependencies and generated builds
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.log
+*.tsbuildinfo
+
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+
+# Operating systems and editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
