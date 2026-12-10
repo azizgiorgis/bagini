@@ -69,7 +69,6 @@ impl TabState {
         let (position, size) = self.page_bounds(app)?;
         let navigation_app = app.clone();
         let navigation_tab_id = id.clone();
-        let popup_app = app.clone();
         let title_app = app.clone();
         let webview = native_window
             .add_child(
@@ -103,11 +102,12 @@ impl TabState {
                             state.tabs.update_title(&title_app, webview.label(), title);
                         }
                     })
-                    .on_new_window(move |url, _| {
+                    .on_new_window(|url, _| {
                         if matches!(url.scheme(), "http" | "https") {
-                            let _ = popup_app.emit_to("main", "open-link-new-tab", url.as_str());
+                            NewWindowResponse::Allow
+                        } else {
+                            NewWindowResponse::Deny
                         }
-                        NewWindowResponse::Deny
                     }),
                 position,
                 size,
@@ -358,7 +358,7 @@ impl TabState {
         height: u32,
     ) -> Result<(), String> {
         let window = app
-            .get_webview_window("main")
+            .get_window("main")
             .ok_or_else(|| "Ana pencere bulunamadı".to_string())?;
         let scale = window.scale_factor().map_err(|e| e.to_string())?;
         let max_height =
@@ -377,7 +377,7 @@ impl TabState {
         app: &tauri::AppHandle<R>,
     ) -> Result<(PhysicalPosition<i32>, PhysicalSize<u32>), String> {
         let window = app
-            .get_webview_window("main")
+            .get_window("main")
             .ok_or_else(|| "Ana pencere bulunamadı".to_string())?;
         let window_size = window.inner_size().map_err(|e| e.to_string())?;
         let scale = window.scale_factor().map_err(|e| e.to_string())?;
