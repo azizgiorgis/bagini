@@ -10,6 +10,50 @@ use crate::commands::BrowserState;
 
 const TOOLBAR_HEIGHT: u32 = 40;
 
+// Plain user-activated target=_blank links become browser tabs. Script-driven
+// popups (including OAuth) remain related webviews so window.opener/postMessage
+// and shared webview storage keep working.
+const LINK_TARGET_SCRIPT: &str = r#"(() => {
+  if (window.__baginiLinkRoutingInstalled) return;
+  window.__baginiLinkRoutingInstalled = true;
+  document.addEventListener('click', (event) => {
+    if (!(event instanceof MouseEvent) || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target instanceof Element ? event.target.closest('a[target]') : null;
+    if (!(anchor instanceof HTMLAnchorElement) || !['_blank', '_new'].includes(anchor.target.toLowerCase())) return;
+    if (anchor.hasAttribute('download')) return;
+    let destination;
+    try { destination = new URL(anchor.href, location.href); } catch { return; }
+    if (destination.protocol !== 'http:' && destination.protocol !== 'https:') return;
+    event.preventDefault();
+    location.href = `bagini-new-tab://open?url=${encodeURIComponent(destination.href)}`;
+  }, true);
+})();"#;
+
+// SPA history changes do not trigger a native page-load event. This runs only
+// in the main frame and reports route changes via a cancelled private scheme.
+const SPA_URL_SCRIPT: &str = r#"(() => {
+  if (window.top !== window || window.__baginiUrlSyncInstalled) return;
+  window.__baginiUrlSyncInstalled = true;
+  let lastUrl = location.href;
+  const report = () => {
+    const nextUrl = location.href;
+    if (nextUrl === lastUrl) return;
+    lastUrl = nextUrl;
+    location.href = `bagini-url-change://update?url=${encodeURIComponent(nextUrl)}`;
+  };
+  for (const method of ['pushState', 'replaceState']) {
+    const original = history[method].bind(history);
+    history[method] = (...args) => {
+      const result = original(...args);
+      report();
+      return result;
+    };
+  }
+  addEventListener('popstate', report);
+  addEventListener('hashchange', report);
+})();"#;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabInfo {
@@ -69,21 +113,47 @@ impl TabState {
         let (position, size) = self.page_bounds(app)?;
         let navigation_app = app.clone();
         let navigation_tab_id = id.clone();
-        let popup_app = app.clone();
         let title_app = app.clone();
         let webview = native_window
             .add_child(
                 WebviewBuilder::new(&id, WebviewUrl::External(url.clone()))
+                    .initialization_script_for_all_frames(LINK_TARGET_SCRIPT)
+                    .initialization_script(SPA_URL_SCRIPT)
                     .on_navigation(move |next| {
-                        if !matches!(next.scheme(), "http" | "https") {
+                        if next.scheme() == "bagini-url-change" {
+                            if let Some(target) = next
+                                .query_pairs()
+                                .find_map(|(key, value)| (key == "url").then(|| value.into_owned()))
+                            {
+                                if Url::parse(&target)
+                                    .is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+                                {
+                                    if let Some(state) = navigation_app.try_state::<BrowserState>() {
+                                        state.tabs.update_location(
+                                            &navigation_app,
+                                            &navigation_tab_id,
+                                            &target,
+                                        );
+                                    }
+                                }
+                            }
                             return false;
                         }
-                        if let Some(state) = navigation_app.try_state::<BrowserState>() {
-                            state.tabs.update_location(
-                                &navigation_app,
-                                &navigation_tab_id,
-                                next.as_str(),
-                            );
+                        if next.scheme() == "bagini-new-tab" {
+                            if let Some(target) = next
+                                .query_pairs()
+                                .find_map(|(key, value)| (key == "url").then(|| value.into_owned()))
+                            {
+                                if Url::parse(&target)
+                                    .is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+                                {
+                                    let _ = navigation_app.emit_to("main", "open-link-new-tab", target);
+                                }
+                            }
+                            return false;
+                        }
+                        if !matches!(next.scheme(), "http" | "https") {
+                            return false;
                         }
                         true
                     })
@@ -103,11 +173,14 @@ impl TabState {
                             state.tabs.update_title(&title_app, webview.label(), title);
                         }
                     })
-                    .on_new_window(move |url, _| {
-                        if matches!(url.scheme(), "http" | "https") {
-                            let _ = popup_app.emit_to("main", "open-link-new-tab", url.as_str());
+                    .on_new_window(move |url, _features| {
+                        if matches!(url.scheme(), "http" | "https" | "about") {
+                            // Delegate to Wry so the native popup keeps the original
+                            // window.open opener, message channel and close lifecycle.
+                            NewWindowResponse::Allow
+                        } else {
+                            NewWindowResponse::Deny
                         }
-                        NewWindowResponse::Deny
                     }),
                 position,
                 size,

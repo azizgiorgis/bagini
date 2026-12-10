@@ -29,7 +29,7 @@ Arayüz üst şeridi ana pencerenin içinde kalır. Sekme webview'leri pencere b
 
 Uygulama açılışında yerel bir başlangıç ekranı gösterilir; kullanıcı adres girmeden veya yeni sekme açmadan hiçbir web sitesine otomatik gezinme yapılmaz.
 
-Harici sayfa pencerelerine capability verilmez. Rust komutları da çağrıyı yalnızca `main` yerel arayüz penceresinden kabul eder. Sekme gezintisi yalnızca HTTP ve HTTPS adreslerini kabul eder; web sayfalarının HTTP(S) `window.open` istekleri uygulama içi yeni sekmeye dönüştürülür.
+Harici sayfa pencerelerine capability verilmez. Rust komutları da çağrıyı yalnızca `main` yerel arayüz penceresinden kabul eder. Sekme gezintisi yalnızca HTTP ve HTTPS adreslerini kabul eder; HTTP(S) ve `about:blank` popup istekleri Tauri/Wry’nin ilişkili popup mekanizmasıyla açılır.
 
 ## Dağıtım
 
@@ -38,8 +38,8 @@ Harici sayfa pencerelerine capability verilmez. Rust komutları da çağrıyı y
 `.github/workflows/release.yml`, `v*` biçimindeki bir sürüm etiketi gönderildiğinde Linux x86_64 (`.AppImage`, `.deb`), Windows x86_64 (`.exe`, `.msi`) ve macOS (Apple Silicon ve Intel `.dmg`) kurulum paketlerini oluşturup GitHub Release'e yükler. İlk sürüm için, depo kurulduktan ve değişiklikler gönderildikten sonra:
 
 ```sh
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.1.2
+git push origin v0.1.2
 ```
 
 İndirme sayfasındaki düğmeler son yayımlanmış Release asset'lerine doğrudan gider. Kod imzalama sertifikaları eklenmediği için yayın paketleri imzasız olacaktır.
