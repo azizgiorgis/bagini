@@ -69,6 +69,7 @@ impl TabState {
         let (position, size) = self.page_bounds(app)?;
         let navigation_app = app.clone();
         let navigation_tab_id = id.clone();
+        let popup_app = app.clone();
         let title_app = app.clone();
         let webview = native_window
             .add_child(
@@ -102,12 +103,11 @@ impl TabState {
                             state.tabs.update_title(&title_app, webview.label(), title);
                         }
                     })
-                    .on_new_window(|url, _| {
+                    .on_new_window(move |url, _| {
                         if matches!(url.scheme(), "http" | "https") {
-                            NewWindowResponse::Allow
-                        } else {
-                            NewWindowResponse::Deny
+                            let _ = popup_app.emit_to("main", "open-link-new-tab", url.as_str());
                         }
+                        NewWindowResponse::Deny
                     }),
                 position,
                 size,

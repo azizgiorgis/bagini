@@ -1,6 +1,6 @@
 [package]
 name = "bagini"
-version = "0.1.0"
+version = "0.1.1"
 description = "Yerel ve gizlilik odaklı masaüstü tarayıcısı"
 authors = ["Bagini"]
 edition = "2021"
