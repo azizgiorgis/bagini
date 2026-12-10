@@ -38,8 +38,8 @@ Harici sayfa pencerelerine capability verilmez. Rust komutları da çağrıyı y
 `.github/workflows/release.yml`, `v*` biçimindeki bir sürüm etiketi gönderildiğinde Linux x86_64 (`.AppImage`, `.deb`), Windows x86_64 (`.exe`, `.msi`) ve macOS (Apple Silicon ve Intel `.dmg`) kurulum paketlerini oluşturup GitHub Release'e yükler. İlk sürüm için, depo kurulduktan ve değişiklikler gönderildikten sonra:
 
 ```sh
-git tag v0.1.2
-git push origin v0.1.2
+git tag v0.1.3
+git push origin v0.1.3
 ```
 
 İndirme sayfasındaki düğmeler son yayımlanmış Release asset'lerine doğrudan gider. Kod imzalama sertifikaları eklenmediği için yayın paketleri imzasız olacaktır.

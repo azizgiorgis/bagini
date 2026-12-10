@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import logo from './assets/bagini-logo.png';
@@ -6,19 +6,97 @@ import { Icon } from './components/Icon';
 
 type Tab = { id: string; title: string; url: string };
 type Settings = {
-  searchEngine: 'duckduckgo' | 'startpage' | 'brave';
+  searchEngine: string;
   historyEnabled: boolean;
   clearDataOnClose: boolean;
+  language: 'tr' | 'en';
 };
 type Bookmark = { id: number; title: string; url: string; folder: string | null; createdAt: string };
+type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
+type PasswordEntry = { id: number; name: string; url: string; username: string };
+type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
 type TabSnapshot = { tabs: Tab[]; activeId: string | null };
-type Popover = 'bookmarks' | 'settings' | null;
+type Popover = 'bookmarks' | 'settings' | 'downloads' | null;
 
 const defaults: Settings = {
   searchEngine: 'duckduckgo',
   historyEnabled: false,
   clearDataOnClose: true,
+  language: 'tr',
 };
+
+const translations = {
+  tr: {
+    tabs: 'Sekmeler', newTab: 'Yeni sekme', closeTab: 'Sekmeyi kapat', back: 'Geri', forward: 'İleri', reload: 'Yenile',
+    address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
+    bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
+    privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', history: 'Yerel geçmişi kaydet', historyHint: 'Varsayılan olarak kapalıdır', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
+    clearLocal: 'Yerel verileri ve yer imlerini sil', clearAll: 'Tüm Verileri Temizle', customEngine: 'Arama motoru ekle', engineName: 'Ad', engineTemplate: 'HTTPS adresi ({query})', add: 'Ekle', remove: 'Sil',
+    importPasswords: 'Parola CSV içe aktar', savedPasswords: 'Kayıtlı parolalar', noPasswords: 'Henüz parola aktarılmadı.', reveal: 'Göster', hide: 'Gizle', passwordLocal: 'Parolalar işletim sistemi kasasında saklanır.',
+    downloadTitle: 'İndirilenler', clearFinished: 'Tamamlananları temizle', downloading: 'İndiriliyor', completed: 'Tamamlandı', failed: 'Başarısız', noDownloads: 'Henüz indirme yok.',
+    welcome: 'Bir adres yazın veya arayın.', focusAddress: 'Adres çubuğuna git', saved: 'Yer imi kaydedildi', importedBookmarks: 'yer imi içe aktarıldı', importedPasswords: 'parola güvenli kasaya aktarıldı', downloadEmpty: 'İndirilenler temizlendi',
+  },
+  en: {
+    tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload',
+    address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
+    bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
+    privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', history: 'Save local history', historyHint: 'Off by default', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
+    clearLocal: 'Clear local data and bookmarks', clearAll: 'Clear all data', customEngine: 'Add search engine', engineName: 'Name', engineTemplate: 'HTTPS URL ({query})', add: 'Add', remove: 'Remove',
+    importPasswords: 'Import password CSV', savedPasswords: 'Saved passwords', noPasswords: 'No passwords imported yet.', reveal: 'Show', hide: 'Hide', passwordLocal: 'Passwords are stored in the operating system keychain.',
+    downloadTitle: 'Downloads', clearFinished: 'Clear completed', downloading: 'Downloading', completed: 'Completed', failed: 'Failed', noDownloads: 'No downloads yet.',
+    welcome: 'Enter an address or search.', focusAddress: 'Go to address bar', saved: 'Bookmark saved', importedBookmarks: 'bookmarks imported', importedPasswords: 'passwords imported into secure storage', downloadEmpty: 'Downloads cleared',
+  },
+} as const;
+
+type TextKey = keyof typeof translations.tr;
+const tr = (language: Settings['language'], key: TextKey) => translations[language][key];
+
+function parseBookmarkHtml(content: string) {
+  const doc = new DOMParser().parseFromString(content, 'text/html');
+  return Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href]')).map((anchor) => {
+    const folders: string[] = [];
+    let dl = anchor.closest('dl');
+    while (dl) {
+      const parentDt = dl.parentElement?.closest('dt');
+      const heading = parentDt && Array.from(parentDt.children).find((child) => child.tagName === 'H3');
+      if (heading?.textContent?.trim()) folders.unshift(heading.textContent.trim());
+      dl = parentDt?.parentElement?.closest('dl') ?? null;
+    }
+    return { title: anchor.textContent?.trim() || anchor.href, url: anchor.href, folder: folders.join(' / ') || null };
+  }).filter((item) => /^https?:/i.test(item.url));
+}
+
+function parseCsv(content: string) {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  const source = content.replace(/^\uFEFF/, '');
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+    if (char === '"') {
+      if (quoted && source[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = !quoted;
+    } else if (char === ',' && !quoted) { row.push(cell); cell = ''; }
+    else if ((char === '\n' || char === '\r') && !quoted) {
+      if (char === '\r' && source[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += char;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  if (!rows.length) return [];
+  const headers = rows.shift()!.map((item) => item.trim().toLowerCase());
+  const column = (...names: string[]) => headers.findIndex((header) => names.includes(header));
+  const urlIndex = column('url', 'website', 'hostname');
+  const usernameIndex = column('username', 'user name', 'login');
+  const passwordIndex = column('password');
+  const nameIndex = column('name', 'title');
+  if (urlIndex < 0 || usernameIndex < 0 || passwordIndex < 0) throw new Error('CSV must contain url, username and password columns.');
+  return rows.map((values) => ({
+    url: values[urlIndex] || '', username: values[usernameIndex] || '', password: values[passwordIndex] || '',
+    name: nameIndex >= 0 ? values[nameIndex] : undefined,
+  })).filter((item) => item.url && item.username && item.password);
+}
 
 function displayTitle(tab: Tab) {
   try {
@@ -34,11 +112,19 @@ function App() {
   const [url, setUrl] = useState('');
   const [settings, setSettings] = useState<Settings>(defaults);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [engines, setEngines] = useState<SearchEngine[]>([]);
+  const [passwords, setPasswords] = useState<PasswordEntry[]>([]);
+  const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
+  const [visiblePassword, setVisiblePassword] = useState<{ id: number; value: string } | null>(null);
+  const [engineName, setEngineName] = useState('');
+  const [engineTemplate, setEngineTemplate] = useState('https://example.com/search?q={query}');
   const [bookmarkSearch, setBookmarkSearch] = useState('');
   const [popover, setPopover] = useState<Popover>(null);
   const [notice, setNotice] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const bookmarkImportRef = useRef<HTMLInputElement>(null);
+  const passwordImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
 
   const applySnapshot = useCallback((snapshot: TabSnapshot) => {
@@ -59,34 +145,59 @@ function App() {
     setBookmarks(result);
   }, []);
 
+  const refreshEngines = useCallback(async () => {
+    const available = await invoke<SearchEngine[]>('list_search_engines');
+    setEngines(available);
+    return available;
+  }, []);
+  const refreshPasswords = useCallback(async () => {
+    const entries = await invoke<PasswordEntry[]>('list_passwords');
+    setPasswords(entries);
+    return entries;
+  }, []);
+  const refreshDownloads = useCallback(async () => {
+    const entries = await invoke<DownloadEntry[]>('list_downloads');
+    setDownloads(entries);
+    return entries;
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     let unlisten: UnlistenFn | undefined;
     let unlistenNewTab: UnlistenFn | undefined;
+    let unlistenDownloads: UnlistenFn | undefined;
     void Promise.all([
       invoke<TabSnapshot>('list_tabs'),
       invoke<Settings>('get_settings'),
+      invoke<SearchEngine[]>('list_search_engines'),
+      invoke<DownloadEntry[]>('list_downloads'),
       listen<TabSnapshot>('tabs-changed', (event) => applySnapshot(event.payload)),
       listen<string>('open-link-new-tab', (event) => {
         void invoke<Tab>('create_tab', { input: event.payload })
           .then(() => refreshTabs())
           .catch((error) => setNotice(String(error)));
       }),
-    ]).then(([snapshot, loadedSettings, stop, stopNewTab]) => {
+      listen<DownloadEntry[]>('downloads-changed', (event) => setDownloads(event.payload)),
+    ]).then(([snapshot, loadedSettings, loadedEngines, loadedDownloads, stop, stopNewTab, stopDownloads]) => {
       if (disposed) {
         stop();
         stopNewTab();
+        stopDownloads();
         return;
       }
       unlisten = stop;
       unlistenNewTab = stopNewTab;
+      unlistenDownloads = stopDownloads;
       applySnapshot(snapshot);
       setSettings(loadedSettings);
+      setEngines(loadedEngines);
+      setDownloads(loadedDownloads);
     }).catch((error) => setNotice(String(error)));
     return () => {
       disposed = true;
       unlisten?.();
       unlistenNewTab?.();
+      unlistenDownloads?.();
     };
   }, [applySnapshot, refreshTabs]);
 
@@ -100,7 +211,7 @@ function App() {
     const bookmarkPanelHeight = bookmarks.length === 0
       ? 210
       : Math.min(500, 168 + Math.min(bookmarks.length, 7) * 44);
-    const height = popover === 'bookmarks' ? bookmarkPanelHeight : popover === 'settings' ? 350 : 40;
+    const height = popover === 'bookmarks' ? bookmarkPanelHeight : popover === 'settings' ? 590 : popover === 'downloads' ? 400 : 40;
     void invoke('set_panel_height', { height }).catch((error) => setNotice(String(error)));
   }, [popover, bookmarks.length]);
 
@@ -175,6 +286,8 @@ function App() {
   const openPopover = (target: Exclude<Popover, null>) => {
     setPopover((current) => current === target ? null : target);
     if (target === 'bookmarks') void refreshBookmarks(bookmarkSearch).catch((error) => setNotice(String(error)));
+    if (target === 'settings') void Promise.all([refreshEngines(), refreshPasswords()]).catch((error) => setNotice(String(error)));
+    if (target === 'downloads') void refreshDownloads().catch((error) => setNotice(String(error)));
   };
 
   const addBookmark = () => {
@@ -182,7 +295,7 @@ function App() {
     void run(async () => {
       await invoke('add_bookmark', { title: displayTitle(activeTab), input: activeTab.url, folder: null });
       await refreshBookmarks(bookmarkSearch);
-      setNotice('Yer imi kaydedildi');
+      setNotice(tr(settings.language, 'saved'));
     });
   };
 
@@ -197,7 +310,9 @@ function App() {
         ? { searchEngine: value }
         : key === 'historyEnabled'
           ? { historyEnabled: value }
-          : { clearDataOnClose: value };
+          : key === 'clearDataOnClose'
+            ? { clearDataOnClose: value }
+            : { language: value };
       const next = await invoke<Settings>('update_settings', payload);
       setSettings(next);
     });
@@ -209,19 +324,73 @@ function App() {
     setActiveId(null);
     setUrl('');
     setBookmarks([]);
+    setPasswords([]);
+    setDownloads([]);
+    setEngines(await invoke<SearchEngine[]>('list_search_engines'));
+    setVisiblePassword(null);
     setSettings(await invoke<Settings>('get_settings'));
     setPopover(null);
     setNotice('Yerel veriler temizlendi');
   });
 
+  const importBookmarks = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    void run(async () => {
+      const items = parseBookmarkHtml(await file.text());
+      const count = await invoke<number>('import_bookmarks', { items });
+      await refreshBookmarks(bookmarkSearch);
+      setNotice(`${count} ${tr(settings.language, 'importedBookmarks')}`);
+    });
+  };
+
+  const importPasswords = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    void run(async () => {
+      const items = parseCsv(await file.text());
+      const count = await invoke<number>('import_passwords', { items });
+      await refreshPasswords();
+      setVisiblePassword(null);
+      setNotice(`${count} ${tr(settings.language, 'importedPasswords')}`);
+    });
+  };
+
+  const addSearchEngine = () => void run(async () => {
+    await invoke<SearchEngine>('add_search_engine', { name: engineName, template: engineTemplate });
+    setEngineName('');
+    await refreshEngines();
+    setNotice(settings.language === 'tr' ? 'Arama motoru eklendi' : 'Search engine added');
+  });
+
+  const removeSearchEngine = (id: string) => void run(async () => {
+    await invoke('remove_search_engine', { id });
+    const [available, nextSettings] = await Promise.all([refreshEngines(), invoke<Settings>('get_settings')]);
+    setEngines(available);
+    setSettings(nextSettings);
+  });
+
+  const revealPassword = (id: number) => void run(async () => {
+    if (visiblePassword?.id === id) { setVisiblePassword(null); return; }
+    setVisiblePassword({ id, value: await invoke<string>('get_password', { id }) });
+  });
+
+  const clearFinishedDownloads = () => void run(async () => {
+    await invoke('clear_finished_downloads');
+    await refreshDownloads();
+    setNotice(tr(settings.language, 'downloadEmpty'));
+  });
+
   return (
     <main className="app-shell">
-      <header className="topbar" aria-label="Tarayıcı araç çubuğu">
+      <header className="topbar" aria-label={settings.language === 'tr' ? 'Tarayıcı araç çubuğu' : 'Browser toolbar'}>
         <div className="brand" data-no-drag title="Bagini">
           <img className="brand-mark" src={logo} alt="Bagini" />
         </div>
 
-        <nav className="tabs" aria-label="Sekmeler" data-no-drag>
+        <nav className="tabs" aria-label={tr(settings.language, 'tabs')} data-no-drag>
           {tabs.map((tab) => (
             <div
               className={`tab ${tab.id === activeId ? 'tab-active' : ''}`}
@@ -230,61 +399,68 @@ function App() {
               <button className="tab-select" type="button" title={tab.url} onClick={() => activateTab(tab.id)}>
                 <span className="tab-title">{displayTitle(tab)}</span>
               </button>
-              <button className="tab-close" type="button" aria-label="Sekmeyi kapat" title="Sekmeyi kapat" onClick={(event) => closeTab(event, tab.id)}>
+              <button className="tab-close" type="button" aria-label={tr(settings.language, 'closeTab')} title={tr(settings.language, 'closeTab')} onClick={(event) => closeTab(event, tab.id)}>
                 <Icon name="close" />
               </button>
             </div>
           ))}
-          <button className="icon-button new-tab" data-no-drag type="button" title="Yeni sekme" aria-label="Yeni sekme" onClick={createTab}>
+          <button className="icon-button new-tab" data-no-drag type="button" title={tr(settings.language, 'newTab')} aria-label={tr(settings.language, 'newTab')} onClick={createTab}>
             <Icon name="plus" />
           </button>
         </nav>
 
         <div className="navigation" data-no-drag>
-          <button className="icon-button" type="button" title="Geri" aria-label="Geri" disabled={!activeId} onClick={() => navigateAction('go_back')}><Icon name="back" /></button>
-          <button className="icon-button" type="button" title="İleri" aria-label="İleri" disabled={!activeId} onClick={() => navigateAction('go_forward')}><Icon name="forward" /></button>
-          <button className="icon-button" type="button" title="Yenile" aria-label="Yenile" disabled={!activeId} onClick={() => navigateAction('reload_tab')}><Icon name="reload" /></button>
+          <button className="icon-button" type="button" title={tr(settings.language, 'back')} aria-label={tr(settings.language, 'back')} disabled={!activeId} onClick={() => navigateAction('go_back')}><Icon name="back" /></button>
+          <button className="icon-button" type="button" title={tr(settings.language, 'forward')} aria-label={tr(settings.language, 'forward')} disabled={!activeId} onClick={() => navigateAction('go_forward')}><Icon name="forward" /></button>
+          <button className="icon-button" type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')}><Icon name="reload" /></button>
         </div>
 
         <form className="address-form" data-no-drag onSubmit={navigate}>
           <Icon name={activeTab?.url.startsWith('https:') ? 'lock' : 'search'} className="address-state" />
           <input
             ref={inputRef}
-            aria-label="URL veya arama"
+            aria-label={tr(settings.language, 'address')}
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             onFocus={(event) => event.currentTarget.select()}
-            placeholder="Adres veya ara"
+            placeholder={tr(settings.language, 'address')}
           />
-          {url && <button className="address-clear" type="button" aria-label="Adresi temizle" onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
+          {url && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
         </form>
 
         <div className="right-actions" data-no-drag>
-          <button className="icon-button" type="button" title="Geçerli sayfayı yer imlerine ekle" aria-label="Yer imi ekle" disabled={!activeTab} onClick={addBookmark}>
+          <button className="icon-button" type="button" title={tr(settings.language, 'bookmark')} aria-label={tr(settings.language, 'bookmark')} disabled={!activeTab} onClick={addBookmark}>
             <Icon name="star" />
           </button>
-          <button className={`icon-button menu-toggle ${popover === 'bookmarks' ? 'button-selected' : ''}`} type="button" title="Yer imlerini göster" aria-label="Yer imleri" aria-expanded={popover === 'bookmarks'} onClick={() => openPopover('bookmarks')}>
+          <button className={`icon-button ${popover === 'downloads' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} aria-expanded={popover === 'downloads'} onClick={() => openPopover('downloads')}>
+            <Icon name="download" />
+          </button>
+          <button className={`icon-button menu-toggle ${popover === 'bookmarks' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-expanded={popover === 'bookmarks'} onClick={() => openPopover('bookmarks')}>
             <Icon name="chevron" />
           </button>
-          <button className={`icon-button ${popover === 'settings' ? 'button-selected' : ''}`} type="button" title="Gizlilik ve ayarlar" aria-label="Gizlilik ve ayarlar" aria-expanded={popover === 'settings'} onClick={() => openPopover('settings')}>
+          <button className={`icon-button ${popover === 'settings' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} aria-expanded={popover === 'settings'} onClick={() => openPopover('settings')}>
             <Icon name="shield" />
           </button>
         </div>
 
         {popover && (
-          <div className={`popover ${popover === 'bookmarks' ? 'bookmarks-popover' : 'settings-popover'}`} ref={popoverRef} data-no-drag>
+          <div className={`popover ${popover === 'bookmarks' ? 'bookmarks-popover' : popover === 'downloads' ? 'downloads-popover' : 'settings-popover'}`} ref={popoverRef} data-no-drag>
             {popover === 'bookmarks' ? (
-              <section aria-label="Yer imleri">
+              <section aria-label={tr(settings.language, 'bookmarks')}>
                 <div className="popover-heading">
-                  <div><strong>Yer imleri</strong><span>{bookmarks.length ? `${bookmarks.length} kayıt` : 'Bu cihazda saklanır'}</span></div>
-                  <button className="subtle-button" type="button" onClick={addBookmark} disabled={!activeTab} title="Geçerli sayfayı kaydet"><Icon name="star" /> Kaydet</button>
+                  <div><strong>{tr(settings.language, 'bookmarks')}</strong><span>{bookmarks.length ? `${bookmarks.length} ${tr(settings.language, 'bookmarkCount')}` : tr(settings.language, 'localOnly')}</span></div>
+                  <div className="popover-actions">
+                    <input ref={bookmarkImportRef} className="file-input" type="file" accept=".html,.htm,text/html" onChange={importBookmarks} />
+                    <button className="subtle-button" type="button" onClick={() => bookmarkImportRef.current?.click()}>{tr(settings.language, 'importHtml')}</button>
+                    <button className="subtle-button" type="button" onClick={addBookmark} disabled={!activeTab} title={tr(settings.language, 'save')}><Icon name="star" /> {tr(settings.language, 'save')}</button>
+                  </div>
                 </div>
                 <label className="popover-search">
                   <Icon name="search" />
-                  <input value={bookmarkSearch} onChange={(event) => { setBookmarkSearch(event.target.value); void refreshBookmarks(event.target.value).catch((error) => setNotice(String(error))); }} placeholder="Yer imlerinde ara" />
+                  <input value={bookmarkSearch} onChange={(event) => { setBookmarkSearch(event.target.value); void refreshBookmarks(event.target.value).catch((error) => setNotice(String(error))); }} placeholder={tr(settings.language, 'searchBookmarks')} />
                 </label>
                 <div className="bookmark-list">
                   {bookmarks.length ? bookmarks.map((bookmark) => (
@@ -294,31 +470,61 @@ function App() {
                       </button>
                       <button className="icon-button remove-bookmark" type="button" title="Yer imini sil" aria-label="Yer imini sil" onClick={() => removeBookmark(bookmark.id)}><Icon name="trash" /></button>
                     </div>
-                  )) : <p className="empty-state">Henüz yer imi yok.</p>}
+                  )) : <p className="empty-state">{tr(settings.language, 'emptyBookmarks')}</p>}
+                </div>
+              </section>
+            ) : popover === 'downloads' ? (
+              <section aria-label={tr(settings.language, 'downloads')}>
+                <div className="popover-heading"><div><strong>{tr(settings.language, 'downloadTitle')}</strong><span>{downloads.length}</span></div><button className="subtle-button" type="button" onClick={clearFinishedDownloads}>{tr(settings.language, 'clearFinished')}</button></div>
+                <div className="download-list">
+                  {downloads.length ? downloads.map((item) => <div className="download-row" key={item.id} title={item.path}>
+                    <span className="download-file">{item.fileName}</span>
+                    <small>{item.status === 'downloading' ? tr(settings.language, 'downloading') : item.status === 'completed' ? tr(settings.language, 'completed') : tr(settings.language, 'failed')}</small>
+                  </div>) : <p className="empty-state">{tr(settings.language, 'noDownloads')}</p>}
                 </div>
               </section>
             ) : (
-              <section aria-label="Gizlilik ayarları">
-                <div className="popover-heading"><div><strong>Gizlilik</strong><span>Ayarlar bu cihazda saklanır</span></div><Icon name="shield" className="heading-icon" /></div>
+              <section aria-label={tr(settings.language, 'settings')}>
+                <div className="popover-heading"><div><strong>{tr(settings.language, 'privacy')}</strong><span>{tr(settings.language, 'settingsLocal')}</span></div><Icon name="shield" className="heading-icon" /></div>
                 <label className="setting-row">
-                  <span><strong>Kapanışta verileri temizle</strong><small>Çerezler, önbellek ve oturum verileri</small></span>
+                  <span><strong>{tr(settings.language, 'clearClose')}</strong><small>{tr(settings.language, 'clearCloseHint')}</small></span>
                   <input type="checkbox" checked={settings.clearDataOnClose} onChange={(event) => updateSetting('clearDataOnClose', event.target.checked)} />
                 </label>
                 <label className="setting-row">
-                  <span><strong>Yerel geçmişi kaydet</strong><small>Varsayılan olarak kapalıdır</small></span>
+                  <span><strong>{tr(settings.language, 'history')}</strong><small>{tr(settings.language, 'historyHint')}</small></span>
                   <input type="checkbox" checked={settings.historyEnabled} onChange={(event) => updateSetting('historyEnabled', event.target.checked)} />
                 </label>
                 <label className="engine-row">
-                  <span><strong>Arama motoru</strong><small>Arama metinleri seçtiğiniz sağlayıcıya gönderilir</small></span>
-                  <select value={settings.searchEngine} onChange={(event) => updateSetting('searchEngine', event.target.value as Settings['searchEngine'])}>
-                    <option value="duckduckgo">DuckDuckGo</option>
-                    <option value="startpage">Startpage</option>
-                    <option value="brave">Brave Search</option>
+                  <span><strong>{tr(settings.language, 'searchEngine')}</strong><small>{tr(settings.language, 'searchEngineHint')}</small></span>
+                  <select value={settings.searchEngine} onChange={(event) => updateSetting('searchEngine', event.target.value)}>
+                    {engines.map((engine) => <option key={engine.id} value={engine.id}>{engine.name}</option>)}
                   </select>
                 </label>
+                <label className="engine-row"><span><strong>{tr(settings.language, 'language')}</strong></span>
+                  <select value={settings.language} onChange={(event) => updateSetting('language', event.target.value as Settings['language'])}><option value="tr">Türkçe</option><option value="en">English</option></select>
+                </label>
+                <div className="engine-editor">
+                  <strong>{tr(settings.language, 'customEngine')}</strong>
+                  <div className="engine-inputs">
+                    <input value={engineName} onChange={(event) => setEngineName(event.target.value)} placeholder={tr(settings.language, 'engineName')} />
+                    <input value={engineTemplate} onChange={(event) => setEngineTemplate(event.target.value)} aria-label={tr(settings.language, 'engineTemplate')} placeholder={tr(settings.language, 'engineTemplate')} />
+                    <button className="subtle-button" type="button" onClick={addSearchEngine} disabled={!engineName.trim()}>{tr(settings.language, 'add')}</button>
+                  </div>
+                  <div className="custom-engines">{engines.filter((engine) => !engine.builtIn).map((engine) => <span key={engine.id}>{engine.name}<button type="button" aria-label={`${tr(settings.language, 'remove')} ${engine.name}`} onClick={() => removeSearchEngine(engine.id)}>×</button></span>)}</div>
+                </div>
+                <div className="password-import">
+                  <div><strong>{tr(settings.language, 'savedPasswords')} ({passwords.length})</strong><small>{tr(settings.language, 'passwordLocal')}</small></div>
+                  <input ref={passwordImportRef} className="file-input" type="file" accept=".csv,text/csv" onChange={importPasswords} />
+                  <button className="subtle-button" type="button" onClick={() => passwordImportRef.current?.click()}>{tr(settings.language, 'importPasswords')}</button>
+                  <div className="password-list">{passwords.length ? passwords.map((entry) => <div className="password-row" key={entry.id}>
+                    <span><strong>{entry.name}</strong><small>{entry.username} · {entry.url}</small></span>
+                    <button className="subtle-button" type="button" onClick={() => revealPassword(entry.id)}>{visiblePassword?.id === entry.id ? tr(settings.language, 'hide') : tr(settings.language, 'reveal')}</button>
+                    {visiblePassword?.id === entry.id && <input className="revealed-secret" readOnly value={visiblePassword.value} aria-label={entry.name} />}
+                  </div>) : <p className="empty-state">{tr(settings.language, 'noPasswords')}</p>}</div>
+                </div>
                 <div className="popover-footer">
-                  <span>Yerel verileri ve yer imlerini sil</span>
-                  <button className="danger-button" type="button" onClick={clearAll}><Icon name="trash" /> Tüm Verileri Temizle</button>
+                  <span>{tr(settings.language, 'clearLocal')}</span>
+                  <button className="danger-button" type="button" onClick={clearAll}><Icon name="trash" /> {tr(settings.language, 'clearAll')}</button>
                 </div>
               </section>
             )}
@@ -329,9 +535,9 @@ function App() {
         <section className="welcome" aria-label="Bagini başlangıç ekranı">
           <img className="welcome-mark" src={logo} alt="" />
           <h1>Bagini</h1>
-          <p>Bir adres yazın veya arayın.</p>
+          <p>{tr(settings.language, 'welcome')}</p>
           <button type="button" onClick={() => { inputRef.current?.focus(); inputRef.current?.select(); }}>
-            Adres çubuğuna git <kbd>Ctrl L</kbd>
+            {tr(settings.language, 'focusAddress')} <kbd>Ctrl L</kbd>
           </button>
         </section>
       )}
