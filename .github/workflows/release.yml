@@ -1,4 +1,4 @@
-name: Build and release Bagini
+name: Build and release Bagin
 
 on:
   push:
@@ -9,26 +9,25 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  package:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: ubuntu-22.04
-            target: ''
-            args: ''
-          - platform: windows-latest
-            target: ''
-            args: ''
-          - platform: macos-latest
-            target: aarch64-apple-darwin
-            args: '--target aarch64-apple-darwin'
-          - platform: macos-latest
-            target: x86_64-apple-darwin
-            args: '--target x86_64-apple-darwin'
+          - runner: ubuntu-22.04
+            args: --linux --x64
+            artifact: packages-linux
+          - runner: windows-latest
+            args: --win --x64
+            artifact: packages-windows
+          - runner: macos-latest
+            args: --mac --arm64
+            artifact: packages-macos-arm64
+          - runner: macos-latest
+            args: --mac --x64
+            artifact: packages-macos-x64
 
-    runs-on: ${{ matrix.platform }}
-
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -39,31 +38,39 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install Linux build dependencies
-        if: startsWith(matrix.platform, 'ubuntu-')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Install frontend dependencies
+      - name: Install dependencies
         run: npm ci
 
-      - name: Build and upload release bundles
-        uses: tauri-apps/tauri-action@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build desktop packages
+        run: npm run dist -- ${{ matrix.args }}
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Bagini ${{ github.ref_name }}
-          releaseBody: Linux, macOS ve Windows kurulum dosyaları aşağıdadır.
-          releaseDraft: false
-          prerelease: false
-          releaseAssetNamePattern: '[name]-[platform]-[arch]-[bundle][ext]'
-          uploadUpdaterJson: false
-          uploadUpdaterSignatures: false
-          args: ${{ matrix.args }}
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.exe
+            dist/*.dmg
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-assets/* \
+            --title "Bagin $GITHUB_REF_NAME" \
+            --notes "Linux, macOS ve Windows için kurulum paketleri aşağıdadır."

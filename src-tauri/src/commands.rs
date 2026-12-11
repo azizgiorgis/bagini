@@ -61,7 +61,7 @@ pub async fn create_tab(
     input: String,
 ) -> Result<TabInfo, String> {
     require_ui(&webview)?;
-    let url = resolve_input(&state, &input)?;
+    let url = resolve_tab_input(&state, &input)?;
     let tab = state.tabs.add(&app, url.clone())?;
     state
         .database()?
@@ -100,7 +100,7 @@ pub fn navigate_tab(
     input: String,
 ) -> Result<String, String> {
     require_ui(&webview)?;
-    let url = resolve_input(&state, &input)?;
+    let url = resolve_tab_input(&state, &input)?;
     state.tabs.navigate(&app, &id, url.clone())?;
     state
         .database()?
@@ -370,6 +370,36 @@ pub async fn close_session(
         state.database()?.clear_history()?;
     }
     Ok(())
+}
+
+fn resolve_tab_input(state: &BrowserState, input: &str) -> Result<Url, String> {
+    let trimmed = input.trim();
+    // A blank/new-tab request uses the locally selected search provider's home page.
+    if trimmed.is_empty() || trimmed == "bagini://newtab" {
+        let database = state.database()?;
+        let settings = database.settings()?;
+        let engine = database
+            .search_engines()?
+            .into_iter()
+            .find(|engine| engine.id == settings.search_engine)
+            .unwrap_or_else(|| SearchEngine {
+                id: "duckduckgo".into(),
+                name: "DuckDuckGo".into(),
+                template: "https://duckduckgo.com/?q={query}".into(),
+                built_in: true,
+            });
+        let base = engine
+            .template
+            .split("{query}")
+            .next()
+            .unwrap_or(&engine.template);
+        let mut url = Url::parse(base).map_err(|_| "Arama motoru adresi geçersiz".to_string())?;
+        if engine.template.contains("{query}") {
+            url.set_query(None);
+        }
+        return Ok(url);
+    }
+    resolve_input(state, trimmed)
 }
 
 fn resolve_input(state: &BrowserState, input: &str) -> Result<Url, String> {

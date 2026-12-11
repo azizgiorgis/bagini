@@ -83,5 +83,5 @@ pub fn run() {
             commands::close_session
         ])
         .run(tauri::generate_context!())
-        .expect("Bagini uygulaması başlatılamadı");
+        .expect("Bagin uygulaması başlatılamadı");
 }

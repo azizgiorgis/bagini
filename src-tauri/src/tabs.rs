@@ -1,17 +1,20 @@
 use serde::Serialize;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
-};
+use std::{sync::Mutex, thread, time::Duration};
 use tauri::{
     webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder},
-    Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl,
+    Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindowBuilder,
 };
 use url::Url;
 
 use crate::commands::BrowserState;
 
 const TOOLBAR_HEIGHT: u32 = 40;
+
+// An explicit desktop Safari-compatible UA avoids WebKitGTK's Google-login
+// user-agent quirk without presenting the engine as Chromium.
+#[cfg(target_os = "linux")]
+const WEBKITGTK_DESKTOP_USER_AGENT: &str =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 // Only top-level user-activated target=_blank links become browser tabs.
 // Iframe links (including challenge/ad frames) must never replace the page URL.
@@ -89,13 +92,13 @@ fn is_address_bar_url(url: &Url) -> bool {
         .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
 }
 
-fn is_allowed_auth_popup(url: &Url) -> bool {
+fn is_allowed_auth_popup(url: &Url, opener_host: Option<&str>) -> bool {
     if url.as_str() == "about:blank" {
         // Firebase's popup resolver commonly opens a blank window first and
         // navigates it to authDomain immediately afterwards.
         return true;
     }
-    if !matches!(url.scheme(), "http" | "https") {
+    if url.scheme() != "https" {
         return false;
     }
 
@@ -105,23 +108,16 @@ fn is_allowed_auth_popup(url: &Url) -> bool {
         .trim_end_matches('.')
         .to_ascii_lowercase();
     let path = url.path();
-    host == "accounts.google.com"
+    let google_auth = host == "accounts.google.com"
         || (host.ends_with(".google.com")
-            && (path.starts_with("/o/oauth2/") || path.starts_with("/signin/")))
-        || path.starts_with("/__/auth/handler")
-}
-
-fn is_google_auth_url(url: &Url) -> bool {
-    url.host_str()
-        .is_some_and(|host| host.eq_ignore_ascii_case("accounts.google.com"))
-        || (url
-            .host_str()
-            .is_some_and(|host| host.to_ascii_lowercase().ends_with(".google.com"))
-            && (url.path().starts_with("/o/oauth2/") || url.path().starts_with("/signin/")))
-}
-
-fn is_firebase_auth_callback(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https") && url.path().starts_with("/__/auth/handler")
+            && (path.starts_with("/o/oauth2/") || path.starts_with("/signin/")));
+    let firebase_handler = path.starts_with("/__/auth/handler")
+        && (opener_host.is_some_and(|opener| host == opener)
+            || host == "firebaseapp.com"
+            || host.ends_with(".firebaseapp.com")
+            || host == "web.app"
+            || host.ends_with(".web.app"));
+    google_auth || firebase_handler
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -190,9 +186,13 @@ impl TabState {
         let navigation_tab_id = id.clone();
         let title_app = app.clone();
         let popup_app = app.clone();
+        let popup_tab_id = id.clone();
+        let webview_builder = WebviewBuilder::new(&id, WebviewUrl::External(url.clone()));
+        #[cfg(target_os = "linux")]
+        let webview_builder = webview_builder.user_agent(WEBKITGTK_DESKTOP_USER_AGENT);
         let webview = native_window
             .add_child(
-                WebviewBuilder::new(&id, WebviewUrl::External(url.clone()))
+                webview_builder
                     .initialization_script(link_target_script)
                     .initialization_script(spa_url_script)
                     .on_navigation(move |next| {
@@ -290,68 +290,85 @@ impl TabState {
                         true
                     })
                     .on_new_window(move |url, features| {
-                        if !is_allowed_auth_popup(&url) {
+                        let opener_host = popup_app.try_state::<BrowserState>().and_then(|state| {
+                            state
+                                .tabs
+                                .list()
+                                .ok()?
+                                .0
+                                .into_iter()
+                                .find(|tab| tab.id == popup_tab_id)
+                                .and_then(|tab| Url::parse(&tab.url).ok())
+                                .and_then(|url| url.host_str().map(str::to_owned))
+                        });
+                        if !is_allowed_auth_popup(&url, opener_host.as_deref()) {
                             return NewWindowResponse::Deny;
                         }
 
-                        // A managed Tauri window gives OAuth a real, related
-                        // opener while avoiding Wry's unmanaged default popup.
-                        // Its label is outside the main-only capability scope,
-                        // so the remote auth page receives no Tauri IPC access.
-                        let label = format!("auth-popup-{}", uuid::Uuid::new_v4());
-                        let provider_seen = Arc::new(AtomicBool::new(false));
-                        let provider_seen_on_navigation = Arc::clone(&provider_seen);
-                        let provider_seen_on_load = Arc::clone(&provider_seen);
-                        let popup_app_for_close = popup_app.clone();
-                        let popup = tauri::WebviewWindowBuilder::new(
+                        // Keep OAuth popups visible to the app while using
+                        // Tauri's opener features to preserve the related
+                        // WebKit view, opener and shared cookie context.
+                        let popup_label = format!("auth-popup-{}", uuid::Uuid::new_v4());
+                        let callback_host = opener_host.clone();
+                        let close_label = popup_label.clone();
+                        let popup_app_for_callback = popup_app.clone();
+                        match WebviewWindowBuilder::new(
                             &popup_app,
-                            label,
-                            WebviewUrl::External(url.clone()),
+                            &popup_label,
+                            WebviewUrl::External(url),
                         )
+                        .title("Kimlik doğrulama")
+                        .inner_size(520.0, 700.0)
                         .window_features(features)
-                        .title("Google ile giriş — Bagini")
-                        .on_navigation(move |next| {
-                            if is_google_auth_url(next) {
-                                provider_seen_on_navigation.store(true, Ordering::SeqCst);
-                            }
-                            // Tauri's stable callback does not tell us whether a
-                            // navigation is a frame. Keep auth iframes/resources
-                            // working; only the popup creation URL is allowlisted.
-                            matches!(next.scheme(), "http" | "https")
-                                || next.as_str() == "about:blank"
-                        })
-                        .on_page_load(move |webview, payload| {
-                            // Firebase first loads this helper before opening Google.
-                            // Only close it after we have actually visited the provider
-                            // and returned to the helper, allowing its postMessage to run.
-                            if payload.event() == PageLoadEvent::Finished
-                                && is_firebase_auth_callback(payload.url())
-                                && provider_seen_on_load.swap(false, Ordering::SeqCst)
+                        .on_page_load(move |_window, payload| {
+                            if payload.event() != PageLoadEvent::Finished
+                                || !is_firebase_auth_callback(
+                                    payload.url(),
+                                    callback_host.as_deref(),
+                                )
                             {
-                                let app = popup_app_for_close.clone();
-                                let popup_label = webview.label().to_string();
-                                std::thread::spawn(move || {
-                                    std::thread::sleep(std::time::Duration::from_secs(3));
-                                    if let Some(popup) = app.get_webview_window(&popup_label) {
+                                return;
+                            }
+
+                            // Firebase's handler posts the result to its opener
+                            // during page load. Give that callback a moment to
+                            // run, then clean up a popup that stayed open.
+                            let app = popup_app_for_callback.clone();
+                            let label = close_label.clone();
+                            thread::spawn(move || {
+                                thread::sleep(Duration::from_millis(1200));
+                                let app_for_close = app.clone();
+                                let _ = app.run_on_main_thread(move || {
+                                    if let Some(popup) = app_for_close.get_webview_window(&label) {
                                         let _ = popup.close();
                                     }
                                 });
-                            }
+                            });
                         })
-                        .on_document_title_changed(|window, title| {
-                            let _ = window.set_title(&format!("{title} — Bagini"));
-                        })
-                        .build();
-
-                        match popup {
+                        .build()
+                        {
                             Ok(window) => NewWindowResponse::Create { window },
-                            Err(_) => NewWindowResponse::Deny,
+                            Err(error) => {
+                                eprintln!("OAuth popup oluşturulamadı: {error}");
+                                NewWindowResponse::Deny
+                            }
                         }
                     }),
                 position,
                 size,
             )
             .map_err(|e| format!("Sekme webview'i oluşturulamadı: {e}"))?;
+        #[cfg(target_os = "linux")]
+        webview
+            .with_webview(|platform_webview| {
+                use webkit2gtk::{SettingsExt, WebViewExt};
+
+                let view = platform_webview.inner();
+                if let Some(settings) = view.settings() {
+                    settings.set_enable_smooth_scrolling(true);
+                }
+            })
+            .map_err(|error| format!("WebView ayarları uygulanamadı: {error}"))?;
         let info = TabInfo {
             id: id.clone(),
             title,
@@ -645,6 +662,23 @@ impl TabState {
             );
         }
     }
+}
+
+fn is_firebase_auth_callback(url: &Url, opener_host: Option<&str>) -> bool {
+    if url.scheme() != "https" || !url.path().starts_with("/__/auth/handler") {
+        return false;
+    }
+
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    opener_host.is_some_and(|opener| host == opener)
+        || host == "firebaseapp.com"
+        || host.ends_with(".firebaseapp.com")
+        || host == "web.app"
+        || host.ends_with(".web.app")
 }
 
 pub fn parse_navigation_input(input: &str) -> Result<Url, String> {

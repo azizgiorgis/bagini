@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import logo from './assets/bagini-logo.png';
+import { invoke, listen, type UnlistenFn } from './lib/desktop';
+import logo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 
 type Tab = { id: string; title: string; url: string };
@@ -28,6 +27,7 @@ const defaults: Settings = {
 const translations = {
   tr: {
     tabs: 'Sekmeler', newTab: 'Yeni sekme', closeTab: 'Sekmeyi kapat', back: 'Geri', forward: 'İleri', reload: 'Yenile',
+    minimizeWindow: 'Küçült', maximizeWindow: 'Büyüt', closeWindow: 'Pencereyi kapat',
     address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
     privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', history: 'Yerel geçmişi kaydet', historyHint: 'Varsayılan olarak kapalıdır', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
@@ -38,6 +38,7 @@ const translations = {
   },
   en: {
     tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload',
+    minimizeWindow: 'Minimize', maximizeWindow: 'Maximize', closeWindow: 'Close window',
     address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
     privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', history: 'Save local history', historyHint: 'Off by default', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
@@ -260,7 +261,7 @@ function App() {
   };
 
   const createTab = () => void run(async () => {
-    await invoke<Tab>('create_tab', { input: 'https://duckduckgo.com' });
+    await invoke<Tab>('create_tab', { input: 'bagini://newtab' });
     await refreshTabs();
     inputRef.current?.focus();
   });
@@ -386,8 +387,8 @@ function App() {
   return (
     <main className="app-shell">
       <header className="topbar" aria-label={settings.language === 'tr' ? 'Tarayıcı araç çubuğu' : 'Browser toolbar'}>
-        <div className="brand" data-no-drag title="Bagini">
-          <img className="brand-mark" src={logo} alt="Bagini" />
+        <div className="brand" data-no-drag title="Bagin">
+          <img className="brand-mark" src={logo} alt="Bagin" />
         </div>
 
         <nav className="tabs" aria-label={tr(settings.language, 'tabs')} data-no-drag>
@@ -444,6 +445,12 @@ function App() {
           <button className={`icon-button ${popover === 'settings' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} aria-expanded={popover === 'settings'} onClick={() => openPopover('settings')}>
             <Icon name="shield" />
           </button>
+        </div>
+
+        <div className="window-controls" data-no-drag>
+          <button className="window-button" type="button" title={tr(settings.language, 'minimizeWindow')} aria-label={tr(settings.language, 'minimizeWindow')} onClick={() => void invoke('window:minimize')}><Icon name="minus" /></button>
+          <button className="window-button" type="button" title={tr(settings.language, 'maximizeWindow')} aria-label={tr(settings.language, 'maximizeWindow')} onClick={() => void invoke('window:toggle-maximize')}><Icon name="maximize" /></button>
+          <button className="window-button close-window" type="button" title={tr(settings.language, 'closeWindow')} aria-label={tr(settings.language, 'closeWindow')} onClick={() => void invoke('window:close')}><Icon name="close" /></button>
         </div>
 
         {popover && (
@@ -532,9 +539,9 @@ function App() {
         )}
       </header>
       {!tabs.length && (
-        <section className="welcome" aria-label="Bagini başlangıç ekranı">
+        <section className="welcome" aria-label="Bagin başlangıç ekranı">
           <img className="welcome-mark" src={logo} alt="" />
-          <h1>Bagini</h1>
+          <h1>Bagin</h1>
           <p>{tr(settings.language, 'welcome')}</p>
           <button type="button" onClick={() => { inputRef.current?.focus(); inputRef.current?.select(); }}>
             {tr(settings.language, 'focusAddress')} <kbd>Ctrl L</kbd>

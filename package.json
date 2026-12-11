@@ -1,11 +1,20 @@
 {
-  "name": "bagini",
+  "name": "bagin",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.5",
+  "author": "Bagin Maintainers <noreply@github.com>",
+  "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
+  "main": "dist-electron/main.cjs",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "postinstall": "install-electron",
+    "dev": "concurrently -k \"npm:dev:web\" \"npm:dev:electron\"",
+    "dev:web": "vite --host 127.0.0.1",
+    "dev:electron": "npm run compile:electron && wait-on http://127.0.0.1:1420 && electron .",
+    "compile:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload.cjs",
+    "build:web": "vite build --target chrome156",
+    "build": "tsc -b && tsc --noEmit -p tsconfig.electron.json && npm run compile:electron && npm run build:web",
+    "dist": "npm run build && electron-builder",
     "preview": "vite preview",
     "tauri": "tauri"
   },
@@ -16,13 +25,28 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.9.0",
+    "@types/node": "^24.10.1",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",
     "autoprefixer": "^10.4.21",
+    "concurrently": "^9.2.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.8.1",
+    "esbuild": "^0.27.3",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.17",
     "typescript": "~5.8.3",
-    "vite": "^7.1.7"
+    "vite": "^7.1.7",
+    "wait-on": "^8.0.4"
+  },
+  "build": {
+    "appId": "app.bagin.browser",
+    "productName": "Bagin",
+    "files": ["dist/**", "dist-electron/**", "package.json"],
+    "directories": { "buildResources": "src-tauri/icons" },
+    "linux": { "icon": "src-tauri/icons", "artifactName": "${productName}-${version}-${os}-${arch}.${ext}", "maintainer": "Bagin Maintainers <noreply@github.com>", "target": ["AppImage", "deb"], "category": "Network;WebBrowser;" },
+    "win": { "icon": "src-tauri/icons/icon.ico", "artifactName": "${productName}-${version}-${os}-${arch}.${ext}", "target": ["nsis"] },
+    "mac": { "icon": "src-tauri/icons/icon.icns", "artifactName": "${productName}-${version}-${os}-${arch}.${ext}", "target": ["dmg"] }
   }
 }
