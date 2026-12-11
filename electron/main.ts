@@ -34,6 +34,7 @@ let nextTabId = 0;
 let quitting = false;
 let clearingForWindowClose = false;
 let adBlockEnabled = true;
+let capturePreviewVisible = false;
 let selectionWindow: BrowserWindow | null = null;
 let selectionImage: Electron.NativeImage | null = null;
 let selectionImagePath: string | null = null;
@@ -212,6 +213,7 @@ function layoutTabs() {
   if (!active) return;
   const { width, height } = mainWindow.getContentBounds();
   active.view.setBounds({ x: 0, y: panelHeight, width: Math.max(1, width), height: Math.max(1, height - panelHeight) });
+  active.view.setVisible(!capturePreviewVisible);
 }
 
 function activateTab(id: string) {
@@ -636,6 +638,11 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'go_forward': tabs.get(String(args.id))?.view.webContents.goForward(); return;
     case 'reload_tab': tabs.get(String(args.id))?.view.webContents.reload(); return;
     case 'set_panel_height': panelHeight = Math.max(80, Math.min(700, Number(args.height) || 80)); layoutTabs(); return;
+    case 'set_capture_preview': {
+      capturePreviewVisible = Boolean(args.visible);
+      layoutTabs();
+      return;
+    }
     case 'get_settings': return database.settings();
     case 'update_settings': {
       const updated = database.updateSettings(args);

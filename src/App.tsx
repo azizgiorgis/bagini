@@ -133,6 +133,10 @@ function App() {
   const [capturePreview, setCapturePreview] = useState<string | null>(null);
   const [downloadsExpanded, setDownloadsExpanded] = useState(false);
   const [notice, setNotice] = useState('');
+  const closeCapturePreview = useCallback(() => {
+    setCapturePreview(null);
+    void invoke('set_capture_preview', { visible: false }).catch((error) => setNotice(String(error)));
+  }, []);
   const inputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
@@ -228,9 +232,9 @@ function App() {
     const bookmarkPanelHeight = bookmarks.length === 0
       ? 210
       : Math.min(500, 168 + Math.min(bookmarks.length, 7) * 44);
-    const height = capturePreview ? 700 : popover === 'bookmarks' ? bookmarkPanelHeight + 40 : popover === 'settings' ? 720 : popover === 'screenshots' ? 240 : 80;
+    const height = popover === 'bookmarks' ? bookmarkPanelHeight + 40 : popover === 'settings' ? 720 : popover === 'screenshots' ? 240 : 80;
     void invoke('set_panel_height', { height }).catch((error) => setNotice(String(error)));
-  }, [popover, bookmarks.length, capturePreview]);
+  }, [popover, bookmarks.length]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -239,7 +243,10 @@ function App() {
         inputRef.current?.focus();
         inputRef.current?.select();
       }
-      if (event.key === 'Escape') setPopover(null);
+      if (event.key === 'Escape') {
+        setPopover(null);
+        if (capturePreview) closeCapturePreview();
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'h') {
         event.preventDefault();
         void invoke('open_history');
@@ -258,7 +265,7 @@ function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('mousedown', onPointerDown);
     };
-  }, [popover, activeId]);
+  }, [popover, activeId, capturePreview, closeCapturePreview]);
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -311,7 +318,7 @@ function App() {
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       const image = await invoke<string | null>('capture_screenshot', { mode });
       if (image) {
-        await invoke('set_panel_height', { height: 700 });
+        await invoke('set_capture_preview', { visible: true });
         setCapturePreview(image);
       }
     });
@@ -323,7 +330,7 @@ function App() {
       const savedPath = await invoke<string | null>('save_screenshot', { image: capturePreview });
       if (savedPath) {
         setNotice(tr(settings.language, 'savedScreenshot'));
-        setCapturePreview(null);
+        closeCapturePreview();
       }
     });
   };
@@ -333,7 +340,7 @@ function App() {
     void run(async () => {
       await invoke('copy_screenshot', { image: capturePreview });
       setNotice(tr(settings.language, 'copiedScreenshot'));
-      setCapturePreview(null);
+      closeCapturePreview();
     });
   };
 
@@ -630,9 +637,9 @@ function App() {
         )}
       </header>
       {capturePreview && (
-        <div className="capture-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCapturePreview(null); }}>
+        <div className="capture-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCapturePreview(); }}>
           <section className="capture-dialog" role="dialog" aria-modal="true" aria-labelledby="capture-title">
-            <div className="capture-dialog-heading"><strong id="capture-title">{tr(settings.language, 'screenshot')}</strong><button className="icon-button" type="button" aria-label={tr(settings.language, 'closePreview')} onClick={() => setCapturePreview(null)}><Icon name="close" /></button></div>
+            <div className="capture-dialog-heading"><strong id="capture-title">{tr(settings.language, 'screenshot')}</strong><button className="icon-button" type="button" aria-label={tr(settings.language, 'closePreview')} onClick={closeCapturePreview}><Icon name="close" /></button></div>
             <img className="capture-preview-image" src={`data:image/png;base64,${capturePreview}`} alt={tr(settings.language, 'screenshot')} />
             <div className="capture-actions">
               <button className="subtle-button" type="button" onClick={copyScreenshot}>{tr(settings.language, 'copyClipboard')}</button>
