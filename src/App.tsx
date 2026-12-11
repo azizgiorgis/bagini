@@ -8,6 +8,7 @@ type Settings = {
   searchEngine: string;
   historyEnabled: boolean;
   clearDataOnClose: boolean;
+  adBlockEnabled: boolean;
   language: 'tr' | 'en';
 };
 type Bookmark = { id: number; title: string; url: string; folder: string | null; createdAt: string };
@@ -15,12 +16,14 @@ type SearchEngine = { id: string; name: string; template: string; builtIn: boole
 type PasswordEntry = { id: number; name: string; url: string; username: string };
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
 type TabSnapshot = { tabs: Tab[]; activeId: string | null };
-type Popover = 'bookmarks' | 'settings' | null;
+type Popover = 'bookmarks' | 'settings' | 'screenshots' | null;
+type ScreenshotMode = 'tab' | 'window' | 'area' | 'screen';
 
 const defaults: Settings = {
   searchEngine: 'duckduckgo',
   historyEnabled: false,
   clearDataOnClose: true,
+  adBlockEnabled: true,
   language: 'tr',
 };
 
@@ -30,6 +33,7 @@ const translations = {
     minimizeWindow: 'Küçült', maximizeWindow: 'Büyüt', closeWindow: 'Pencereyi kapat',
     historyView: 'Geçmiş', clearHistory: 'Geçmişi temizle', searchHistory: 'Geçmişte ara', noHistory: 'Kayıtlı gezinme yok.', deleteHistory: 'Geçmiş kaydını sil', newWindow: 'Yeni pencere', printPage: 'Sayfayı yazdır',
     about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz.',
+    adBlock: 'Reklamları Gizle', adBlockHint: 'Bilinen reklam ve takip alan adlarını engeller', screenshot: 'Ekran Görüntüsü Al', screenshotTab: 'Geçerli Sekme', screenshotWindow: 'Pencere', screenshotArea: 'Seçili Alan', screenshotScreen: 'Tam Ekran', savePng: 'Dosyaya Kaydet (PNG)', copyClipboard: 'Panoya Kopyala', closePreview: 'Kapat', savedScreenshot: 'Ekran görüntüsü kaydedildi.', copiedScreenshot: 'Ekran görüntüsü panoya kopyalandı.',
     address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
     privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', history: 'Yerel geçmişi kaydet', historyHint: 'Varsayılan olarak kapalıdır', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
@@ -43,6 +47,7 @@ const translations = {
     minimizeWindow: 'Minimize', maximizeWindow: 'Maximize', closeWindow: 'Close window',
     historyView: 'History', clearHistory: 'Clear history', searchHistory: 'Search history', noHistory: 'No history entries.', deleteHistory: 'Delete history entry', newWindow: 'New window', printPage: 'Print page',
     about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync.',
+    adBlock: 'Hide ads', adBlockHint: 'Blocks known advertising and tracking domains', screenshot: 'Take screenshot', screenshotTab: 'Current tab', screenshotWindow: 'Window', screenshotArea: 'Selected area', screenshotScreen: 'Full screen', savePng: 'Save as PNG', copyClipboard: 'Copy to clipboard', closePreview: 'Close', savedScreenshot: 'Screenshot saved.', copiedScreenshot: 'Screenshot copied to clipboard.',
     address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
     privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', history: 'Save local history', historyHint: 'Off by default', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
@@ -125,6 +130,7 @@ function App() {
   const [engineTemplate, setEngineTemplate] = useState('https://example.com/search?q={query}');
   const [bookmarkSearch, setBookmarkSearch] = useState('');
   const [popover, setPopover] = useState<Popover>(null);
+  const [capturePreview, setCapturePreview] = useState<string | null>(null);
   const [downloadsExpanded, setDownloadsExpanded] = useState(false);
   const [notice, setNotice] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -222,9 +228,9 @@ function App() {
     const bookmarkPanelHeight = bookmarks.length === 0
       ? 210
       : Math.min(500, 168 + Math.min(bookmarks.length, 7) * 44);
-    const height = popover === 'bookmarks' ? bookmarkPanelHeight + 40 : popover === 'settings' ? 720 : 80;
+    const height = capturePreview ? 700 : popover === 'bookmarks' ? bookmarkPanelHeight + 40 : popover === 'settings' ? 720 : popover === 'screenshots' ? 240 : 80;
     void invoke('set_panel_height', { height }).catch((error) => setNotice(String(error)));
-  }, [popover, bookmarks.length]);
+  }, [popover, bookmarks.length, capturePreview]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -299,6 +305,38 @@ function App() {
     setPopover(null);
   });
 
+  const takeScreenshot = (mode: ScreenshotMode) => {
+    setPopover(null);
+    void run(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const image = await invoke<string | null>('capture_screenshot', { mode });
+      if (image) {
+        await invoke('set_panel_height', { height: 700 });
+        setCapturePreview(image);
+      }
+    });
+  };
+
+  const saveScreenshot = () => {
+    if (!capturePreview) return;
+    void run(async () => {
+      const savedPath = await invoke<string | null>('save_screenshot', { image: capturePreview });
+      if (savedPath) {
+        setNotice(tr(settings.language, 'savedScreenshot'));
+        setCapturePreview(null);
+      }
+    });
+  };
+
+  const copyScreenshot = () => {
+    if (!capturePreview) return;
+    void run(async () => {
+      await invoke('copy_screenshot', { image: capturePreview });
+      setNotice(tr(settings.language, 'copiedScreenshot'));
+      setCapturePreview(null);
+    });
+  };
+
   const printPage = () => {
     if (activeId) void run(() => invoke('print_tab', { id: activeId }).then(() => undefined));
   };
@@ -351,7 +389,9 @@ function App() {
           ? { historyEnabled: value }
           : key === 'clearDataOnClose'
             ? { clearDataOnClose: value }
-            : { language: value };
+            : key === 'adBlockEnabled'
+              ? { adBlockEnabled: value }
+              : { language: value };
       const next = await invoke<Settings>('update_settings', payload);
       setSettings(next);
     });
@@ -470,6 +510,7 @@ function App() {
         </form>
 
         <div className="right-actions">
+          <button className={`icon-button ${popover === 'screenshots' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-expanded={popover === 'screenshots'} onClick={() => openPopover('screenshots')}><Icon name="camera" /></button>
           <button className="icon-button donate-button" type="button" title={tr(settings.language, 'donate')} aria-label={tr(settings.language, 'donate')} onClick={openDonate}><Icon name="heart" /></button>
           <button className={`icon-button ${popover === 'bookmarks' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-expanded={popover === 'bookmarks'} onClick={() => openPopover('bookmarks')}>
             <Icon name="bookmark" />
@@ -482,7 +523,7 @@ function App() {
         </div>
 
         {popover && (
-          <div className={`popover ${popover === 'bookmarks' ? 'bookmarks-popover' : 'settings-popover'}`} ref={popoverRef} data-no-drag>
+          <div className={`popover ${popover === 'bookmarks' ? 'bookmarks-popover' : popover === 'screenshots' ? 'screenshot-popover' : 'settings-popover'}`} ref={popoverRef} data-no-drag>
             {popover === 'bookmarks' ? (
               <section aria-label={tr(settings.language, 'bookmarks')}>
                 <div className="popover-heading">
@@ -506,6 +547,16 @@ function App() {
                       <button className="icon-button remove-bookmark" type="button" title="Yer imini sil" aria-label="Yer imini sil" onClick={() => removeBookmark(bookmark.id)}><Icon name="trash" /></button>
                     </div>
                   )) : <p className="empty-state">{tr(settings.language, 'emptyBookmarks')}</p>}
+                </div>
+              </section>
+            ) : popover === 'screenshots' ? (
+              <section aria-label={tr(settings.language, 'screenshot')}>
+                <div className="popover-heading"><div><strong>{tr(settings.language, 'screenshot')}</strong><span>{tr(settings.language, 'localOnly')}</span></div><Icon name="camera" className="heading-icon" /></div>
+                <div className="screenshot-options">
+                  <button className="subtle-button" type="button" disabled={!activeId} onClick={() => takeScreenshot('tab')}>{tr(settings.language, 'screenshotTab')}</button>
+                  <button className="subtle-button" type="button" onClick={() => takeScreenshot('window')}>{tr(settings.language, 'screenshotWindow')}</button>
+                  <button className="subtle-button" type="button" onClick={() => takeScreenshot('area')}>{tr(settings.language, 'screenshotArea')}</button>
+                  <button className="subtle-button" type="button" onClick={() => takeScreenshot('screen')}>{tr(settings.language, 'screenshotScreen')}</button>
                 </div>
               </section>
             ) : (
@@ -533,6 +584,10 @@ function App() {
                 <label className="setting-row">
                   <span><strong>{tr(settings.language, 'history')}</strong><small>{tr(settings.language, 'historyHint')}</small></span>
                   <input type="checkbox" checked={settings.historyEnabled} onChange={(event) => updateSetting('historyEnabled', event.target.checked)} />
+                </label>
+                <label className="setting-row">
+                  <span><strong>{tr(settings.language, 'adBlock')}</strong><small>{tr(settings.language, 'adBlockHint')}</small></span>
+                  <input type="checkbox" checked={settings.adBlockEnabled} onChange={(event) => updateSetting('adBlockEnabled', event.target.checked)} />
                 </label>
                 <label className="engine-row">
                   <span><strong>{tr(settings.language, 'searchEngine')}</strong><small>{tr(settings.language, 'searchEngineHint')}</small></span>
@@ -574,6 +629,18 @@ function App() {
           </div>
         )}
       </header>
+      {capturePreview && (
+        <div className="capture-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCapturePreview(null); }}>
+          <section className="capture-dialog" role="dialog" aria-modal="true" aria-labelledby="capture-title">
+            <div className="capture-dialog-heading"><strong id="capture-title">{tr(settings.language, 'screenshot')}</strong><button className="icon-button" type="button" aria-label={tr(settings.language, 'closePreview')} onClick={() => setCapturePreview(null)}><Icon name="close" /></button></div>
+            <img className="capture-preview-image" src={`data:image/png;base64,${capturePreview}`} alt={tr(settings.language, 'screenshot')} />
+            <div className="capture-actions">
+              <button className="subtle-button" type="button" onClick={copyScreenshot}>{tr(settings.language, 'copyClipboard')}</button>
+              <button className="capture-save-button" type="button" onClick={saveScreenshot}>{tr(settings.language, 'savePng')}</button>
+            </div>
+          </section>
+        </div>
+      )}
       {!tabs.length && (
         <section className="welcome" aria-label="Bagin başlangıç ekranı">
           <img className="welcome-mark" src={logo} alt="" />

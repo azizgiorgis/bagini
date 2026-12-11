@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.8",
+  "version": "0.1.9",
   "author": "Bagin Maintainers <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
   "homepage": "https://azizgiorgis.github.io/bagini/",
@@ -49,6 +49,7 @@
       "dist/**",
       "dist-electron/**",
       "electron/about.html",
+      "electron/capture-area.html",
       "electron/history.html",
       "electron/support.html",
       "src/assets/bagin-logo.png",

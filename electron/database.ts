@@ -7,6 +7,7 @@ export type Settings = {
   searchEngine: string;
   historyEnabled: boolean;
   clearDataOnClose: boolean;
+  adBlockEnabled: boolean;
   language: 'tr' | 'en';
 };
 export type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
@@ -47,6 +48,7 @@ export class LocalDatabase {
     setDefault.run('search_engine', 'duckduckgo');
     setDefault.run('history_enabled', 'false');
     setDefault.run('clear_data_on_close', 'true');
+    setDefault.run('ad_block_enabled', 'true');
     setDefault.run('language', 'tr');
     const addEngine = this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)');
     for (const engine of defaultEngines) addEngine.run(engine.id, engine.name, engine.template);
@@ -61,6 +63,7 @@ export class LocalDatabase {
       searchEngine: values.get('search_engine') ?? 'duckduckgo',
       historyEnabled: values.get('history_enabled') === 'true',
       clearDataOnClose: values.get('clear_data_on_close') !== 'false',
+      adBlockEnabled: values.get('ad_block_enabled') !== 'false',
       language,
     };
   }
@@ -70,6 +73,7 @@ export class LocalDatabase {
     if (values.searchEngine) set.run('search_engine', values.searchEngine);
     if (values.historyEnabled !== undefined) set.run('history_enabled', String(values.historyEnabled));
     if (values.clearDataOnClose !== undefined) set.run('clear_data_on_close', String(values.clearDataOnClose));
+    if (values.adBlockEnabled !== undefined) set.run('ad_block_enabled', String(values.adBlockEnabled));
     if (values.language) set.run('language', values.language);
     return this.settings();
   }
@@ -150,7 +154,7 @@ export class LocalDatabase {
   clearAll() {
     this.db.exec('DELETE FROM bookmarks; DELETE FROM history; DELETE FROM downloads; DELETE FROM passwords; DELETE FROM search_engines WHERE built_in=0; DELETE FROM settings;');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
-    set.run('search_engine', 'duckduckgo'); set.run('history_enabled', 'false'); set.run('clear_data_on_close', 'true'); set.run('language', 'tr');
+    set.run('search_engine', 'duckduckgo'); set.run('history_enabled', 'false'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr');
     for (const engine of defaultEngines) this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)').run(engine.id, engine.name, engine.template);
   }
 

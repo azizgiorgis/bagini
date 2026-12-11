@@ -1,6 +1,7 @@
-import { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, safeStorage, session } from 'electron';
+import { app, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, screen, session } from 'electron';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { LocalDatabase, type HistoryEntry, type TabInfo } from './database.js';
 
 const here = __dirname;
@@ -11,6 +12,12 @@ const historyVisitByTab = new Map<string, number | null>();
 const pendingDownloadPaths = new Map<number, string>();
 const DONATE_URL = 'https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&src=pl';
 const PAGES_URL = 'https://azizgiorgis.github.io/bagini/';
+const blockedAdDomains = [
+  'doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adnxs.com', 'taboola.com',
+  'outbrain.com', 'criteo.com', 'criteo.net', 'adform.net', 'adsrvr.org', 'scorecardresearch.com',
+  'quantserve.com', 'amazon-adsystem.com', 'serving-sys.com', 'smartadserver.com', 'zedo.com',
+  'rubiconproject.com', 'openx.net', 'pubmatic.com',
+];
 const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8')) as {
   name?: string;
   productName?: string;
@@ -26,6 +33,11 @@ let panelHeight = TOOLBAR_HEIGHT;
 let nextTabId = 0;
 let quitting = false;
 let clearingForWindowClose = false;
+let adBlockEnabled = true;
+let selectionWindow: BrowserWindow | null = null;
+let selectionImage: Electron.NativeImage | null = null;
+let selectionImagePath: string | null = null;
+let resolveAreaCapture: ((image: string | null) => void) | null = null;
 
 app.setName('Bagin');
 const appDataPath = process.platform === 'linux'
@@ -69,6 +81,119 @@ function emit(channel: string, payload: unknown) {
 function getBrowserSession(): Electron.Session {
   if (!browserSession) throw new Error('Tarayıcı oturumu henüz başlatılmadı.');
   return browserSession;
+}
+
+function installAdBlocker() {
+  getBrowserSession().webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+    if (!adBlockEnabled || details.resourceType === 'mainFrame') {
+      callback({});
+      return;
+    }
+    let host = '';
+    try { host = new URL(details.url).hostname.toLowerCase().replace(/\.$/, ''); } catch { callback({}); return; }
+    const blocked = blockedAdDomains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+    callback({ cancel: blocked });
+  });
+}
+
+async function captureDesktopSource(type: 'window' | 'screen'): Promise<Electron.NativeImage> {
+  if (!mainWindow) throw new Error('Ana pencere hazır değil.');
+  const display = screen.getDisplayMatching(mainWindow.getBounds());
+  const [sourceWidth, sourceHeight] = type === 'window'
+    ? mainWindow.getSize()
+    : [display.size.width, display.size.height];
+  const thumbnailSize = {
+    width: Math.max(1, Math.round(sourceWidth * display.scaleFactor)),
+    height: Math.max(1, Math.round(sourceHeight * display.scaleFactor)),
+  };
+  const sources = await desktopCapturer.getSources({ types: [type], thumbnailSize });
+  const source = type === 'window'
+    ? sources.find((candidate) => candidate.name === mainWindow?.getTitle())
+    : sources.find((candidate) => candidate.display_id === String(display.id)) ?? sources[0];
+  if (!source || source.thumbnail.isEmpty()) {
+    throw new Error('Ekran görüntüsü alınamadı. macOS kullanıyorsanız Bagin için Ekran Kaydı iznini açın.');
+  }
+  return source.thumbnail;
+}
+
+async function captureSelectedArea(): Promise<string | null> {
+  if (!mainWindow || selectionWindow) throw new Error('Alan seçimi şu anda kullanılamıyor.');
+  const image = await captureDesktopSource('screen');
+  const display = screen.getDisplayMatching(mainWindow.getBounds());
+  const size = image.getSize();
+  const filePath = path.join(app.getPath('temp'), `bagin-area-${Date.now()}.png`);
+  writeFileSync(filePath, image.toPNG());
+  selectionImage = image;
+  selectionImagePath = filePath;
+
+  return new Promise((resolve, reject) => {
+    resolveAreaCapture = resolve;
+    selectionWindow = new BrowserWindow({
+      x: display.bounds.x,
+      y: display.bounds.y,
+      width: display.bounds.width,
+      height: display.bounds.height,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      resizable: false,
+      movable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      hasShadow: false,
+      webPreferences: {
+        preload: path.join(here, 'preload.cjs'),
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+      },
+    });
+    selectionWindow.setAlwaysOnTop(true, 'floating');
+    selectionWindow.once('closed', () => {
+      selectionWindow = null;
+      selectionImage = null;
+      if (selectionImagePath) {
+        try { unlinkSync(selectionImagePath); } catch { /* temporary capture may already be removed */ }
+        selectionImagePath = null;
+      }
+      const pending = resolveAreaCapture;
+      resolveAreaCapture = null;
+      pending?.(null);
+    });
+    void selectionWindow.loadFile(path.join(here, '../electron/capture-area.html'), {
+      query: { image: pathToFileURL(filePath).toString(), width: String(size.width), height: String(size.height), language: browserLanguage() },
+    }).then(() => selectionWindow?.show()).catch((error) => {
+      resolveAreaCapture = null;
+      selectionWindow?.close();
+      reject(error);
+    });
+  });
+}
+
+async function captureScreenshot(mode: string): Promise<string | null> {
+  if (mode === 'area') return captureSelectedArea();
+  if (mode === 'tab') {
+    const tab = activeTabId ? tabs.get(activeTabId) : null;
+    if (!tab) throw new Error('Ekran görüntüsü alınacak etkin sekme yok.');
+    const image = await tab.view.webContents.capturePage();
+    if (image.isEmpty()) throw new Error('Etkin sekmenin görüntüsü alınamadı.');
+    return image.toPNG().toString('base64');
+  }
+  if (mode === 'window' || mode === 'screen') {
+    const image = await captureDesktopSource(mode === 'window' ? 'window' : 'screen');
+    return image.toPNG().toString('base64');
+  }
+  throw new Error('Bilinmeyen ekran görüntüsü türü.');
+}
+
+function screenshotBuffer(value: unknown): Buffer {
+  if (typeof value !== 'string' || value.length < 16 || value.length > 100_000_000) {
+    throw new Error('Ekran görüntüsü verisi geçersiz veya çok büyük.');
+  }
+  const image = Buffer.from(value, 'base64');
+  if (image.length === 0 || nativeImage.createFromBuffer(image).isEmpty()) throw new Error('PNG görüntüsü okunamadı.');
+  return image;
 }
 
 function tabSnapshot() {
@@ -424,7 +549,9 @@ function closeTab(id: string) {
 }
 
 function validateSender(event: Electron.IpcMainInvokeEvent) {
-  if ((!mainWindow || event.sender !== mainWindow.webContents) && (!historyWindow || event.sender !== historyWindow.webContents)) {
+  if ((!mainWindow || event.sender !== mainWindow.webContents) &&
+      (!historyWindow || event.sender !== historyWindow.webContents) &&
+      (!selectionWindow || event.sender !== selectionWindow.webContents)) {
     throw new Error('Bu işlem yalnızca yerel uygulama arayüzünden çağrılabilir.');
   }
 }
@@ -510,7 +637,54 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'reload_tab': tabs.get(String(args.id))?.view.webContents.reload(); return;
     case 'set_panel_height': panelHeight = Math.max(80, Math.min(700, Number(args.height) || 80)); layoutTabs(); return;
     case 'get_settings': return database.settings();
-    case 'update_settings': return database.updateSettings(args);
+    case 'update_settings': {
+      const updated = database.updateSettings(args);
+      adBlockEnabled = updated.adBlockEnabled;
+      return updated;
+    }
+    case 'capture_screenshot': return captureScreenshot(String(args.mode ?? ''));
+    case 'save_screenshot': {
+      const data = screenshotBuffer(args.image);
+      const fileName = `Bagin-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
+      const result = await dialog.showSaveDialog({
+        title: browserLanguage() === 'tr' ? 'Ekran görüntüsünü kaydet' : 'Save screenshot',
+        defaultPath: path.join(app.getPath('pictures'), fileName),
+        filters: [{ name: 'PNG', extensions: ['png'] }],
+      });
+      if (result.canceled || !result.filePath) return null;
+      writeFileSync(result.filePath, data);
+      return result.filePath;
+    }
+    case 'copy_screenshot': {
+      const image = nativeImage.createFromBuffer(screenshotBuffer(args.image));
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })]);
+      return true;
+    }
+    case 'finish_area_capture': {
+      if (event.sender !== selectionWindow?.webContents || !selectionImage || !resolveAreaCapture) {
+        throw new Error('Alan seçimi artık etkin değil.');
+      }
+      const size = selectionImage.getSize();
+      const x = Math.max(0, Math.min(size.width, Math.round(Number(args.x) || 0)));
+      const y = Math.max(0, Math.min(size.height, Math.round(Number(args.y) || 0)));
+      const width = Math.max(0, Math.min(size.width - x, Math.round(Number(args.width) || 0)));
+      const height = Math.max(0, Math.min(size.height - y, Math.round(Number(args.height) || 0)));
+      if (width < 2 || height < 2) throw new Error('Lütfen daha büyük bir alan seçin.');
+      const image = selectionImage.crop({ x, y, width, height }).toPNG().toString('base64');
+      const resolve = resolveAreaCapture;
+      resolveAreaCapture = null;
+      resolve(image);
+      selectionWindow?.close();
+      return true;
+    }
+    case 'cancel_area_capture': {
+      if (event.sender !== selectionWindow?.webContents) throw new Error('Alan seçimi penceresi bulunamadı.');
+      const resolve = resolveAreaCapture;
+      resolveAreaCapture = null;
+      resolve?.(null);
+      selectionWindow?.close();
+      return true;
+    }
     case 'list_search_engines': return database.searchEngines();
     case 'add_search_engine': return database.addSearchEngine(String(args.name), String(args.template));
     case 'remove_search_engine': database.removeSearchEngine(String(args.id)); return;
@@ -536,6 +710,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'clear_all_data': {
       database.clearAll();
+      adBlockEnabled = database.settings().adBlockEnabled;
       await getBrowserSession().clearStorageData();
       await getBrowserSession().clearCache();
       emit('downloads-changed', []);
@@ -594,9 +769,11 @@ function createMainWindow() {
 
 app.whenReady().then(() => {
   database = new LocalDatabase(app.getPath('userData'));
+  adBlockEnabled = database.settings().adBlockEnabled;
   ipcMain.handle('bagini:invoke', (event, message: { command: string; args?: Record<string, any> }) =>
     invokeCommand(event, message.command, message.args));
   browserSession = session.fromPartition(sharedSessionPartition);
+  installAdBlocker();
   browserSession.on('will-download', (_event, item, contents) => {
     const target = (contents && pendingDownloadPaths.get(contents.id)) || item.getSavePath() || path.join(app.getPath('downloads'), item.getFilename());
     if (contents) pendingDownloadPaths.delete(contents.id);
