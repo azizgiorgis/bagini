@@ -11,9 +11,10 @@ export type Settings = {
 };
 export type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 export type Bookmark = { id: number; title: string; url: string; folder: string | null; createdAt: string };
-export type TabInfo = { id: string; title: string; url: string };
+export type TabInfo = { id: string; title: string; url: string; favicon?: string };
 export type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
 export type PasswordEntry = { id: number; name: string; url: string; username: string };
+export type HistoryEntry = { id: number; title: string; url: string; visitedAt: string };
 
 const defaultEngines: SearchEngine[] = [
   { id: 'duckduckgo', name: 'DuckDuckGo', template: 'https://duckduckgo.com/?q={query}', builtIn: true },
@@ -38,6 +39,7 @@ export class LocalDatabase {
       CREATE TABLE IF NOT EXISTS search_engines (id TEXT PRIMARY KEY, name TEXT NOT NULL, template TEXT NOT NULL, built_in INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL UNIQUE, folder TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
       CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL, visited_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+      CREATE INDEX IF NOT EXISTS history_visited_at_idx ON history(visited_at DESC);
       CREATE TABLE IF NOT EXISTS downloads (id INTEGER PRIMARY KEY, url TEXT NOT NULL, path TEXT NOT NULL, file_name TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TEXT);
       CREATE TABLE IF NOT EXISTS passwords (id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, username TEXT NOT NULL, encrypted_secret BLOB NOT NULL);
     `);
@@ -106,6 +108,17 @@ export class LocalDatabase {
   downloads(): DownloadEntry[] { return this.db.prepare('SELECT id,url,path,file_name AS fileName,status,started_at AS startedAt,finished_at AS finishedAt FROM downloads ORDER BY id DESC').all() as DownloadEntry[]; }
   passwords(): PasswordEntry[] { return this.db.prepare('SELECT id,name,url,username FROM passwords ORDER BY id DESC').all() as PasswordEntry[]; }
 
+  history(search = ''): HistoryEntry[] {
+    const query = `%${search}%`;
+    return this.db.prepare(`
+      SELECT id,title,url,visited_at AS visitedAt FROM history
+      WHERE title LIKE ? OR url LIKE ? ORDER BY id DESC LIMIT 1000
+    `).all(query, query) as HistoryEntry[];
+  }
+
+  removeHistoryEntry(id: number) { this.db.prepare('DELETE FROM history WHERE id=?').run(id); }
+  clearHistory() { this.db.prepare('DELETE FROM history').run(); }
+
   importBookmarks(items: { title: string; url: string; folder?: string | null }[]) {
     const insert = this.db.prepare('INSERT OR IGNORE INTO bookmarks(title,url,folder) VALUES (?,?,?)');
     this.db.exec('BEGIN IMMEDIATE');
@@ -142,8 +155,14 @@ export class LocalDatabase {
   }
 
   clearFinishedDownloads() { this.db.prepare("DELETE FROM downloads WHERE status != 'downloading'").run(); }
-  recordVisit(title: string, url: string) {
-    if (this.settings().historyEnabled) this.db.prepare('INSERT INTO history(title,url) VALUES (?,?)').run(title, url);
+  recordVisit(title: string, url: string): number | null {
+    if (!this.settings().historyEnabled) return null;
+    const result = this.db.prepare('INSERT INTO history(title,url) VALUES (?,?)').run(title, url);
+    return Number(result.lastInsertRowid);
+  }
+  updateVisitTitle(id: number | null, title: string) {
+    if (id === null) return;
+    this.db.prepare('UPDATE history SET title=? WHERE id=?').run(title, id);
   }
   close() { this.db.close(); }
 }

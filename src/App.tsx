@@ -3,7 +3,7 @@ import { invoke, listen, type UnlistenFn } from './lib/desktop';
 import logo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 
-type Tab = { id: string; title: string; url: string };
+type Tab = { id: string; title: string; url: string; favicon?: string };
 type Settings = {
   searchEngine: string;
   historyEnabled: boolean;
@@ -28,6 +28,7 @@ const translations = {
   tr: {
     tabs: 'Sekmeler', newTab: 'Yeni sekme', closeTab: 'Sekmeyi kapat', back: 'Geri', forward: 'İleri', reload: 'Yenile',
     minimizeWindow: 'Küçült', maximizeWindow: 'Büyüt', closeWindow: 'Pencereyi kapat',
+    historyView: 'Geçmiş', clearHistory: 'Geçmişi temizle', searchHistory: 'Geçmişte ara', noHistory: 'Kayıtlı gezinme yok.', deleteHistory: 'Geçmiş kaydını sil', newWindow: 'Yeni pencere', printPage: 'Sayfayı yazdır',
     address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
     privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', history: 'Yerel geçmişi kaydet', historyHint: 'Varsayılan olarak kapalıdır', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
@@ -39,6 +40,7 @@ const translations = {
   en: {
     tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload',
     minimizeWindow: 'Minimize', maximizeWindow: 'Maximize', closeWindow: 'Close window',
+    historyView: 'History', clearHistory: 'Clear history', searchHistory: 'Search history', noHistory: 'No history entries.', deleteHistory: 'Delete history entry', newWindow: 'New window', printPage: 'Print page',
     address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
     privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', history: 'Save local history', historyHint: 'Off by default', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
@@ -167,6 +169,7 @@ function App() {
     let unlisten: UnlistenFn | undefined;
     let unlistenNewTab: UnlistenFn | undefined;
     let unlistenDownloads: UnlistenFn | undefined;
+    let unlistenOpenHistory: UnlistenFn | undefined;
     void Promise.all([
       invoke<TabSnapshot>('list_tabs'),
       invoke<Settings>('get_settings'),
@@ -179,16 +182,19 @@ function App() {
           .catch((error) => setNotice(String(error)));
       }),
       listen<DownloadEntry[]>('downloads-changed', (event) => setDownloads(event.payload)),
-    ]).then(([snapshot, loadedSettings, loadedEngines, loadedDownloads, stop, stopNewTab, stopDownloads]) => {
+      listen<null>('open-history', () => { void invoke('open_history'); }),
+    ]).then(([snapshot, loadedSettings, loadedEngines, loadedDownloads, stop, stopNewTab, stopDownloads, stopOpenHistory]) => {
       if (disposed) {
         stop();
         stopNewTab();
         stopDownloads();
+        stopOpenHistory();
         return;
       }
       unlisten = stop;
       unlistenNewTab = stopNewTab;
       unlistenDownloads = stopDownloads;
+      unlistenOpenHistory = stopOpenHistory;
       applySnapshot(snapshot);
       setSettings(loadedSettings);
       setEngines(loadedEngines);
@@ -199,6 +205,7 @@ function App() {
       unlisten?.();
       unlistenNewTab?.();
       unlistenDownloads?.();
+      unlistenOpenHistory?.();
     };
   }, [applySnapshot, refreshTabs]);
 
@@ -212,7 +219,7 @@ function App() {
     const bookmarkPanelHeight = bookmarks.length === 0
       ? 210
       : Math.min(500, 168 + Math.min(bookmarks.length, 7) * 44);
-    const height = popover === 'bookmarks' ? bookmarkPanelHeight : popover === 'settings' ? 590 : popover === 'downloads' ? 400 : 40;
+    const height = popover === 'bookmarks' ? bookmarkPanelHeight + 40 : popover === 'settings' ? 630 : popover === 'downloads' ? 440 : 80;
     void invoke('set_panel_height', { height }).catch((error) => setNotice(String(error)));
   }, [popover, bookmarks.length]);
 
@@ -224,6 +231,14 @@ function App() {
         inputRef.current?.select();
       }
       if (event.key === 'Escape') setPopover(null);
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'h') {
+        event.preventDefault();
+        void invoke('open_history');
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
+        event.preventDefault();
+        if (activeId) void invoke('print_tab', { id: activeId });
+      }
     };
     const onPointerDown = (event: globalThis.MouseEvent) => {
       if (popover && !popoverRef.current?.contains(event.target as Node)) setPopover(null);
@@ -234,7 +249,7 @@ function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('mousedown', onPointerDown);
     };
-  }, [popover]);
+  }, [popover, activeId]);
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -265,6 +280,17 @@ function App() {
     await refreshTabs();
     inputRef.current?.focus();
   });
+
+  const openHistory = () => void run(async () => {
+    await invoke('open_history');
+    setPopover(null);
+  });
+
+  const printPage = () => {
+    if (activeId) void run(() => invoke('print_tab', { id: activeId }).then(() => undefined));
+  };
+
+  const openNewWindow = () => void run(() => invoke('open_new_window').then(() => undefined));
 
   const activateTab = (id: string) => void run(async () => {
     await invoke('activate_tab', { id });
@@ -387,34 +413,37 @@ function App() {
   return (
     <main className="app-shell">
       <header className="topbar" aria-label={settings.language === 'tr' ? 'Tarayıcı araç çubuğu' : 'Browser toolbar'}>
-        <div className="brand" data-no-drag title="Bagin">
-          <img className="brand-mark" src={logo} alt="Bagin" />
+        <div className="toolbar-row tab-row">
+          <div className="brand" title="Bagin"><img className="brand-mark" src={logo} alt="Bagin" /></div>
+          <nav className="tabs" aria-label={tr(settings.language, 'tabs')}>
+            {tabs.map((tab) => (
+              <div className={`tab ${tab.id === activeId ? 'tab-active' : ''}`} key={tab.id}>
+                <button className="tab-select" type="button" title={`${tab.title}\n${tab.url}`} onClick={() => activateTab(tab.id)}>
+                  {tab.favicon ? <img className="tab-favicon" src={tab.favicon} alt="" /> : <span className="tab-favicon-placeholder"><Icon name="globe" /></span>}
+                  <span className="tab-title">{displayTitle(tab)}</span>
+                </button>
+                <button className="tab-close" type="button" aria-label={tr(settings.language, 'closeTab')} title={tr(settings.language, 'closeTab')} onClick={(event) => closeTab(event, tab.id)}><Icon name="close" /></button>
+              </div>
+            ))}
+            <button className="icon-button new-tab" type="button" title={tr(settings.language, 'newTab')} aria-label={tr(settings.language, 'newTab')} onClick={createTab}><Icon name="plus" /></button>
+          </nav>
+          <div className="upper-actions">
+            <button className="icon-button" type="button" title={tr(settings.language, 'historyView')} aria-label={tr(settings.language, 'historyView')} onClick={openHistory}><Icon name="history" /></button>
+            <button className="icon-button" type="button" title={tr(settings.language, 'newWindow')} aria-label={tr(settings.language, 'newWindow')} onClick={openNewWindow}><Icon name="window" /></button>
+          </div>
+          <div className="window-controls">
+            <button className="window-button" type="button" title={tr(settings.language, 'minimizeWindow')} aria-label={tr(settings.language, 'minimizeWindow')} onClick={() => void invoke('window:minimize')}><Icon name="minus" /></button>
+            <button className="window-button" type="button" title={tr(settings.language, 'maximizeWindow')} aria-label={tr(settings.language, 'maximizeWindow')} onClick={() => void invoke('window:toggle-maximize')}><Icon name="maximize" /></button>
+            <button className="window-button close-window" type="button" title={tr(settings.language, 'closeWindow')} aria-label={tr(settings.language, 'closeWindow')} onClick={() => void invoke('window:close')}><Icon name="close" /></button>
+          </div>
         </div>
 
-        <nav className="tabs" aria-label={tr(settings.language, 'tabs')} data-no-drag>
-          {tabs.map((tab) => (
-            <div
-              className={`tab ${tab.id === activeId ? 'tab-active' : ''}`}
-              key={tab.id}
-            >
-              <button className="tab-select" type="button" title={tab.url} onClick={() => activateTab(tab.id)}>
-                <span className="tab-title">{displayTitle(tab)}</span>
-              </button>
-              <button className="tab-close" type="button" aria-label={tr(settings.language, 'closeTab')} title={tr(settings.language, 'closeTab')} onClick={(event) => closeTab(event, tab.id)}>
-                <Icon name="close" />
-              </button>
-            </div>
-          ))}
-          <button className="icon-button new-tab" data-no-drag type="button" title={tr(settings.language, 'newTab')} aria-label={tr(settings.language, 'newTab')} onClick={createTab}>
-            <Icon name="plus" />
-          </button>
-        </nav>
-
-        <div className="navigation" data-no-drag>
+        <div className="toolbar-row address-row">
+          <div className="navigation">
           <button className="icon-button" type="button" title={tr(settings.language, 'back')} aria-label={tr(settings.language, 'back')} disabled={!activeId} onClick={() => navigateAction('go_back')}><Icon name="back" /></button>
           <button className="icon-button" type="button" title={tr(settings.language, 'forward')} aria-label={tr(settings.language, 'forward')} disabled={!activeId} onClick={() => navigateAction('go_forward')}><Icon name="forward" /></button>
           <button className="icon-button" type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')}><Icon name="reload" /></button>
-        </div>
+          </div>
 
         <form className="address-form" data-no-drag onSubmit={navigate}>
           <Icon name={activeTab?.url.startsWith('https:') ? 'lock' : 'search'} className="address-state" />
@@ -432,10 +461,12 @@ function App() {
           {url && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
         </form>
 
-        <div className="right-actions" data-no-drag>
+        <div className="right-actions">
           <button className="icon-button" type="button" title={tr(settings.language, 'bookmark')} aria-label={tr(settings.language, 'bookmark')} disabled={!activeTab} onClick={addBookmark}>
             <Icon name="star" />
           </button>
+          <button className="icon-button" type="button" title={tr(settings.language, 'historyView')} aria-label={tr(settings.language, 'historyView')} onClick={openHistory}><Icon name="history" /></button>
+          <button className="icon-button" type="button" title={tr(settings.language, 'printPage')} aria-label={tr(settings.language, 'printPage')} disabled={!activeId} onClick={printPage}><Icon name="print" /></button>
           <button className={`icon-button ${popover === 'downloads' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} aria-expanded={popover === 'downloads'} onClick={() => openPopover('downloads')}>
             <Icon name="download" />
           </button>
@@ -447,10 +478,6 @@ function App() {
           </button>
         </div>
 
-        <div className="window-controls" data-no-drag>
-          <button className="window-button" type="button" title={tr(settings.language, 'minimizeWindow')} aria-label={tr(settings.language, 'minimizeWindow')} onClick={() => void invoke('window:minimize')}><Icon name="minus" /></button>
-          <button className="window-button" type="button" title={tr(settings.language, 'maximizeWindow')} aria-label={tr(settings.language, 'maximizeWindow')} onClick={() => void invoke('window:toggle-maximize')}><Icon name="maximize" /></button>
-          <button className="window-button close-window" type="button" title={tr(settings.language, 'closeWindow')} aria-label={tr(settings.language, 'closeWindow')} onClick={() => void invoke('window:close')}><Icon name="close" /></button>
         </div>
 
         {popover && (

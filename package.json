@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.6",
   "author": "Bagin Maintainers <noreply@github.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
   "homepage": "https://azizgiorgis.github.io/bagini/",
@@ -45,10 +45,38 @@
   "build": {
     "appId": "app.bagin.browser",
     "productName": "Bagin",
-    "files": ["dist/**", "dist-electron/**", "package.json"],
-    "directories": { "buildResources": "src-tauri/icons" },
-    "linux": { "icon": "src-tauri/icons", "artifactName": "${productName}-${version}-${os}-${arch}.${ext}", "maintainer": "Bagin Maintainers <noreply@github.com>", "target": ["AppImage", "deb"], "category": "Network;WebBrowser;" },
-    "win": { "icon": "src-tauri/icons/icon.ico", "artifactName": "${productName}-${version}-${os}-${arch}.${ext}", "target": ["nsis"] },
-    "mac": { "icon": "src-tauri/icons/icon.icns", "artifactName": "${productName}-${version}-${os}-${arch}.${ext}", "target": ["dmg"] }
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "electron/history.html",
+      "package.json"
+    ],
+    "directories": {
+      "buildResources": "src-tauri/icons"
+    },
+    "linux": {
+      "icon": "src-tauri/icons",
+      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+      "maintainer": "Bagin Maintainers <noreply@github.com>",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Network;WebBrowser;"
+    },
+    "win": {
+      "icon": "src-tauri/icons/icon.ico",
+      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+      "target": [
+        "nsis"
+      ]
+    },
+    "mac": {
+      "icon": "src-tauri/icons/icon.icns",
+      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+      "target": [
+        "dmg"
+      ]
+    }
   }
 }

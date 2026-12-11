@@ -28,13 +28,14 @@ Her uzak site ayrı `WebContentsView` içinde açılır; Node.js erişimi ve Bag
 
 ## Yayınlama
 
-`docs/` GitHub Pages tanıtım sayfasıdır. `.github/workflows/pages.yml` `main` dalına yapılan her gönderimde sayfayı yayımlar. Release iş akışı `v*` etiketiyle Linux, Windows ve macOS paketlerini oluşturur.
+`docs/` GitHub Pages tanıtım sayfasıdır. `.github/workflows/pages.yml` `main` dalına yapılan belge gönderiminde sayfayı yayımlar. `.github/workflows/release.yml`, `package.json` değiştiğinde Linux, Windows ve macOS paketlerini oluşturup sürüm numarasından Release yayımlar. Windows paketi Windows 10 ve üzerini hedefler.
 
-Yeni sürüm etiketi örneği:
+Yeni sürüm için `package.json` sürümünü artırıp `main` dalına gönderin:
 
 ```sh
-git tag v0.1.5
-git push origin v0.1.5
+git add package.json package-lock.json
+git commit -m "Release Bagin 0.1.6"
+git push origin main
 ```
 
 Paketler imzasızdır; işletim sistemi ilk açılışta yayıncı uyarısı gösterebilir.

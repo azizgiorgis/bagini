@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Geçmiş — Bagin</title>
+    <style>
+      :root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #17191f; color: #e7e9ee; }
+      * { box-sizing: border-box; }
+      body { max-width: 920px; margin: 0 auto; padding: 36px 24px; }
+      header { position: sticky; top: 0; padding: 8px 0 14px; background: #17191f; }
+      h1 { margin: 0 0 16px; font-size: 24px; font-weight: 600; }
+      .tools { display: flex; gap: 8px; }
+      input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid #343741; border-radius: 8px; outline: none; background: #202229; color: inherit; font: inherit; }
+      input:focus { border-color: #71806c; }
+      button { border: 1px solid #42464f; border-radius: 7px; background: #292c34; color: inherit; padding: 8px 11px; font: inherit; cursor: pointer; }
+      button:hover { background: #373a43; }
+      .entry { display: flex; align-items: center; gap: 12px; padding: 12px 8px; border-bottom: 1px solid #30333b; }
+      .open { flex: 1; min-width: 0; border: 0; padding: 0; text-align: left; background: transparent; }
+      .open:hover { background: transparent; }
+      .title, .url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .title { font-weight: 550; }
+      .url, time { margin-top: 4px; color: #969ba5; font-size: 12px; }
+      .delete { flex: 0 0 auto; padding: 6px 9px; }
+      .empty { padding: 32px; color: #969ba5; text-align: center; }
+      @media (max-width: 560px) { body { padding: 22px 14px; } .tools { flex-direction: column; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1 id="heading">Geçmiş</h1>
+      <div class="tools">
+        <input id="search" type="search" placeholder="Geçmişte ara" aria-label="Geçmişte ara" />
+        <button id="clear" type="button">Geçmişi temizle</button>
+      </div>
+    </header>
+    <main id="entries" aria-live="polite"></main>
+    <script>
+      let tr = (window.navigator.language || '').toLowerCase().startsWith('tr');
+      function applyLanguage(language) {
+        tr = language !== 'en';
+        document.documentElement.lang = tr ? 'tr' : 'en';
+        document.title = tr ? 'Geçmiş — Bagin' : 'History — Bagin';
+        document.querySelector('#heading').textContent = tr ? 'Geçmiş' : 'History';
+        document.querySelector('#search').placeholder = tr ? 'Geçmişte ara' : 'Search history';
+        document.querySelector('#search').setAttribute('aria-label', tr ? 'Geçmişte ara' : 'Search history');
+        document.querySelector('#clear').textContent = tr ? 'Geçmişi temizle' : 'Clear history';
+      }
+      const search = document.querySelector('#search');
+      const entries = document.querySelector('#entries');
+      window.bagini.listen('history-changed', () => { void load(); });
+      window.bagini.invoke('get_settings').then((settings) => applyLanguage(settings.language));
+      async function load() {
+        const rows = await window.bagini.invoke('list_history', { search: search.value });
+        entries.replaceChildren();
+        if (!rows.length) {
+          const empty = document.createElement('p');
+          empty.className = 'empty';
+          empty.textContent = tr ? 'Kayıtlı gezinme yok.' : 'No history entries.';
+          entries.append(empty);
+          return;
+        }
+        for (const row of rows) {
+          const item = document.createElement('article');
+          item.className = 'entry';
+          const open = document.createElement('button');
+          open.className = 'open';
+          open.title = row.url;
+          const title = document.createElement('span');
+          title.className = 'title';
+          title.textContent = row.title || row.url;
+          const url = document.createElement('span');
+          url.className = 'url';
+          url.textContent = row.url;
+          const time = document.createElement('time');
+          time.dateTime = row.visitedAt;
+          time.textContent = new Date(row.visitedAt.replace(' ', 'T') + 'Z').toLocaleString(tr ? 'tr-TR' : undefined);
+          open.append(title, url, time);
+          open.addEventListener('click', () => window.bagini.invoke('open_tab_url', { input: row.url }));
+          const remove = document.createElement('button');
+          remove.className = 'delete';
+          remove.type = 'button';
+          remove.textContent = tr ? 'Sil' : 'Delete';
+          remove.setAttribute('aria-label', `${tr ? 'Geçmiş kaydını sil' : 'Delete history entry'}: ${row.title || row.url}`);
+          remove.addEventListener('click', async () => {
+            await window.bagini.invoke('delete_history_entry', { id: row.id });
+            await load();
+          });
+          item.append(open, remove);
+          entries.append(item);
+        }
+      }
+      let timer;
+      search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 120); });
+      document.querySelector('#clear').addEventListener('click', async () => {
+        await window.bagini.invoke('clear_history');
+        await load();
+      });
+      load();
+    </script>
+  </body>
+</html>

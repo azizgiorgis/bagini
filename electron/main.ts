@@ -1,13 +1,16 @@
-import { app, BrowserWindow, WebContentsView, ipcMain, safeStorage, session } from 'electron';
+import { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, safeStorage, session } from 'electron';
 import path from 'node:path';
-import { LocalDatabase, type TabInfo } from './database.js';
+import { LocalDatabase, type HistoryEntry, type TabInfo } from './database.js';
 
 const here = __dirname;
-const TOOLBAR_HEIGHT = 40;
+const TOOLBAR_HEIGHT = 80;
 const sharedSessionPartition = 'persist:bagini';
 const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
+const historyVisitByTab = new Map<string, number | null>();
+const pendingDownloadPaths = new Map<number, string>();
 let database: LocalDatabase;
 let mainWindow: BrowserWindow | null = null;
+let historyWindow: BrowserWindow | null = null;
 let browserSession: Electron.Session | null = null;
 let activeTabId: string | null = null;
 let panelHeight = TOOLBAR_HEIGHT;
@@ -51,6 +54,7 @@ function resolveInput(input: string): string {
 
 function emit(channel: string, payload: unknown) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(`bagini:event:${channel}`, payload);
+  if (historyWindow && !historyWindow.isDestroyed()) historyWindow.webContents.send(`bagini:event:${channel}`, payload);
 }
 
 function getBrowserSession(): Electron.Session {
@@ -60,6 +64,10 @@ function getBrowserSession(): Electron.Session {
 
 function tabSnapshot() {
   return { tabs: [...tabs.values()].map(({ info }) => info), activeId: activeTabId };
+}
+
+function browserLanguage(): 'tr' | 'en' {
+  return database?.settings().language === 'en' ? 'en' : 'tr';
 }
 
 function emitTabs() { emit('tabs-changed', tabSnapshot()); }
@@ -93,9 +101,125 @@ function authPopupAllowed(value: string, openerHost: string): boolean {
     (host === openerHost || host === 'firebaseapp.com' || host.endsWith('.firebaseapp.com') || host === 'web.app' || host.endsWith('.web.app'));
 }
 
-function createTab(input: string): TabInfo {
+function createAuxiliaryWindow(value: string): BrowserWindow | null {
+  const url = isWebUrl(value);
+  if (!url) return null;
+  const child = new BrowserWindow({
+    width: 1100,
+    height: 760,
+    title: `${url.hostname} — Bagin`,
+    autoHideMenuBar: true,
+    webPreferences: {
+      session: getBrowserSession(),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+    },
+  });
+  child.webContents.setWindowOpenHandler(({ url: target }) => {
+    if (authPopupAllowed(target, url.hostname)) return { action: 'allow' };
+    return { action: 'deny' };
+  });
+  child.webContents.on('will-navigate', (event, target) => {
+    if (!isWebUrl(target)) event.preventDefault();
+  });
+  child.webContents.on('page-title-updated', (_event, title) => child.setTitle(`${title || url.hostname} — Bagin`));
+  void child.loadURL(url.toString()).catch(() => child.close());
+  return child;
+}
+
+function createSourceTab(url: string) {
+  const source = isWebUrl(url);
+  if (!source) return;
+  createTab(source.toString(), { viewSource: true });
+}
+
+async function saveImageAs(contents: Electron.WebContents, imageUrl: string) {
+  const url = isWebUrl(imageUrl);
+  if (!url || contents.isDestroyed()) return;
+  let suggestedName = 'image';
+  try { suggestedName = path.basename(decodeURIComponent(url.pathname)) || suggestedName; } catch { /* Keep the safe fallback name for malformed escapes. */ }
+  const options: Electron.SaveDialogOptions = {
+    title: browserLanguage() === 'tr' ? 'Görseli Kaydet' : 'Save Image',
+    buttonLabel: browserLanguage() === 'tr' ? 'Kaydet' : 'Save',
+    defaultPath: path.join(app.getPath('downloads'), suggestedName),
+  };
+  const choice = mainWindow && !mainWindow.isDestroyed()
+    ? await dialog.showSaveDialog(mainWindow, options)
+    : await dialog.showSaveDialog(options);
+  if (choice.canceled || !choice.filePath || contents.isDestroyed()) return;
+  pendingDownloadPaths.set(contents.id, choice.filePath);
+  try {
+    contents.downloadURL(url.toString());
+  } catch (error) {
+    pendingDownloadPaths.delete(contents.id);
+    throw error;
+  }
+}
+
+function showPageContextMenu(contents: Electron.WebContents, tabId: string, initialUrl: string, params: Electron.ContextMenuParams) {
+  if (contents.isDestroyed()) return;
+  const language = browserLanguage();
+  const labels = language === 'tr'
+    ? { openTab: 'Bağlantıyı Yeni Sekmede Aç', openWindow: 'Bağlantıyı Yeni Pencerede Aç', copyLink: 'Bağlantı Adresini Kopyala', openImageTab: 'Görseli Yeni Sekmede Aç', saveImage: 'Görseli Farklı Kaydet…', copyImage: 'Görsel Adresini Kopyala', cut: 'Kes', copy: 'Kopyala', paste: 'Yapıştır', selectAll: 'Tümünü Seç', back: 'Geri', forward: 'İleri', reload: 'Yenile', print: 'Sayfayı Yazdır', source: 'Sayfa Kaynağını Görüntüle', inspect: 'İncele' }
+    : { openTab: 'Open Link in New Tab', openWindow: 'Open Link in New Window', copyLink: 'Copy Link Address', openImageTab: 'Open Image in New Tab', saveImage: 'Save Image As…', copyImage: 'Copy Image Address', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select All', back: 'Back', forward: 'Forward', reload: 'Reload', print: 'Print Page', source: 'View Page Source', inspect: 'Inspect' };
+  const linkUrl = isWebUrl(params.linkURL)?.toString() ?? null;
+  const imageUrl = params.mediaType === 'image' ? isWebUrl(params.srcURL)?.toString() ?? null : null;
+  const selectedText = params.selectionText.trim().length > 0;
+  const items: Electron.MenuItemConstructorOptions[] = [];
+  if (linkUrl) {
+    items.push(
+      { label: labels.openTab, click: () => { if (tabs.has(tabId)) createTab(linkUrl); } },
+      { label: labels.openWindow, click: () => { createAuxiliaryWindow(linkUrl); } },
+      { label: labels.copyLink, click: () => clipboard.writeText(linkUrl) },
+      { type: 'separator' },
+    );
+  }
+  if (imageUrl) {
+    items.push(
+      { label: labels.openImageTab, click: () => { if (tabs.has(tabId)) createTab(imageUrl); } },
+      { label: labels.saveImage, click: () => { void saveImageAs(contents, imageUrl).catch((error) => console.error('Görsel kaydedilemedi:', error)); } },
+      { label: labels.copyImage, click: () => clipboard.writeText(imageUrl) },
+      { type: 'separator' },
+    );
+  }
+  if (params.isEditable) {
+    items.push(
+      { label: labels.cut, role: 'cut' },
+      { label: labels.copy, role: 'copy', enabled: selectedText },
+      { label: labels.paste, role: 'paste' },
+      { label: labels.selectAll, role: 'selectAll' },
+      { type: 'separator' },
+    );
+  } else if (selectedText) {
+    items.push(
+      { label: labels.cut, role: 'cut', enabled: false },
+      { label: labels.copy, role: 'copy' },
+      { label: labels.paste, role: 'paste', enabled: false },
+      { label: labels.selectAll, role: 'selectAll' },
+      { type: 'separator' },
+    );
+  }
+  const location = tabs.get(tabId)?.info.url ?? initialUrl;
+  items.push(
+    { label: labels.back, enabled: contents.canGoBack(), click: () => contents.goBack() },
+    { label: labels.forward, enabled: contents.canGoForward(), click: () => contents.goForward() },
+    { label: labels.reload, click: () => contents.reload() },
+    { type: 'separator' },
+    { label: labels.print, click: () => contents.print() },
+    { label: labels.source, click: () => createSourceTab(location) },
+    { label: labels.inspect, click: () => { contents.openDevTools({ mode: 'detach' }); contents.inspectElement(params.x, params.y); } },
+  );
+  Menu.buildFromTemplate(items).popup({ window: mainWindow ?? undefined });
+}
+
+function createTab(input: string, options: { viewSource?: boolean } = {}): TabInfo {
   if (!mainWindow) throw new Error('Ana pencere hazır değil.');
   const url = resolveInput(input);
+  const loadUrl = options.viewSource ? `view-source:${url}` : url;
   const id = `page-${++nextTabId}`;
   const view = new WebContentsView({
     webPreferences: {
@@ -108,9 +232,23 @@ function createTab(input: string): TabInfo {
       webviewTag: false,
     },
   });
-  const info: TabInfo = { id, title: new URL(url).hostname, url };
+  const info: TabInfo = { id, title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : new URL(url).hostname, url: loadUrl };
   tabs.set(id, { info, view });
   const contents = view.webContents;
+
+  contents.on('context-menu', (_event, params) => showPageContextMenu(contents, id, url, params));
+  contents.on('before-input-event', (event, inputEvent) => {
+    if ((inputEvent.control || inputEvent.meta) && inputEvent.key.toLowerCase() === 'h') {
+      event.preventDefault();
+      emit('open-history', null);
+    } else if ((inputEvent.control || inputEvent.meta) && inputEvent.key.toLowerCase() === 'p') {
+      event.preventDefault();
+      contents.print();
+    } else if (inputEvent.key === 'F12') {
+      event.preventDefault();
+      contents.openDevTools({ mode: 'detach' });
+    }
+  });
 
   contents.setWindowOpenHandler((details) => {
     const currentHost = new URL(tabs.get(id)?.info.url ?? url).hostname;
@@ -135,7 +273,7 @@ function createTab(input: string): TabInfo {
     // User-activated foreground/background tabs become browser tabs; unsolicited
     // popup windows and non-web schemes are denied.
     const target = isWebUrl(details.url);
-    if (target && ['foreground-tab', 'background-tab'].includes(details.disposition)) {
+    if (target && ['foreground-tab', 'background-tab', 'new-window'].includes(details.disposition)) {
       const previouslyActive = activeTabId;
       const newTab = createTab(target.toString());
       if (details.disposition === 'background-tab' && previouslyActive) activateTab(previouslyActive);
@@ -165,28 +303,44 @@ function createTab(input: string): TabInfo {
     });
   });
   contents.on('will-navigate', (event, target) => {
+    if (options.viewSource && target.startsWith('view-source:https://')) return;
     if (!isWebUrl(target)) event.preventDefault();
   });
-  contents.on('did-navigate', (_event, target) => updateTabLocation(id, target));
-  contents.on('did-navigate-in-page', (_event, target) => updateTabLocation(id, target));
+  contents.on('did-navigate', (_event, target) => {
+    if (!options.viewSource) updateTabLocation(id, target);
+  });
+  contents.on('did-navigate-in-page', (_event, target, _isInPlace, isMainFrame) => {
+    if (isMainFrame && !options.viewSource) updateTabLocation(id, target);
+  });
+  contents.on('page-favicon-updated', (_event, favicons) => {
+    const tab = tabs.get(id);
+    const favicon = favicons.find((candidate) => /^https?:\/\//i.test(candidate));
+    if (!tab || !favicon) return;
+    tab.info.favicon = favicon;
+    emitTabs();
+  });
   contents.on('page-title-updated', (_event, title) => {
     const tab = tabs.get(id);
     if (!tab) return;
     tab.info.title = title.slice(0, 160) || new URL(tab.info.url).hostname;
+    database.updateVisitTitle(historyVisitByTab.get(id) ?? null, tab.info.title);
+    emit('history-changed', null);
     emitTabs();
   });
   contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
     if (isMainFrame && code !== -3) emit('browser-error', { tabId: id, code, description, url: failedUrl });
   });
-  contents.on('destroyed', () => { if (tabs.has(id)) tabs.delete(id); });
+  contents.on('destroyed', () => {
+    if (tabs.has(id)) tabs.delete(id);
+    historyVisitByTab.delete(id);
+  });
 
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
   if (previous) mainWindow.contentView.removeChildView(previous.view);
   mainWindow.contentView.addChildView(view);
   activeTabId = id;
   layoutTabs();
-  void contents.loadURL(url).catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
-  database.recordVisit(info.title, url);
+  void contents.loadURL(loadUrl).catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
   emitTabs();
   return info;
 }
@@ -196,8 +350,10 @@ function updateTabLocation(id: string, value: string) {
   const tab = tabs.get(id);
   if (!url || !tab) return;
   tab.info.url = url.toString();
-  database.recordVisit(tab.info.title, tab.info.url);
+  tab.info.favicon = undefined;
+  historyVisitByTab.set(id, database.recordVisit(tab.info.title, tab.info.url));
   emitTabs();
+  emit('history-changed', null);
 }
 
 function closeTab(id: string) {
@@ -205,6 +361,7 @@ function closeTab(id: string) {
   if (!item) return null;
   const wasActive = activeTabId === id;
   tabs.delete(id);
+  historyVisitByTab.delete(id);
   if (wasActive && mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(item.view);
   item.view.webContents.close();
   if (wasActive) {
@@ -217,7 +374,38 @@ function closeTab(id: string) {
 }
 
 function validateSender(event: Electron.IpcMainInvokeEvent) {
-  if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Bu işlem yalnızca yerel uygulama arayüzünden çağrılabilir.');
+  if ((!mainWindow || event.sender !== mainWindow.webContents) && (!historyWindow || event.sender !== historyWindow.webContents)) {
+    throw new Error('Bu işlem yalnızca yerel uygulama arayüzünden çağrılabilir.');
+  }
+}
+
+function openHistoryWindow() {
+  if (historyWindow && !historyWindow.isDestroyed()) {
+    historyWindow.show();
+    historyWindow.focus();
+    return;
+  }
+  historyWindow = new BrowserWindow({
+    width: 900,
+    height: 680,
+    minWidth: 600,
+    minHeight: 420,
+    title: browserLanguage() === 'tr' ? 'Geçmiş — Bagin' : 'History — Bagin',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(here, 'preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+  historyWindow.on('closed', () => { historyWindow = null; });
+  historyWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  historyWindow.webContents.on('will-navigate', (event, target) => {
+    if (!target.startsWith('file://')) event.preventDefault();
+  });
+  void historyWindow.loadFile(path.join(here, '../electron/history.html'));
 }
 
 async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string, args: Record<string, any> = {}) {
@@ -235,12 +423,34 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'navigate_tab': {
       const tab = tabs.get(String(args.id)); if (!tab) throw new Error('Sekme bulunamadı.');
       const url = resolveInput(String(args.input ?? ''));
+      historyVisitByTab.set(tab.info.id, null);
       await tab.view.webContents.loadURL(url); return url;
+    }
+    case 'open_history': {
+      openHistoryWindow();
+      return;
+    }
+    case 'list_history': return database.history(String(args.search ?? ''));
+    case 'delete_history_entry': database.removeHistoryEntry(Number(args.id)); emit('history-changed', null); return;
+    case 'clear_history': database.clearHistory(); emit('history-changed', null); return;
+    case 'print_tab': {
+      const tab = tabs.get(String(args.id ?? activeTabId));
+      if (!tab) return false;
+      tab.view.webContents.print();
+      return true;
+    }
+    case 'open_new_window': return createAuxiliaryWindow(resolveInput(String(args.input ?? 'bagini://newtab')))?.id ?? null;
+    case 'open_tab_url': {
+      const target = resolveInput(String(args.input ?? ''));
+      if (!mainWindow) createMainWindow();
+      createTab(target);
+      mainWindow?.show();
+      return;
     }
     case 'go_back': tabs.get(String(args.id))?.view.webContents.goBack(); return;
     case 'go_forward': tabs.get(String(args.id))?.view.webContents.goForward(); return;
     case 'reload_tab': tabs.get(String(args.id))?.view.webContents.reload(); return;
-    case 'set_panel_height': panelHeight = Math.max(40, Math.min(700, Number(args.height) || 40)); layoutTabs(); return;
+    case 'set_panel_height': panelHeight = Math.max(80, Math.min(700, Number(args.height) || 80)); layoutTabs(); return;
     case 'get_settings': return database.settings();
     case 'update_settings': return database.updateSettings(args);
     case 'list_search_engines': return database.searchEngines();
@@ -329,8 +539,9 @@ app.whenReady().then(() => {
   ipcMain.handle('bagini:invoke', (event, message: { command: string; args?: Record<string, any> }) =>
     invokeCommand(event, message.command, message.args));
   browserSession = session.fromPartition(sharedSessionPartition);
-  browserSession.on('will-download', (_event, item) => {
-    const target = item.getSavePath() || path.join(app.getPath('downloads'), item.getFilename());
+  browserSession.on('will-download', (_event, item, contents) => {
+    const target = (contents && pendingDownloadPaths.get(contents.id)) || item.getSavePath() || path.join(app.getPath('downloads'), item.getFilename());
+    if (contents) pendingDownloadPaths.delete(contents.id);
     item.setSavePath(target);
     database.insertDownload(item.getURL(), target, item.getFilename());
     item.once('done', (_downloadEvent, state) => {

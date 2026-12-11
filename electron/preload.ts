@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-const allowedEvents = new Set(['tabs-changed', 'open-link-new-tab', 'downloads-changed']);
+const allowedEvents = new Set(['tabs-changed', 'open-link-new-tab', 'downloads-changed', 'open-history', 'history-changed']);
 
 contextBridge.exposeInMainWorld('bagini', {
   invoke: (command: string, args?: Record<string, unknown>) =>
