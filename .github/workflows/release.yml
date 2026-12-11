@@ -2,8 +2,9 @@ name: Build and release Bagin
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths:
+      - 'package.json'
 
 permissions:
   contents: write
@@ -42,7 +43,7 @@ jobs:
         run: npm ci
 
       - name: Build desktop packages
-        run: npm run dist -- ${{ matrix.args }}
+        run: npm run dist -- ${{ matrix.args }} --publish never
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
@@ -60,6 +61,9 @@ jobs:
     needs: package
     runs-on: ubuntu-latest
     steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
       - name: Download packages
         uses: actions/download-artifact@v4
         with:
@@ -71,6 +75,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-assets/* \
-            --title "Bagin $GITHUB_REF_NAME" \
+          RELEASE_TAG="v$(node -p "require('./package.json').version")"
+          gh release create "$RELEASE_TAG" release-assets/* \
+            --title "Bagin $RELEASE_TAG" \
             --notes "Linux, macOS ve Windows için kurulum paketleri aşağıdadır."
