@@ -15,8 +15,7 @@ type SearchEngine = { id: string; name: string; template: string; builtIn: boole
 type PasswordEntry = { id: number; name: string; url: string; username: string };
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
 type TabSnapshot = { tabs: Tab[]; activeId: string | null };
-type Popover = 'bookmarks' | 'settings' | 'downloads' | null;
-type AboutInfo = { name: string; version: string; electron: string; chromium: string; developer: string };
+type Popover = 'bookmarks' | 'settings' | null;
 
 const defaults: Settings = {
   searchEngine: 'duckduckgo',
@@ -126,8 +125,7 @@ function App() {
   const [engineTemplate, setEngineTemplate] = useState('https://example.com/search?q={query}');
   const [bookmarkSearch, setBookmarkSearch] = useState('');
   const [popover, setPopover] = useState<Popover>(null);
-  const [aboutOpen, setAboutOpen] = useState(false);
-  const [aboutInfo, setAboutInfo] = useState<AboutInfo | null>(null);
+  const [downloadsExpanded, setDownloadsExpanded] = useState(false);
   const [notice, setNotice] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -224,7 +222,7 @@ function App() {
     const bookmarkPanelHeight = bookmarks.length === 0
       ? 210
       : Math.min(500, 168 + Math.min(bookmarks.length, 7) * 44);
-    const height = popover === 'bookmarks' ? bookmarkPanelHeight + 40 : popover === 'settings' ? 630 : popover === 'downloads' ? 440 : 80;
+    const height = popover === 'bookmarks' ? bookmarkPanelHeight + 40 : popover === 'settings' ? 720 : 80;
     void invoke('set_panel_height', { height }).catch((error) => setNotice(String(error)));
   }, [popover, bookmarks.length]);
 
@@ -236,7 +234,6 @@ function App() {
         inputRef.current?.select();
       }
       if (event.key === 'Escape') setPopover(null);
-      if (event.key === 'Escape') setAboutOpen(false);
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'h') {
         event.preventDefault();
         void invoke('open_history');
@@ -293,14 +290,12 @@ function App() {
   });
 
   const openAbout = () => void run(async () => {
-    setAboutInfo(await invoke<AboutInfo>('get_about_info'));
+    await invoke('open_about');
     setPopover(null);
-    setAboutOpen(true);
   });
 
   const openDonate = () => void run(async () => {
-    await invoke('open_donate');
-    setAboutOpen(false);
+    await invoke('open_support');
     setPopover(null);
   });
 
@@ -331,8 +326,7 @@ function App() {
   const openPopover = (target: Exclude<Popover, null>) => {
     setPopover((current) => current === target ? null : target);
     if (target === 'bookmarks') void refreshBookmarks(bookmarkSearch).catch((error) => setNotice(String(error)));
-    if (target === 'settings') void Promise.all([refreshEngines(), refreshPasswords()]).catch((error) => setNotice(String(error)));
-    if (target === 'downloads') void refreshDownloads().catch((error) => setNotice(String(error)));
+    if (target === 'settings') void Promise.all([refreshEngines(), refreshPasswords(), refreshDownloads()]).catch((error) => setNotice(String(error)));
   };
 
   const addBookmark = () => {
@@ -445,10 +439,6 @@ function App() {
             ))}
             <button className="icon-button new-tab" type="button" title={tr(settings.language, 'newTab')} aria-label={tr(settings.language, 'newTab')} onClick={createTab}><Icon name="plus" /></button>
           </nav>
-          <div className="upper-actions">
-            <button className="icon-button" type="button" title={tr(settings.language, 'historyView')} aria-label={tr(settings.language, 'historyView')} onClick={openHistory}><Icon name="history" /></button>
-            <button className="icon-button" type="button" title={tr(settings.language, 'newWindow')} aria-label={tr(settings.language, 'newWindow')} onClick={openNewWindow}><Icon name="window" /></button>
-          </div>
           <div className="window-controls">
             <button className="window-button" type="button" title={tr(settings.language, 'minimizeWindow')} aria-label={tr(settings.language, 'minimizeWindow')} onClick={() => void invoke('window:minimize')}><Icon name="minus" /></button>
             <button className="window-button" type="button" title={tr(settings.language, 'maximizeWindow')} aria-label={tr(settings.language, 'maximizeWindow')} onClick={() => void invoke('window:toggle-maximize')}><Icon name="maximize" /></button>
@@ -481,26 +471,18 @@ function App() {
 
         <div className="right-actions">
           <button className="icon-button donate-button" type="button" title={tr(settings.language, 'donate')} aria-label={tr(settings.language, 'donate')} onClick={openDonate}><Icon name="heart" /></button>
-          <button className="icon-button" type="button" title={tr(settings.language, 'bookmark')} aria-label={tr(settings.language, 'bookmark')} disabled={!activeTab} onClick={addBookmark}>
-            <Icon name="star" />
-          </button>
-          <button className="icon-button" type="button" title={tr(settings.language, 'historyView')} aria-label={tr(settings.language, 'historyView')} onClick={openHistory}><Icon name="history" /></button>
-          <button className="icon-button" type="button" title={tr(settings.language, 'printPage')} aria-label={tr(settings.language, 'printPage')} disabled={!activeId} onClick={printPage}><Icon name="print" /></button>
-          <button className={`icon-button ${popover === 'downloads' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} aria-expanded={popover === 'downloads'} onClick={() => openPopover('downloads')}>
-            <Icon name="download" />
-          </button>
-          <button className={`icon-button menu-toggle ${popover === 'bookmarks' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-expanded={popover === 'bookmarks'} onClick={() => openPopover('bookmarks')}>
-            <Icon name="chevron" />
+          <button className={`icon-button ${popover === 'bookmarks' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-expanded={popover === 'bookmarks'} onClick={() => openPopover('bookmarks')}>
+            <Icon name="bookmark" />
           </button>
           <button className={`icon-button ${popover === 'settings' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} aria-expanded={popover === 'settings'} onClick={() => openPopover('settings')}>
-            <Icon name="shield" />
+            <Icon name="settings" />
           </button>
         </div>
 
         </div>
 
         {popover && (
-          <div className={`popover ${popover === 'bookmarks' ? 'bookmarks-popover' : popover === 'downloads' ? 'downloads-popover' : 'settings-popover'}`} ref={popoverRef} data-no-drag>
+          <div className={`popover ${popover === 'bookmarks' ? 'bookmarks-popover' : 'settings-popover'}`} ref={popoverRef} data-no-drag>
             {popover === 'bookmarks' ? (
               <section aria-label={tr(settings.language, 'bookmarks')}>
                 <div className="popover-heading">
@@ -526,19 +508,24 @@ function App() {
                   )) : <p className="empty-state">{tr(settings.language, 'emptyBookmarks')}</p>}
                 </div>
               </section>
-            ) : popover === 'downloads' ? (
-              <section aria-label={tr(settings.language, 'downloads')}>
-                <div className="popover-heading"><div><strong>{tr(settings.language, 'downloadTitle')}</strong><span>{downloads.length}</span></div><button className="subtle-button" type="button" onClick={clearFinishedDownloads}>{tr(settings.language, 'clearFinished')}</button></div>
-                <div className="download-list">
-                  {downloads.length ? downloads.map((item) => <div className="download-row" key={item.id} title={item.path}>
-                    <span className="download-file">{item.fileName}</span>
-                    <small>{item.status === 'downloading' ? tr(settings.language, 'downloading') : item.status === 'completed' ? tr(settings.language, 'completed') : tr(settings.language, 'failed')}</small>
-                  </div>) : <p className="empty-state">{tr(settings.language, 'noDownloads')}</p>}
-                </div>
-              </section>
             ) : (
               <section aria-label={tr(settings.language, 'settings')}>
                 <div className="popover-heading"><div><strong>{tr(settings.language, 'privacy')}</strong><span>{tr(settings.language, 'settingsLocal')}</span></div><Icon name="shield" className="heading-icon" /></div>
+                <div className="settings-quick-actions">
+                  <button className="subtle-button" type="button" onClick={openHistory}><Icon name="history" />{tr(settings.language, 'historyView')}</button>
+                  <button className="subtle-button" type="button" onClick={() => setDownloadsExpanded((expanded) => !expanded)} aria-expanded={downloadsExpanded}><Icon name="download" />{tr(settings.language, 'downloads')}</button>
+                  <button className="subtle-button" type="button" disabled={!activeId} onClick={() => { printPage(); setPopover(null); }}><Icon name="print" />{tr(settings.language, 'printPage')}</button>
+                  <button className="subtle-button" type="button" onClick={() => { openNewWindow(); setPopover(null); }}><Icon name="window" />{tr(settings.language, 'newWindow')}</button>
+                </div>
+                {downloadsExpanded && <div className="settings-downloads">
+                  <div className="popover-heading"><div><strong>{tr(settings.language, 'downloadTitle')}</strong><span>{downloads.length}</span></div><button className="subtle-button" type="button" onClick={clearFinishedDownloads}>{tr(settings.language, 'clearFinished')}</button></div>
+                  <div className="download-list">
+                    {downloads.length ? downloads.map((item) => <div className="download-row" key={item.id} title={item.path}>
+                      <span className="download-file">{item.fileName}</span>
+                      <small>{item.status === 'downloading' ? tr(settings.language, 'downloading') : item.status === 'completed' ? tr(settings.language, 'completed') : tr(settings.language, 'failed')}</small>
+                    </div>) : <p className="empty-state">{tr(settings.language, 'noDownloads')}</p>}
+                  </div>
+                </div>}
                 <label className="setting-row">
                   <span><strong>{tr(settings.language, 'clearClose')}</strong><small>{tr(settings.language, 'clearCloseHint')}</small></span>
                   <input type="checkbox" checked={settings.clearDataOnClose} onChange={(event) => updateSetting('clearDataOnClose', event.target.checked)} />
@@ -577,7 +564,6 @@ function App() {
                 </div>
                 <div className="about-actions">
                   <button className="subtle-button" type="button" onClick={openAbout}>{tr(settings.language, 'about')}</button>
-                  <button className="subtle-button support-link" type="button" onClick={openDonate}><Icon name="heart" /> {tr(settings.language, 'donate')}</button>
                 </div>
                 <div className="popover-footer">
                   <span>{tr(settings.language, 'clearLocal')}</span>
@@ -588,23 +574,6 @@ function App() {
           </div>
         )}
       </header>
-      {aboutOpen && aboutInfo && (
-        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAboutOpen(false); }}>
-          <section className="about-dialog" role="dialog" aria-modal="true" aria-labelledby="about-title">
-            <button className="icon-button about-close" type="button" aria-label={tr(settings.language, 'closeWindow')} onClick={() => setAboutOpen(false)}><Icon name="close" /></button>
-            <img className="about-logo" src={logo} alt="" />
-            <h2 id="about-title">{aboutInfo.name}</h2>
-            <p className="about-version">{settings.language === 'tr' ? 'Sürüm' : 'Version'} {aboutInfo.version}</p>
-            <dl className="about-details">
-              <div><dt>Electron</dt><dd>{aboutInfo.electron}</dd></div>
-              <div><dt>Chromium</dt><dd>{aboutInfo.chromium}</dd></div>
-              <div><dt>{settings.language === 'tr' ? 'Geliştirici' : 'Developer'}</dt><dd>{aboutInfo.developer}</dd></div>
-            </dl>
-            <p className="about-privacy">{tr(settings.language, 'privacyPromise')}</p>
-            <button className="subtle-button support-link about-donate" type="button" onClick={openDonate}><Icon name="heart" /> {tr(settings.language, 'donate')}</button>
-          </section>
-        </div>
-      )}
       {!tabs.length && (
         <section className="welcome" aria-label="Bagin başlangıç ekranı">
           <img className="welcome-mark" src={logo} alt="" />

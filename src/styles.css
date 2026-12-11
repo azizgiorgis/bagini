@@ -58,17 +58,14 @@ button { color: inherit; }
 .address-clear { border: 0; background: transparent; color: #878c96; font-size: 18px; line-height: 1; cursor: pointer; }
 .right-actions { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; }
 .button-selected { background: #2a2d35; color: #d8e6d1; }
-.menu-toggle { width: 18px; flex-basis: 18px; margin-left: -5px; }
-.menu-toggle svg { width: 11px; height: 11px; }
 .window-divider { width: 1px; height: 18px; margin: 0 4px; background: #343740; }
 .window-button { width: 28px; flex-basis: 28px; border-radius: 5px; color: #aeb1b8; }
 .window-button svg { width: 13px; height: 13px; }
 .window-controls { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; }
 .close-window:hover { background: #c94b55; color: #fff; }
 .popover { position: absolute; z-index: 100; top: 84px; width: 326px; max-height: min(580px, calc(100vh - 92px)); overflow: auto; border: 1px solid #353943; border-radius: 11px; background: #20232a; box-shadow: 0 14px 38px #0008; color: #e6e8ed; user-select: text; }
-.bookmarks-popover { right: 102px; }
-.settings-popover { right: 42px; width: min(440px, calc(100vw - 24px)); }
-.downloads-popover { right: 108px; width: min(360px, calc(100vw - 24px)); }
+.bookmarks-popover { right: 42px; }
+.settings-popover { right: 8px; width: min(440px, calc(100vw - 24px)); }
 .file-input { display: none; }
 .popover-actions { display: flex; align-items: center; gap: 5px; }
 .popover-heading { display: flex; align-items: center; justify-content: space-between; min-height: 59px; padding: 11px 14px; border-bottom: 1px solid #343741; }
@@ -76,6 +73,10 @@ button { color: inherit; }
 .popover-heading strong { font-size: 12px; font-weight: 650; }
 .popover-heading span { color: #9297a2; font-size: 10px; }
 .heading-icon { width: 16px; height: 16px; color: #c8d6c1; }
+.settings-quick-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 9px 10px; border-bottom: 1px solid #30333b; }
+.settings-quick-actions .subtle-button { justify-content: center; min-width: 0; height: 30px; padding: 0 5px; font-size: 9px; white-space: nowrap; }
+.settings-quick-actions .subtle-button svg { flex: 0 0 12px; }
+.settings-downloads { padding-bottom: 6px; border-bottom: 1px solid #30333b; }
 .subtle-button { display: inline-flex; align-items: center; gap: 5px; height: 25px; padding: 0 8px; border: 1px solid #42464f; border-radius: 6px; background: #292c34; color: #d6dfd0; font-size: 10px; cursor: pointer; }
 .subtle-button:hover { background: #343841; }
 .subtle-button:disabled { opacity: .4; cursor: default; }
@@ -122,22 +123,8 @@ button { color: inherit; }
 .download-row small { flex: 0 0 auto; color: #9297a2; font-size: 9px; }
 .popover-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; }
 .about-actions { display: flex; justify-content: flex-end; gap: 7px; padding: 10px 14px 0; }
-.support-link { color: #d2d6e0; }
-.support-link svg { width: 12px; height: 12px; }
 .donate-button { color: #c7aeb4; }
 .donate-button:hover { color: #ffd8e0; }
-.modal-backdrop { position: fixed; z-index: 200; inset: 0; display: grid; place-items: center; padding: 20px; background: #07080bbd; -webkit-app-region: no-drag; }
-.about-dialog { position: relative; width: min(390px, 100%); padding: 28px 28px 24px; border: 1px solid #3b3e48; border-radius: 15px; background: #20232a; box-shadow: 0 22px 70px #000a; text-align: center; }
-.about-close { position: absolute; top: 9px; right: 9px; }
-.about-logo { width: 54px; height: 54px; border-radius: 14px; object-fit: cover; }
-.about-dialog h2 { margin: 12px 0 3px; color: #f0f1f4; font-size: 19px; font-weight: 620; }
-.about-version { margin: 0; color: #a0a5af; font-size: 12px; }
-.about-details { display: grid; gap: 9px; margin: 21px 0 16px; padding: 13px 0; border-top: 1px solid #343741; border-bottom: 1px solid #343741; }
-.about-details div { display: flex; justify-content: space-between; gap: 12px; text-align: left; }
-.about-details dt { color: #969ba5; font-size: 11px; }
-.about-details dd { max-width: 65%; margin: 0; overflow-wrap: anywhere; color: #e4e6eb; font-size: 11px; }
-.about-privacy { margin: 0 auto 16px; max-width: 300px; color: #b0b4bd; font-size: 11px; line-height: 1.55; }
-.about-donate { min-height: 30px; padding: 0 11px; }
 .popover-footer > span { color: #969ba5; font-size: 9px; }
 .danger-button { display: inline-flex; align-items: center; gap: 6px; min-height: 27px; padding: 0 9px; border: 1px solid #79454a; border-radius: 6px; background: #49292e; color: #ffdadd; font-size: 10px; cursor: pointer; }
 .danger-button:hover { background: #603037; }

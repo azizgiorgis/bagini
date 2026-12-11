@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bagin — Hakkında</title>
+    <style>
+      :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background: #111318; color: #f3f4f6; }
+      * { box-sizing: border-box; }
+      body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 32px; }
+      main { width: min(100%, 650px); padding: 40px; border: 1px solid #2d3038; border-radius: 18px; background: #181a20; }
+      .mark { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: #1015ed; color: #c5c4c7; font-family: Georgia, serif; font-size: 36px; }
+      h1 { margin: 24px 0 4px; font-size: clamp(26px, 5vw, 34px); letter-spacing: -.04em; }
+      .version { margin: 0; color: #aeb3bd; font-size: 14px; }
+      p { color: #b8bbc4; line-height: 1.7; }
+      dl { display: grid; gap: 11px; margin: 24px 0; padding: 18px 0; border-top: 1px solid #30333b; border-bottom: 1px solid #30333b; }
+      dl div { display: flex; justify-content: space-between; gap: 18px; }
+      dt { color: #9499a4; }
+      dd { max-width: 70%; margin: 0; color: #e6e8ed; text-align: right; overflow-wrap: anywhere; }
+      .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+      a { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 15px; border: 1px solid #41454f; border-radius: 9px; background: #242730; color: #e7e9ee; font-weight: 620; text-decoration: none; }
+      a.primary { border-color: #59c9c4; background: #65d6d0; color: #101517; }
+      a:hover { filter: brightness(1.12); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="mark" aria-hidden="true">b</div>
+      <h1 id="app-name">Bagin</h1>
+      <p class="version"><span id="version-label">Sürüm</span> <span id="version"></span></p>
+      <p id="summary">Bagin, gizlilik odaklı ve yerel öncelikli bir masaüstü tarayıcısıdır. Tarama verileri cihazınızda kalır; telemetri veya bulut eşitlemesi kullanılmaz.</p>
+      <dl>
+        <div><dt id="electron-label">Electron</dt><dd id="electron"></dd></div>
+        <div><dt>Chromium</dt><dd id="chromium"></dd></div>
+        <div><dt id="developer-label">Geliştirici</dt><dd id="developer"></dd></div>
+      </dl>
+      <div class="actions">
+        <a id="pages-link" href="bagini://open-pages" target="_blank" rel="noopener noreferrer">GitHub Pages</a>
+        <a id="support-link" href="bagini://open-support" target="_blank" rel="noopener noreferrer">Destek Ol</a>
+      </div>
+    </main>
+    <script>
+      const query = new URLSearchParams(location.search);
+      const language = query.get('language') === 'en' ? 'en' : 'tr';
+      const labels = language === 'en'
+        ? { title: 'About', version: 'Version', developer: 'Developer', summary: 'Bagin is a privacy-focused, local-first desktop browser. Browsing data stays on your device; no telemetry or cloud sync is used.', pages: 'GitHub Pages', support: 'Support Bagin' }
+        : { title: 'Hakkında', version: 'Sürüm', developer: 'Geliştirici', summary: 'Bagin, gizlilik odaklı ve yerel öncelikli bir masaüstü tarayıcısıdır. Tarama verileri cihazınızda kalır; telemetri veya bulut eşitlemesi kullanılmaz.', pages: 'GitHub Pages', support: 'Destek Ol' };
+      document.documentElement.lang = language;
+      document.title = `${query.get('name') || 'Bagin'} — ${labels.title}`;
+      document.getElementById('app-name').textContent = query.get('name') || 'Bagin';
+      document.getElementById('version-label').textContent = labels.version;
+      document.getElementById('version').textContent = query.get('version') || '';
+      document.getElementById('electron-label').textContent = 'Electron';
+      document.getElementById('developer-label').textContent = labels.developer;
+      document.getElementById('summary').textContent = labels.summary;
+      document.getElementById('electron').textContent = query.get('electron') || '';
+      document.getElementById('chromium').textContent = query.get('chromium') || '';
+      document.getElementById('developer').textContent = query.get('developer') || '';
+      document.getElementById('pages-link').textContent = labels.pages;
+      document.getElementById('support-link').textContent = labels.support;
+    </script>
+  </body>
+</html>

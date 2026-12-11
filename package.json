@@ -1,8 +1,8 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.6",
-  "author": "Bagin Maintainers <noreply@github.com>",
+  "version": "0.1.7",
+  "author": "Bagin Maintainers <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
   "homepage": "https://azizgiorgis.github.io/bagini/",
   "repository": "github:azizgiorgis/bagini",
@@ -48,7 +48,10 @@
     "files": [
       "dist/**",
       "dist-electron/**",
+      "electron/about.html",
       "electron/history.html",
+      "electron/support.html",
+      "src/assets/bagin-logo.png",
       "package.json"
     ],
     "directories": {
@@ -57,7 +60,7 @@
     "linux": {
       "icon": "src-tauri/icons",
       "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
-      "maintainer": "Bagin Maintainers <noreply@github.com>",
+      "maintainer": "Bagin Maintainers <aziz.giorgis@gmail.com>",
       "target": [
         "AppImage",
         "deb"

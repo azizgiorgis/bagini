@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bagin'e destek ol</title>
+    <style>
+      :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background: #111318; color: #f3f4f6; }
+      * { box-sizing: border-box; }
+      body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 32px; }
+      main { width: min(100%, 620px); padding: 42px; border: 1px solid #2d3038; border-radius: 18px; background: #181a20; }
+      .brand-logo { display: block; width: 48px; height: 48px; border-radius: 14px; object-fit: cover; }
+      h1 { margin: 28px 0 12px; font-size: clamp(26px, 5vw, 36px); letter-spacing: -.04em; }
+      p { color: #b8bbc4; line-height: 1.7; }
+      .note { margin-top: 24px; padding: 14px 16px; border-radius: 10px; background: #20232a; font-size: 14px; }
+      a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; margin-top: 22px; padding: 0 20px; border: 1px solid #3439ff; border-radius: 10px; background: #1015ed; color: #f3f4f6; font-weight: 700; text-decoration: none; }
+      a:hover { background: #292eff; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img class="brand-logo" src="../src/assets/bagin-logo.png" alt="Bagin" />
+      <h1>Bagin'e destek ol</h1>
+      <p>Bagin bağımsız ve gizlilik odaklı bir tarayıcıdır. Geliştirilmesine vereceğiniz destek; bakım, iyileştirme ve yeni özellik çalışmalarına katkı sağlar.</p>
+      <p>Bağış işlemi Payoneer üzerinden yürütülür. Ödeme sayfası yalnızca aşağıdaki düğmeye tıkladığınızda Bagin içinde yeni bir sekmede açılır.</p>
+      <div class="note">Bagin tarama verilerinizi buluta göndermez ve telemetri kullanmaz.</div>
+      <a href="bagini://donate-now" target="_blank" rel="noopener noreferrer">Bağış Yap</a>
+    </main>
+  </body>
+</html>

@@ -9,7 +9,8 @@ const sharedSessionPartition = 'persist:bagini';
 const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
 const historyVisitByTab = new Map<string, number | null>();
 const pendingDownloadPaths = new Map<number, string>();
-const DONATE_URL = 'https://example.com/bagin-donate';
+const DONATE_URL = 'https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&src=pl';
+const PAGES_URL = 'https://azizgiorgis.github.io/bagini/';
 const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8')) as {
   name?: string;
   productName?: string;
@@ -226,7 +227,10 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
 
 function createTab(input: string, options: { viewSource?: boolean } = {}): TabInfo {
   if (!mainWindow) throw new Error('Ana pencere hazır değil.');
-  const url = resolveInput(input);
+  const isSupportPage = input === 'bagini://support';
+  const isAboutPage = input === 'bagini://about';
+  const isInternalPage = isSupportPage || isAboutPage;
+  const url = isInternalPage ? input : resolveInput(input);
   const loadUrl = options.viewSource ? `view-source:${url}` : url;
   const id = `page-${++nextTabId}`;
   const view = new WebContentsView({
@@ -240,7 +244,11 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
       webviewTag: false,
     },
   });
-  const info: TabInfo = { id, title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : new URL(url).hostname, url: loadUrl };
+  const info: TabInfo = {
+    id,
+    title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : new URL(url).hostname,
+    url: loadUrl,
+  };
   tabs.set(id, { info, view });
   const contents = view.webContents;
 
@@ -259,6 +267,20 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
   });
 
   contents.setWindowOpenHandler((details) => {
+    // The local support page opens the payment provider only after an explicit
+    // button click. Keep the payment destination inside a normal Bagin tab.
+    if (tabs.get(id)?.info.url === 'bagini://support' && details.url === 'bagini://donate-now') {
+      createTab(DONATE_URL);
+      return { action: 'deny' };
+    }
+    if (tabs.get(id)?.info.url === 'bagini://about' && details.url === 'bagini://open-pages') {
+      createTab(PAGES_URL);
+      return { action: 'deny' };
+    }
+    if (tabs.get(id)?.info.url === 'bagini://about' && details.url === 'bagini://open-support') {
+      createTab('bagini://support');
+      return { action: 'deny' };
+    }
     const currentHost = new URL(tabs.get(id)?.info.url ?? url).hostname;
     if (authPopupAllowed(details.url, currentHost)) {
       return {
@@ -348,7 +370,19 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
   mainWindow.contentView.addChildView(view);
   activeTabId = id;
   layoutTabs();
-  void contents.loadURL(loadUrl).catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
+  const load = isSupportPage
+    ? contents.loadFile(path.join(here, '../electron/support.html'))
+    : isAboutPage
+      ? contents.loadFile(path.join(here, '../electron/about.html'), { query: {
+        name: packageInfo.productName ?? 'Bagin',
+        version: packageInfo.version ?? app.getVersion(),
+        electron: process.versions.electron,
+        chromium: process.versions.chrome,
+        developer: packageInfo.author ?? 'Bagin contributors',
+        language: browserLanguage(),
+      } })
+      : contents.loadURL(loadUrl);
+  void load.catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
   emitTabs();
   return info;
 }
@@ -438,16 +472,12 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       openHistoryWindow();
       return;
     }
-    case 'get_about_info':
-      return {
-        name: packageInfo.productName ?? 'Bagin',
-        version: packageInfo.version ?? app.getVersion(),
-        electron: process.versions.electron,
-        chromium: process.versions.chrome,
-        developer: packageInfo.author ?? 'Bagin contributors',
-      };
-    case 'open_donate': {
-      createTab(DONATE_URL);
+    case 'open_support': {
+      createTab('bagini://support');
+      return;
+    }
+    case 'open_about': {
+      createTab('bagini://about');
       return;
     }
     case 'list_history': return database.history(String(args.search ?? ''));

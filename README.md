@@ -33,8 +33,9 @@ Her uzak site ayrı `WebContentsView` içinde açılır; Node.js erişimi ve Bag
 Yeni sürüm için `package.json` sürümünü artırıp `main` dalına gönderin:
 
 ```sh
+npm version patch --no-git-tag-version
 git add package.json package-lock.json
-git commit -m "Release Bagin 0.1.6"
+git commit -m "Release Bagin <version>"
 git push origin main
 ```
 

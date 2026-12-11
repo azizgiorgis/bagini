@@ -21,7 +21,8 @@ export type IconName =
   | 'window'
   | 'print'
   | 'globe'
-  | 'heart';
+  | 'heart'
+  | 'settings';
 
 const paths: Record<IconName, ReactNode> = {
   back: <path d="m15 18-6-6 6-6" />,
@@ -45,6 +46,7 @@ const paths: Record<IconName, ReactNode> = {
   print: <><path d="M6 9V3h12v6" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><path d="M6 14h12v7H6z" /></>,
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" /></>,
   heart: <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z" />,
+  settings: <><path d="M9.2 4.2 9.7 2.1h4.6l.5 2.1.7.3 1.9-1.2 3.3 3.3-1.2 1.9.3.7 2.1.5v4.6l-2.1.5-.3.7 1.2 1.9-3.3 3.3-1.9-1.2-.7.3-.5 2.1H9.7l-.5-2.1-.7-.3-1.9 1.2-3.3-3.3 1.2-1.9-.3-.7-2.1-.5V9.7l2.1-.5.3-.7-1.2-1.9 3.3-3.3 1.9 1.2Z" /><circle cx="12" cy="12" r="3" /></>,
 };
 
 export function Icon({ name, ...props }: SVGProps<SVGSVGElement> & { name: IconName }) {
