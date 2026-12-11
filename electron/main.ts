@@ -1,5 +1,6 @@
 import { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, safeStorage, session } from 'electron';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { LocalDatabase, type HistoryEntry, type TabInfo } from './database.js';
 
 const here = __dirname;
@@ -8,6 +9,13 @@ const sharedSessionPartition = 'persist:bagini';
 const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
 const historyVisitByTab = new Map<string, number | null>();
 const pendingDownloadPaths = new Map<number, string>();
+const DONATE_URL = 'https://example.com/bagin-donate';
+const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8')) as {
+  name?: string;
+  productName?: string;
+  version?: string;
+  author?: string;
+};
 let database: LocalDatabase;
 let mainWindow: BrowserWindow | null = null;
 let historyWindow: BrowserWindow | null = null;
@@ -428,6 +436,18 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'open_history': {
       openHistoryWindow();
+      return;
+    }
+    case 'get_about_info':
+      return {
+        name: packageInfo.productName ?? 'Bagin',
+        version: packageInfo.version ?? app.getVersion(),
+        electron: process.versions.electron,
+        chromium: process.versions.chrome,
+        developer: packageInfo.author ?? 'Bagin contributors',
+      };
+    case 'open_donate': {
+      createTab(DONATE_URL);
       return;
     }
     case 'list_history': return database.history(String(args.search ?? ''));

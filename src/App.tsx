@@ -16,6 +16,7 @@ type PasswordEntry = { id: number; name: string; url: string; username: string }
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
 type TabSnapshot = { tabs: Tab[]; activeId: string | null };
 type Popover = 'bookmarks' | 'settings' | 'downloads' | null;
+type AboutInfo = { name: string; version: string; electron: string; chromium: string; developer: string };
 
 const defaults: Settings = {
   searchEngine: 'duckduckgo',
@@ -29,6 +30,7 @@ const translations = {
     tabs: 'Sekmeler', newTab: 'Yeni sekme', closeTab: 'Sekmeyi kapat', back: 'Geri', forward: 'İleri', reload: 'Yenile',
     minimizeWindow: 'Küçült', maximizeWindow: 'Büyüt', closeWindow: 'Pencereyi kapat',
     historyView: 'Geçmiş', clearHistory: 'Geçmişi temizle', searchHistory: 'Geçmişte ara', noHistory: 'Kayıtlı gezinme yok.', deleteHistory: 'Geçmiş kaydını sil', newWindow: 'Yeni pencere', printPage: 'Sayfayı yazdır',
+    about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz.',
     address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
     privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', history: 'Yerel geçmişi kaydet', historyHint: 'Varsayılan olarak kapalıdır', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
@@ -41,6 +43,7 @@ const translations = {
     tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload',
     minimizeWindow: 'Minimize', maximizeWindow: 'Maximize', closeWindow: 'Close window',
     historyView: 'History', clearHistory: 'Clear history', searchHistory: 'Search history', noHistory: 'No history entries.', deleteHistory: 'Delete history entry', newWindow: 'New window', printPage: 'Print page',
+    about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync.',
     address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
     privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', history: 'Save local history', historyHint: 'Off by default', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
@@ -123,6 +126,8 @@ function App() {
   const [engineTemplate, setEngineTemplate] = useState('https://example.com/search?q={query}');
   const [bookmarkSearch, setBookmarkSearch] = useState('');
   const [popover, setPopover] = useState<Popover>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [aboutInfo, setAboutInfo] = useState<AboutInfo | null>(null);
   const [notice, setNotice] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -231,6 +236,7 @@ function App() {
         inputRef.current?.select();
       }
       if (event.key === 'Escape') setPopover(null);
+      if (event.key === 'Escape') setAboutOpen(false);
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'h') {
         event.preventDefault();
         void invoke('open_history');
@@ -283,6 +289,18 @@ function App() {
 
   const openHistory = () => void run(async () => {
     await invoke('open_history');
+    setPopover(null);
+  });
+
+  const openAbout = () => void run(async () => {
+    setAboutInfo(await invoke<AboutInfo>('get_about_info'));
+    setPopover(null);
+    setAboutOpen(true);
+  });
+
+  const openDonate = () => void run(async () => {
+    await invoke('open_donate');
+    setAboutOpen(false);
     setPopover(null);
   });
 
@@ -462,6 +480,7 @@ function App() {
         </form>
 
         <div className="right-actions">
+          <button className="icon-button donate-button" type="button" title={tr(settings.language, 'donate')} aria-label={tr(settings.language, 'donate')} onClick={openDonate}><Icon name="heart" /></button>
           <button className="icon-button" type="button" title={tr(settings.language, 'bookmark')} aria-label={tr(settings.language, 'bookmark')} disabled={!activeTab} onClick={addBookmark}>
             <Icon name="star" />
           </button>
@@ -556,6 +575,10 @@ function App() {
                     {visiblePassword?.id === entry.id && <input className="revealed-secret" readOnly value={visiblePassword.value} aria-label={entry.name} />}
                   </div>) : <p className="empty-state">{tr(settings.language, 'noPasswords')}</p>}</div>
                 </div>
+                <div className="about-actions">
+                  <button className="subtle-button" type="button" onClick={openAbout}>{tr(settings.language, 'about')}</button>
+                  <button className="subtle-button support-link" type="button" onClick={openDonate}><Icon name="heart" /> {tr(settings.language, 'donate')}</button>
+                </div>
                 <div className="popover-footer">
                   <span>{tr(settings.language, 'clearLocal')}</span>
                   <button className="danger-button" type="button" onClick={clearAll}><Icon name="trash" /> {tr(settings.language, 'clearAll')}</button>
@@ -565,6 +588,23 @@ function App() {
           </div>
         )}
       </header>
+      {aboutOpen && aboutInfo && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAboutOpen(false); }}>
+          <section className="about-dialog" role="dialog" aria-modal="true" aria-labelledby="about-title">
+            <button className="icon-button about-close" type="button" aria-label={tr(settings.language, 'closeWindow')} onClick={() => setAboutOpen(false)}><Icon name="close" /></button>
+            <img className="about-logo" src={logo} alt="" />
+            <h2 id="about-title">{aboutInfo.name}</h2>
+            <p className="about-version">{settings.language === 'tr' ? 'Sürüm' : 'Version'} {aboutInfo.version}</p>
+            <dl className="about-details">
+              <div><dt>Electron</dt><dd>{aboutInfo.electron}</dd></div>
+              <div><dt>Chromium</dt><dd>{aboutInfo.chromium}</dd></div>
+              <div><dt>{settings.language === 'tr' ? 'Geliştirici' : 'Developer'}</dt><dd>{aboutInfo.developer}</dd></div>
+            </dl>
+            <p className="about-privacy">{tr(settings.language, 'privacyPromise')}</p>
+            <button className="subtle-button support-link about-donate" type="button" onClick={openDonate}><Icon name="heart" /> {tr(settings.language, 'donate')}</button>
+          </section>
+        </div>
+      )}
       {!tabs.length && (
         <section className="welcome" aria-label="Bagin başlangıç ekranı">
           <img className="welcome-mark" src={logo} alt="" />
