@@ -1295,6 +1295,19 @@ function createMainWindow() {
       webSecurity: true,
     },
   });
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    if (!params.isEditable) return;
+    closeAddressSuggestions();
+    const language = browserLanguage();
+    const menu = Menu.buildFromTemplate([
+      { role: 'cut', label: language === 'tr' ? 'Kes' : 'Cut', enabled: params.editFlags.canCut },
+      { role: 'copy', label: language === 'tr' ? 'Kopyala' : 'Copy', enabled: params.editFlags.canCopy },
+      { role: 'paste', label: language === 'tr' ? 'Yapıştır' : 'Paste', enabled: params.editFlags.canPaste },
+      { type: 'separator' },
+      { role: 'selectAll', label: language === 'tr' ? 'Tümünü Seç' : 'Select All' },
+    ]);
+    menu.popup({ window: mainWindow ?? undefined });
+  });
   mainWindow.on('resize', () => { panelWindow?.close(); layoutTabs(); });
   mainWindow.on('app-command', (_event, command) => {
     const contents = activeTabId ? tabs.get(activeTabId)?.view.webContents : undefined;

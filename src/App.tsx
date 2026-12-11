@@ -147,7 +147,6 @@ function App() {
   const [addressSuggestions, setAddressSuggestions] = useState<AddressSuggestion[]>([]);
   const [addressSuggestionsOpen, setAddressSuggestionsOpen] = useState(false);
   const [selectedSuggestion, setSelectedSuggestion] = useState(-1);
-  const [addressContext, setAddressContext] = useState<{ x: number; y: number } | null>(null);
   const [engines, setEngines] = useState<SearchEngine[]>([]);
   const [passwords, setPasswords] = useState<PasswordEntry[]>([]);
   const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
@@ -320,15 +319,6 @@ function App() {
   }, [addressSuggestionsOpen, addressSuggestions, selectedSuggestion]);
 
   useEffect(() => {
-    if (!addressContext) return;
-    const dismiss = (event: PointerEvent) => {
-      if (!(event.target instanceof Element) || !event.target.closest('.address-context')) setAddressContext(null);
-    };
-    window.addEventListener('pointerdown', dismiss);
-    return () => window.removeEventListener('pointerdown', dismiss);
-  }, [addressContext]);
-
-  useEffect(() => {
     const firstRun = settingsLoaded && !settings.setupComplete;
     void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun }).catch((error) => setNotice(String(error)));
     if (bookmarkPage) {
@@ -361,7 +351,6 @@ function App() {
       }
       if (event.key === 'Escape') {
         setPopover(null);
-        setAddressContext(null);
         setAddressSuggestionsOpen(false);
         if (capturePreview) closeCapturePreview();
       }
@@ -521,30 +510,6 @@ function App() {
   const inspectCertificate = () => void run(async () => {
     if (!activeTab?.url.startsWith('https://')) return;
     await invoke('open_certificate_info', { url: activeTab.url });
-  });
-
-  const runAddressEdit = (action: 'cut' | 'copy' | 'paste' | 'selectAll') => void run(async () => {
-    setAddressContext(null);
-    const input = inputRef.current;
-    if (!input) return;
-    const start = input.selectionStart ?? 0;
-    const end = input.selectionEnd ?? 0;
-    if (action === 'selectAll') { input.focus(); input.select(); return; }
-    if (action === 'copy' || action === 'cut') {
-      if (start === end) return;
-      await invoke('clipboard_write', { text: url.slice(start, end) });
-      if (action === 'cut') {
-        const next = `${url.slice(0, start)}${url.slice(end)}`;
-        setUrl(next);
-        requestAnimationFrame(() => { input.focus(); input.setSelectionRange(start, start); });
-      }
-    } else {
-      const pasted = await invoke<string>('clipboard_read');
-      const next = `${url.slice(0, start)}${pasted}${url.slice(end)}`;
-      setUrl(next);
-      requestAnimationFrame(() => { input.focus(); input.setSelectionRange(start + pasted.length, start + pasted.length); });
-    }
-    setAddressContext(null);
   });
 
   const chooseSuggestion = (item: AddressSuggestion) => {
@@ -720,24 +685,17 @@ function App() {
               onChange={(event) => { setUrl(event.target.value); setAddressSuggestions([]); setAddressSuggestionsOpen(true); setSelectedSuggestion(-1); }}
               onFocus={(event) => { event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
               onBlur={() => window.setTimeout(() => setAddressSuggestionsOpen(false), 320)}
-              onContextMenu={(event) => { event.preventDefault(); setAddressSuggestionsOpen(false); setAddressSuggestions([]); setAddressContext({ x: event.clientX, y: event.clientY }); void invoke('close_address_suggestions'); }}
               onKeyDown={(event) => {
                 if (!addressSuggestions.length) return;
                 if (event.key === 'ArrowDown') { event.preventDefault(); setSelectedSuggestion((value) => Math.min(value + 1, addressSuggestions.length - 1)); }
                 else if (event.key === 'ArrowUp') { event.preventDefault(); setSelectedSuggestion((value) => Math.max(value - 1, 0)); }
                 else if (event.key === 'Enter' && selectedSuggestion >= 0) { event.preventDefault(); chooseSuggestion(addressSuggestions[selectedSuggestion]); }
-                else if (event.key === 'Escape') { setAddressSuggestionsOpen(false); setAddressContext(null); }
+                else if (event.key === 'Escape') { setAddressSuggestionsOpen(false); }
               }}
               placeholder={tr(settings.language, 'address')}
             />
             {url && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
           </form>
-          {addressContext && <div className="address-context" role="menu" style={{ left: addressContext.x, top: addressContext.y }} onMouseDown={(event) => event.preventDefault()}>
-            <button type="button" role="menuitem" onClick={() => runAddressEdit('cut')}>{tr(settings.language, 'clipboardCut')}</button>
-            <button type="button" role="menuitem" onClick={() => runAddressEdit('copy')}>{tr(settings.language, 'clipboardCopy')}</button>
-            <button type="button" role="menuitem" onClick={() => runAddressEdit('paste')}>{tr(settings.language, 'clipboardPaste')}</button>
-            <button type="button" role="menuitem" onClick={() => runAddressEdit('selectAll')}>{tr(settings.language, 'selectAll')}</button>
-          </div>}
         </div>
 
         <div className="right-actions">
