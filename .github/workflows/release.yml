@@ -43,7 +43,7 @@ jobs:
         run: npm ci
 
       - name: Build desktop packages
-        run: npm run dist -- ${{ matrix.args }}
+        run: npm run dist -- ${{ matrix.args }} --publish never
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
