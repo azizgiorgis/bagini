@@ -54,7 +54,8 @@
     "appId": "app.bagin.browser",
     "productName": "Bagin",
     "files": [
-      "dist/**",
+      "dist/index.html",
+      "dist/assets/**",
       "dist-electron/**",
       "electron/about.html",
       "electron/auxiliary.html",
