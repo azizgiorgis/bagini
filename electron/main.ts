@@ -10,7 +10,7 @@ import { LocalDatabase, type HistoryEntry, type TabInfo } from './database.js';
 
 const here = __dirname;
 const execFileAsync = promisify(execFile);
-const TOOLBAR_HEIGHT = 80;
+const TOOLBAR_HEIGHT = 86;
 const sharedSessionPartition = 'persist:bagini';
 const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
 type AuxiliaryBrowser = { window: BrowserWindow; view: WebContentsView; url: string; title: string };
@@ -37,6 +37,9 @@ let historyWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
 let addressSuggestionsWindow: BrowserWindow | null = null;
 let downloadToastWindow: BrowserWindow | null = null;
+type DownloadToastPayload = { id: number; fileName: string; path: string; received: number; total: number; state: 'downloading' | 'completed' | 'failed'; language: 'tr' | 'en' };
+let latestDownloadToast: DownloadToastPayload | null = null;
+const dismissedDownloadNotifications = new Set<number>();
 let certificateWindow: BrowserWindow | null = null;
 let visibleAddressSuggestions: { title: string; url: string; source: 'bookmark' | 'history' }[] = [];
 let panelDialogOpen = false;
@@ -836,7 +839,9 @@ function closeAddressSuggestions() {
   if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed()) addressSuggestionsWindow.close();
 }
 
-function showDownloadToast(payload: { id: number; fileName: string; path: string; received: number; total: number; state: 'downloading' | 'completed' | 'failed'; language: 'tr' | 'en' }) {
+function showDownloadToast(payload: DownloadToastPayload) {
+  if (dismissedDownloadNotifications.has(payload.id)) return;
+  latestDownloadToast = payload;
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const owner = mainWindow.getBounds();
   const display = screen.getDisplayMatching(owner);
@@ -845,7 +850,7 @@ function showDownloadToast(payload: { id: number; fileName: string; path: string
   const y = Math.min(owner.y + TOOLBAR_HEIGHT + 6, display.workArea.y + display.workArea.height - 150);
   if (downloadToastWindow && !downloadToastWindow.isDestroyed()) {
     downloadToastWindow.setBounds({ x, y, width, height: 142 });
-    downloadToastWindow.webContents.send('bagini:event:download-progress', payload);
+    if (!downloadToastWindow.webContents.isLoading()) downloadToastWindow.webContents.send('bagini:event:download-progress', latestDownloadToast);
     downloadToastWindow.showInactive();
     return;
   }
@@ -860,7 +865,10 @@ function showDownloadToast(payload: { id: number; fileName: string; path: string
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   opened.webContents.on('will-navigate', (event, target) => { if (!target.startsWith('file://')) event.preventDefault(); });
   void opened.loadFile(path.join(here, '../electron/download-toast.html')).then(() => {
-    if (!opened.isDestroyed()) { opened.webContents.send('bagini:event:download-progress', payload); opened.showInactive(); }
+    if (!opened.isDestroyed()) {
+      if (latestDownloadToast) opened.webContents.send('bagini:event:download-progress', latestDownloadToast);
+      opened.showInactive();
+    }
   }).catch(() => opened.close());
 }
 
@@ -1212,7 +1220,11 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (item) shell.showItemInFolder(item.path);
       return;
     }
-    case 'dismiss_download_notification': downloadToastWindow?.close(); return;
+    case 'dismiss_download_notification': {
+      if (latestDownloadToast) dismissedDownloadNotifications.add(latestDownloadToast.id);
+      downloadToastWindow?.close();
+      return;
+    }
     case 'move_bookmark': database.moveBookmark(Number(args.id), args.folder == null ? null : String(args.folder)); return;
     case 'add_active_bookmark': {
       const active = activeTabId ? tabs.get(activeTabId)?.info : undefined;

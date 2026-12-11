@@ -119,8 +119,9 @@ function parseCsv(content: string) {
 }
 
 function displayTitle(tab: Tab) {
+  if (tab.title?.trim()) return tab.title.trim();
   try {
-    return new URL(tab.url).hostname.replace(/^www\./, '') || tab.title;
+    return new URL(tab.url).hostname.replace(/^www\./, '') || 'Yeni sekme';
   } catch {
     return tab.title || 'Yeni sekme';
   }
@@ -780,7 +781,7 @@ function App() {
                 </label>
                 <div className="default-browser-row">
                   <span><strong>{tr(settings.language, 'defaultBrowserChoice')}</strong><small>{tr(settings.language, 'defaultBrowserHint')}</small></span>
-                  <button className="subtle-button" type="button" onClick={() => void invoke('open_default_browser_settings')}>{settings.language === 'tr' ? 'Ayarları Aç' : 'Open settings'}</button>
+                  <button className="subtle-button" type="button" onClick={() => void invoke('open_default_browser_settings')}>{settings.language === 'tr' ? 'Varsayılan yap' : 'Make default'}</button>
                 </div>
                 <label className="engine-row">
                   <span><strong>{tr(settings.language, 'searchEngine')}</strong><small>{tr(settings.language, 'searchEngineHint')}</small></span>
