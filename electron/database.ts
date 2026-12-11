@@ -191,7 +191,8 @@ export class LocalDatabase {
     this.db.prepare('INSERT INTO passwords(name,url,username,encrypted_secret) VALUES (?,?,?,?)').run(name, origin, username, encrypted);
   }
   insertDownload(url: string, target: string, fileName: string) {
-    this.db.prepare("INSERT INTO downloads(url,path,file_name,status) VALUES (?,?,?,'downloading')").run(url, target, fileName);
+    const result = this.db.prepare("INSERT INTO downloads(url,path,file_name,status) VALUES (?,?,?,'downloading')").run(url, target, fileName);
+    return Number(result.lastInsertRowid);
   }
   finishDownload(target: string, success: boolean) {
     this.db.prepare("UPDATE downloads SET status=?,finished_at=CURRENT_TIMESTAMP WHERE path=?").run(success ? 'completed' : 'failed', target);

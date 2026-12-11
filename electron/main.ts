@@ -36,6 +36,7 @@ let mainWindow: BrowserWindow | null = null;
 let historyWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
 let addressSuggestionsWindow: BrowserWindow | null = null;
+let downloadToastWindow: BrowserWindow | null = null;
 let certificateWindow: BrowserWindow | null = null;
 let visibleAddressSuggestions: { title: string; url: string; source: 'bookmark' | 'history' }[] = [];
 let panelDialogOpen = false;
@@ -108,7 +109,8 @@ function isWebUrl(value: string): URL | null {
 
 function resolveInput(input: string): string {
   const value = input.trim();
-  if (!value || value === 'bagini://newtab') {
+  if (value === 'bagini://newtab') return value;
+  if (!value) {
     const template = database.searchEngines().find((engine) => engine.id === database.settings().searchEngine)?.template;
     const base = (template ?? 'https://duckduckgo.com/?q={query}').split('{query}')[0];
     return new URL(base).toString();
@@ -124,6 +126,7 @@ function emit(channel: string, payload: unknown) {
   if (historyWindow && !historyWindow.isDestroyed()) historyWindow.webContents.send(`bagini:event:${channel}`, payload);
   if (panelWindow && !panelWindow.isDestroyed()) panelWindow.webContents.send(`bagini:event:${channel}`, payload);
   if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed()) addressSuggestionsWindow.webContents.send(`bagini:event:${channel}`, payload);
+  if (downloadToastWindow && !downloadToastWindow.isDestroyed()) downloadToastWindow.webContents.send(`bagini:event:${channel}`, payload);
   for (const browser of auxiliaryBrowsers.values()) {
     if (!browser.window.isDestroyed()) browser.window.webContents.send(`bagini:event:${channel}`, payload);
   }
@@ -581,7 +584,8 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
   if (!mainWindow) throw new Error('Ana pencere hazır değil.');
   const isSupportPage = input === 'bagini://support';
   const isAboutPage = input === 'bagini://about';
-  const isInternalPage = isSupportPage || isAboutPage;
+  const isNewTabPage = input === 'bagini://newtab';
+  const isInternalPage = isSupportPage || isAboutPage || isNewTabPage;
   const url = isInternalPage ? input : resolveInput(input);
   const loadUrl = options.viewSource ? `view-source:${url}` : url;
   const id = `page-${++nextTabId}`;
@@ -598,7 +602,7 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
   });
   const info: TabInfo = {
     id,
-    title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : new URL(url).hostname,
+    title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : isNewTabPage ? 'Yeni sekme' : new URL(url).hostname,
     url: loadUrl,
   };
   tabs.set(id, { info, view });
@@ -700,6 +704,7 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
     });
   });
   contents.on('will-navigate', (event, target) => {
+    if (isNewTabPage && target.startsWith('file://')) return;
     if (options.viewSource && target.startsWith('view-source:https://')) return;
     if (!isWebUrl(target)) event.preventDefault();
   });
@@ -713,10 +718,10 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
     emitTabs();
   });
   contents.on('did-navigate', (_event, target) => {
-    if (!options.viewSource) updateTabLocation(id, target);
+    if (!options.viewSource && !(isInternalPage && target.startsWith('file://'))) updateTabLocation(id, target);
   });
   contents.on('did-navigate-in-page', (_event, target, _isInPlace, isMainFrame) => {
-    if (isMainFrame && !options.viewSource) updateTabLocation(id, target);
+    if (isMainFrame && !options.viewSource && !(isInternalPage && target.startsWith('file://'))) updateTabLocation(id, target);
   });
   contents.on('page-favicon-updated', (_event, favicons) => {
     const tab = tabs.get(id);
@@ -760,7 +765,9 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
         developer: packageInfo.author ?? 'Bagin contributors',
         language: browserLanguage(),
       } })
-      : contents.loadURL(loadUrl);
+      : isNewTabPage
+        ? contents.loadFile(path.join(here, '../electron/newtab.html'))
+        : contents.loadURL(loadUrl);
   void load.catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
   emitTabs();
   return info;
@@ -829,6 +836,34 @@ function closeAddressSuggestions() {
   if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed()) addressSuggestionsWindow.close();
 }
 
+function showDownloadToast(payload: { id: number; fileName: string; path: string; received: number; total: number; state: 'downloading' | 'completed' | 'failed'; language: 'tr' | 'en' }) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const owner = mainWindow.getBounds();
+  const display = screen.getDisplayMatching(owner);
+  const width = Math.min(360, display.workArea.width - 16);
+  const x = Math.max(display.workArea.x + 8, Math.min(owner.x + owner.width - width - 12, display.workArea.x + display.workArea.width - width - 8));
+  const y = Math.min(owner.y + TOOLBAR_HEIGHT + 6, display.workArea.y + display.workArea.height - 150);
+  if (downloadToastWindow && !downloadToastWindow.isDestroyed()) {
+    downloadToastWindow.setBounds({ x, y, width, height: 142 });
+    downloadToastWindow.webContents.send('bagini:event:download-progress', payload);
+    downloadToastWindow.showInactive();
+    return;
+  }
+  const opened = new BrowserWindow({
+    x, y, width, height: 142, parent: mainWindow, frame: false, resizable: false, movable: false,
+    show: false, skipTaskbar: true, autoHideMenuBar: true, alwaysOnTop: true, backgroundColor: '#20232a',
+    webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
+  });
+  downloadToastWindow = opened;
+  opened.setAlwaysOnTop(true, 'floating');
+  opened.on('closed', () => { if (downloadToastWindow === opened) downloadToastWindow = null; });
+  opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  opened.webContents.on('will-navigate', (event, target) => { if (!target.startsWith('file://')) event.preventDefault(); });
+  void opened.loadFile(path.join(here, '../electron/download-toast.html')).then(() => {
+    if (!opened.isDestroyed()) { opened.webContents.send('bagini:event:download-progress', payload); opened.showInactive(); }
+  }).catch(() => opened.close());
+}
+
 function showAddressSuggestions(items: { title: string; url: string; source: 'bookmark' | 'history' }[], anchor: { left: number; bottom: number; width: number }, selected = -1) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   visibleAddressSuggestions = items.filter((item) => Boolean(isWebUrl(item.url))).slice(0, 10);
@@ -860,6 +895,17 @@ function showAddressSuggestions(items: { title: string; url: string; source: 'bo
   });
   opened.on('blur', () => setTimeout(() => { if (addressSuggestionsWindow === opened && !opened.isDestroyed()) opened.close(); }, 180));
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  opened.webContents.on('context-menu', (_event, params) => {
+    const language = browserLanguage();
+    const menu = Menu.buildFromTemplate([
+      { role: 'cut', label: language === 'tr' ? 'Kes' : 'Cut', enabled: params.isEditable && params.editFlags.canCut },
+      { role: 'copy', label: language === 'tr' ? 'Kopyala' : 'Copy', enabled: params.selectionText.length > 0 || (params.isEditable && params.editFlags.canCopy) },
+      { role: 'paste', label: language === 'tr' ? 'Yapıştır' : 'Paste', enabled: params.isEditable && params.editFlags.canPaste },
+      { type: 'separator' },
+      { role: 'selectAll', label: language === 'tr' ? 'Tümünü Seç' : 'Select All' },
+    ]);
+    menu.popup({ window: opened });
+  });
   opened.webContents.on('will-navigate', (event, target) => { if (!target.startsWith('file://')) event.preventDefault(); });
   void opened.loadFile(path.join(here, '../electron/suggestions.html')).then(() => {
     if (!opened.isDestroyed()) {
@@ -892,10 +938,11 @@ async function showCertificateWindow(value: string) {
 function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => browser.window.webContents === event.sender);
   const suggestions = addressSuggestionsWindow?.webContents === event.sender;
+  const downloadToast = downloadToastWindow?.webContents === event.sender;
   if ((!mainWindow || event.sender !== mainWindow.webContents) &&
       (!historyWindow || event.sender !== historyWindow.webContents) &&
       (!selectionWindow || event.sender !== selectionWindow.webContents) &&
-      (!panelWindow || event.sender !== panelWindow.webContents) && !auxiliary && !suggestions) {
+      (!panelWindow || event.sender !== panelWindow.webContents) && !auxiliary && !suggestions && !downloadToast) {
     throw new Error('Bu işlem yalnızca yerel uygulama arayüzünden çağrılabilir.');
   }
   if (auxiliary && !['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload'].includes(command)) {
@@ -904,6 +951,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     throw new Error('Yeni pencere bu uygulama komutuna erişemez.');
   }
   if (suggestions && !['choose_address_suggestion', 'dismiss_address_suggestions'].includes(command)) throw new Error('Adres önerileri bu komuta erişemez.');
+  if (downloadToast && !['reveal_download', 'dismiss_download_notification'].includes(command)) throw new Error('İndirme bildirimi bu komuta erişemez.');
 }
 
 function openHistoryWindow() {
@@ -998,7 +1046,10 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       tab.view.webContents.print();
       return true;
     }
-    case 'open_new_window': return createAuxiliaryWindow(resolveInput(String(args.input ?? 'bagini://newtab')))?.id ?? null;
+    case 'open_new_window': {
+      const input = String(args.input ?? 'bagini://newtab');
+      return createAuxiliaryWindow(resolveInput(input === 'bagini://newtab' ? '' : input))?.id ?? null;
+    }
     case 'open_default_browser_settings': {
       if (process.platform === 'linux') {
         await execFileAsync('xdg-settings', ['set', 'default-web-browser', 'bagin.desktop']);
@@ -1161,6 +1212,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (item) shell.showItemInFolder(item.path);
       return;
     }
+    case 'dismiss_download_notification': downloadToastWindow?.close(); return;
     case 'move_bookmark': database.moveBookmark(Number(args.id), args.folder == null ? null : String(args.folder)); return;
     case 'add_active_bookmark': {
       const active = activeTabId ? tabs.get(activeTabId)?.info : undefined;
@@ -1294,11 +1346,18 @@ app.whenReady().then(() => {
     const target = (contents && pendingDownloadPaths.get(contents.id)) || item.getSavePath() || path.join(app.getPath('downloads'), item.getFilename());
     if (contents) pendingDownloadPaths.delete(contents.id);
     item.setSavePath(target);
-    database.insertDownload(item.getURL(), target, item.getFilename());
+    const downloadId = database.insertDownload(item.getURL(), target, item.getFilename());
+    const sendProgress = (state: 'downloading' | 'completed' | 'failed') => showDownloadToast({
+      id: downloadId, fileName: item.getFilename(), path: target,
+      received: item.getReceivedBytes(), total: item.getTotalBytes(), state, language: browserLanguage(),
+    });
+    item.on('updated', () => sendProgress('downloading'));
     item.once('done', (_downloadEvent, state) => {
       database.finishDownload(target, state === 'completed');
+      sendProgress(state === 'completed' ? 'completed' : 'failed');
       emit('downloads-changed', database.downloads());
     });
+    sendProgress('downloading');
     emit('downloads-changed', database.downloads());
   });
   createMainWindow();

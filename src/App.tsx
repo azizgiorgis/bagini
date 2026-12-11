@@ -138,6 +138,7 @@ function App() {
   const [setupHistory, setSetupHistory] = useState(false);
   const [setupUpdates, setSetupUpdates] = useState(false);
   const [setupDefaultBrowser, setSetupDefaultBrowser] = useState(false);
+  const [setupSearchEngine, setSetupSearchEngine] = useState('duckduckgo');
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [bookmarkFolders, setBookmarkFolders] = useState<BookmarkFolder[]>([]);
   const [bookmarkPage, setBookmarkPage] = useState(false);
@@ -174,7 +175,7 @@ function App() {
     setTabs(snapshot.tabs);
     setActiveId(snapshot.activeId);
     const active = snapshot.tabs.find((tab) => tab.id === snapshot.activeId);
-    if (active) setUrl(active.url);
+    if (active) setUrl(active.url === 'bagini://newtab' ? '' : active.url);
     else if (!snapshot.tabs.length) setUrl('');
   }, []);
 
@@ -241,6 +242,7 @@ function App() {
       applySnapshot(snapshot);
       setSettings(loadedSettings);
       setSettingsLoaded(true);
+      setSetupSearchEngine(loadedSettings.searchEngine);
       setEngines(loadedEngines);
       setDownloads(loadedDownloads);
     }).catch((error) => setNotice(String(error)));
@@ -560,6 +562,7 @@ function App() {
       adBlockEnabled: setupAdBlock,
       historyEnabled: setupHistory,
       checkUpdatesOnStartup: setupUpdates,
+      searchEngine: setupSearchEngine,
       setupComplete: true,
     });
     setSettings(next);
@@ -717,7 +720,7 @@ function App() {
               onChange={(event) => { setUrl(event.target.value); setAddressSuggestions([]); setAddressSuggestionsOpen(true); setSelectedSuggestion(-1); }}
               onFocus={(event) => { event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
               onBlur={() => window.setTimeout(() => setAddressSuggestionsOpen(false), 320)}
-              onContextMenu={(event) => { event.preventDefault(); setAddressContext({ x: event.clientX, y: event.clientY }); }}
+              onContextMenu={(event) => { event.preventDefault(); setAddressSuggestionsOpen(false); setAddressSuggestions([]); setAddressContext({ x: event.clientX, y: event.clientY }); void invoke('close_address_suggestions'); }}
               onKeyDown={(event) => {
                 if (!addressSuggestions.length) return;
                 if (event.key === 'ArrowDown') { event.preventDefault(); setSelectedSuggestion((value) => Math.min(value + 1, addressSuggestions.length - 1)); }
@@ -817,6 +820,10 @@ function App() {
                   <span><strong>{tr(settings.language, 'adBlock')}</strong><small>{tr(settings.language, 'adBlockHint')}</small></span>
                   <input type="checkbox" checked={settings.adBlockEnabled} onChange={(event) => updateSetting('adBlockEnabled', event.target.checked)} />
                 </label>
+                <div className="default-browser-row">
+                  <span><strong>{tr(settings.language, 'defaultBrowserChoice')}</strong><small>{tr(settings.language, 'defaultBrowserHint')}</small></span>
+                  <button className="subtle-button" type="button" onClick={() => void invoke('open_default_browser_settings')}>{settings.language === 'tr' ? 'Ayarları Aç' : 'Open settings'}</button>
+                </div>
                 <label className="engine-row">
                   <span><strong>{tr(settings.language, 'searchEngine')}</strong><small>{tr(settings.language, 'searchEngineHint')}</small></span>
                   <select value={settings.searchEngine} onChange={(event) => updateSetting('searchEngine', event.target.value)}>
@@ -870,6 +877,7 @@ function App() {
             <label className="setup-option"><span><strong>{tr(setupLanguage, 'checkUpdatesChoice')}</strong><small>{tr(setupLanguage, 'checkUpdatesHint')}</small></span><input type="checkbox" checked={setupUpdates} onChange={(event) => setSetupUpdates(event.target.checked)} /></label>
             <label className="setup-option setup-default"><span><strong>{tr(setupLanguage, 'defaultBrowserChoice')}</strong><small>{tr(setupLanguage, 'defaultBrowserHint')}</small></span><input type="checkbox" checked={setupDefaultBrowser} onChange={(event) => setSetupDefaultBrowser(event.target.checked)} /></label>
           </div>
+          <label className="setup-language"><span>{tr(setupLanguage, 'searchEngine')}</span><select value={setupSearchEngine} onChange={(event) => setSetupSearchEngine(event.target.value)}>{engines.map((engine) => <option value={engine.id} key={engine.id}>{engine.name}</option>)}</select></label>
           <button className="setup-finish" type="button" onClick={finishFirstRun}>{tr(setupLanguage, 'startUsing')}<span>→</span></button>
         </section>
       </div>}

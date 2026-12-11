@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #20232a; color: #e7e9ee; font: 12px system-ui, sans-serif; }
+    main { height: 100%; display: grid; align-content: start; gap: 10px; padding: 13px; border: 1px solid #414550; border-radius: 11px; box-shadow: 0 12px 32px #0009; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    #name { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    button { color: inherit; font: inherit; cursor: pointer; }
+    #close { width: 24px; height: 24px; border: 0; border-radius: 5px; background: transparent; color: #b7bdc8; font-size: 19px; }
+    #close:hover { background: #343842; }
+    #status { color: #aeb4c0; font-size: 11px; }
+    #track { height: 5px; overflow: hidden; border-radius: 5px; background: #383c46; }
+    #bar { height: 100%; width: 0; border-radius: inherit; background: #696eff; transition: width .15s linear; }
+    #bar.indeterminate { width: 34%; animation: move 1.2s ease-in-out infinite alternate; }
+    @keyframes move { from { transform: translateX(0); } to { transform: translateX(190%); } }
+    #reveal { justify-self: start; min-height: 27px; padding: 0 9px; border: 1px solid #454a55; border-radius: 6px; background: #2b2f38; font-size: 11px; }
+    #reveal:hover { background: #363b46; }
+  </style>
+</head>
+<body>
+  <main>
+    <header><strong id="name">İndiriliyor</strong><button id="close" type="button" title="Kapat" aria-label="Kapat">×</button></header>
+    <span id="status">İndirme başlatılıyor…</span>
+    <div id="track"><div id="bar"></div></div>
+    <button id="reveal" type="button" hidden>Klasörde göster</button>
+  </main>
+  <script>
+    let latest = null;
+    const name = document.querySelector('#name');
+    const status = document.querySelector('#status');
+    const bar = document.querySelector('#bar');
+    const reveal = document.querySelector('#reveal');
+    function render(payload) {
+      latest = payload;
+      const en = payload.language === 'en';
+      name.textContent = payload.fileName;
+      const percent = payload.total > 0 ? Math.min(100, Math.round(payload.received / payload.total * 100)) : 0;
+      status.textContent = payload.state === 'downloading' ? (en ? `Downloading · ${percent}%` : `İndiriliyor · ${percent}%`) : payload.state === 'completed' ? (en ? 'Download complete' : 'İndirme tamamlandı') : (en ? 'Download failed' : 'İndirme başarısız');
+      bar.classList.toggle('indeterminate', payload.state === 'downloading' && payload.total <= 0);
+      bar.style.width = payload.state === 'downloading' && payload.total > 0 ? `${percent}%` : payload.state === 'completed' ? '100%' : '';
+      reveal.hidden = payload.state !== 'completed';
+      reveal.textContent = en ? 'Show in folder' : 'Klasörde göster';
+      document.documentElement.lang = payload.language || 'tr';
+    }
+    window.bagini.listen('download-progress', (event) => render(event.payload));
+    document.querySelector('#close').addEventListener('click', () => window.bagini.invoke('dismiss_download_notification'));
+    reveal.addEventListener('click', () => { if (latest) void window.bagini.invoke('reveal_download', { id: latest.id }); });
+  </script>
+</body>
+</html>
