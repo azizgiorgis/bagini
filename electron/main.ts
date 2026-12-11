@@ -336,6 +336,15 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
     if (options.viewSource && target.startsWith('view-source:https://')) return;
     if (!isWebUrl(target)) event.preventDefault();
   });
+  contents.on('did-start-navigation', (_event, target, isInPlace, isMainFrame) => {
+    if (!isMainFrame || isInPlace) return;
+    const tab = tabs.get(id);
+    const currentUrl = tab ? isWebUrl(tab.info.url) : null;
+    const nextUrl = isWebUrl(target);
+    if (!tab || currentUrl?.origin === nextUrl?.origin) return;
+    tab.info.favicon = undefined;
+    emitTabs();
+  });
   contents.on('did-navigate', (_event, target) => {
     if (!options.viewSource) updateTabLocation(id, target);
   });
@@ -344,7 +353,7 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
   });
   contents.on('page-favicon-updated', (_event, favicons) => {
     const tab = tabs.get(id);
-    const favicon = favicons.find((candidate) => /^https?:\/\//i.test(candidate));
+    const favicon = favicons.find((candidate) => /^https:\/\//i.test(candidate) || /^data:image\//i.test(candidate));
     if (!tab || !favicon) return;
     tab.info.favicon = favicon;
     emitTabs();
@@ -392,7 +401,6 @@ function updateTabLocation(id: string, value: string) {
   const tab = tabs.get(id);
   if (!url || !tab) return;
   tab.info.url = url.toString();
-  tab.info.favicon = undefined;
   historyVisitByTab.set(id, database.recordVisit(tab.info.title, tab.info.url));
   emitTabs();
   emit('history-changed', null);
