@@ -4,6 +4,7 @@
   "version": "0.1.5",
   "author": "Bagin Maintainers <noreply@github.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
+  "homepage": "https://azizgiorgis.github.io/bagini/",
   "main": "dist-electron/main.cjs",
   "type": "module",
   "scripts": {
