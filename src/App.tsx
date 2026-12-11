@@ -9,9 +9,13 @@ type Settings = {
   historyEnabled: boolean;
   clearDataOnClose: boolean;
   adBlockEnabled: boolean;
+  checkUpdatesOnStartup: boolean;
+  setupComplete: boolean;
   language: 'tr' | 'en';
 };
 type Bookmark = { id: number; title: string; url: string; folder: string | null; createdAt: string };
+type BookmarkFolder = { id: number; name: string; parentId: number | null };
+type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' };
 type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 type PasswordEntry = { id: number; name: string; url: string; username: string };
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
@@ -24,6 +28,8 @@ const defaults: Settings = {
   historyEnabled: false,
   clearDataOnClose: true,
   adBlockEnabled: true,
+  checkUpdatesOnStartup: false,
+  setupComplete: false,
   language: 'tr',
 };
 
@@ -33,7 +39,7 @@ const translations = {
     minimizeWindow: 'Küçült', maximizeWindow: 'Büyüt', closeWindow: 'Pencereyi kapat',
     historyView: 'Geçmiş', clearHistory: 'Geçmişi temizle', searchHistory: 'Geçmişte ara', noHistory: 'Kayıtlı gezinme yok.', deleteHistory: 'Geçmiş kaydını sil', newWindow: 'Yeni pencere', printPage: 'Sayfayı yazdır',
     about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz.',
-    adBlock: 'Reklamları Gizle', adBlockHint: 'Bilinen reklam ve takip alan adlarını engeller', screenshot: 'Ekran Görüntüsü Al', screenshotTab: 'Geçerli Sekme', screenshotWindow: 'Pencere', screenshotArea: 'Seçili Alan', screenshotScreen: 'Tam Ekran', savePng: 'Dosyaya Kaydet (PNG)', copyClipboard: 'Panoya Kopyala', closePreview: 'Kapat', savedScreenshot: 'Ekran görüntüsü kaydedildi.', copiedScreenshot: 'Ekran görüntüsü panoya kopyalandı.',
+    adBlock: 'Reklamları Gizle', adBlockHint: 'Bilinen reklam ve takip alan adlarını engeller', screenshot: 'Ekran Görüntüsü Al', screenshotTab: 'Geçerli Sekme', screenshotWindow: 'Pencere', screenshotArea: 'Seçili Alan', screenshotScreen: 'Tam Sayfa (kaydırma dahil)', savePng: 'Dosyaya Kaydet (PNG)', copyClipboard: 'Panoya Kopyala', closePreview: 'Kapat', savedScreenshot: 'Ekran görüntüsü kaydedildi.', copiedScreenshot: 'Ekran görüntüsü panoya kopyalandı.',
     address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
     privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', history: 'Yerel geçmişi kaydet', historyHint: 'Varsayılan olarak kapalıdır', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
@@ -41,13 +47,15 @@ const translations = {
     importPasswords: 'Parola CSV içe aktar', savedPasswords: 'Kayıtlı parolalar', noPasswords: 'Henüz parola aktarılmadı.', reveal: 'Göster', hide: 'Gizle', passwordLocal: 'Parolalar işletim sistemi kasasında saklanır.',
     downloadTitle: 'İndirilenler', clearFinished: 'Tamamlananları temizle', downloading: 'İndiriliyor', completed: 'Tamamlandı', failed: 'Başarısız', noDownloads: 'Henüz indirme yok.',
     welcome: 'Bir adres yazın veya arayın.', focusAddress: 'Adres çubuğuna git', saved: 'Yer imi kaydedildi', importedBookmarks: 'yer imi içe aktarıldı', importedPasswords: 'parola güvenli kasaya aktarıldı', downloadEmpty: 'İndirilenler temizlendi',
+    bookmarkPageTitle: 'Yer imleri', allBookmarks: 'Tüm yer imleri', newFolder: 'Yeni klasör', uncategorized: 'Sınıflandırılmamış', open: 'Aç', folder: 'Klasör', removeBookmark: 'Yer imini sil', backToPage: 'Sayfaya dön', noSuggestions: 'Eşleşme bulunamadı', fromBookmark: 'Yer imi', fromHistory: 'Geçmiş', sslInfo: 'Bağlantı güvenliği', secureConnection: 'Güvenli bağlantı', certificateSubject: 'Sertifika sahibi', certificateIssuer: 'Veren kuruluş', certificateValid: 'Geçerlilik', certificateFingerprint: 'SHA-256 parmak izi', certificateNames: 'Alan adları', certificateProtocol: 'Bağlantı protokolü', certificateCipher: 'Şifreleme', certificateTrusted: 'Sertifika geçerli ve güvenilir', certificateUntrusted: 'Sertifika doğrulaması başarısız', clipboardCut: 'Kes', clipboardCopy: 'Kopyala', clipboardPaste: 'Yapıştır', selectAll: 'Tümünü seç',
+    setupTitle: 'Bagin’i kişiselleştirin', setupIntro: 'Tercihleriniz yalnızca bu cihazda saklanır. İstediğiniz zaman ayarlardan değiştirebilirsiniz.', defaultBrowserChoice: 'Bagin’ı varsayılan tarayıcı yap', defaultBrowserHint: 'İşletim sisteminin varsayılan uygulama ekranı açılır; son onayı siz verirsiniz.', checkUpdatesChoice: 'Başlangıçta güncellemeleri denetle', checkUpdatesHint: 'Güncelleme denetimi yalnızca bu seçenek açıksa yapılır.', startUsing: 'Bagin’ı kullanmaya başla',
   },
   en: {
     tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload',
     minimizeWindow: 'Minimize', maximizeWindow: 'Maximize', closeWindow: 'Close window',
     historyView: 'History', clearHistory: 'Clear history', searchHistory: 'Search history', noHistory: 'No history entries.', deleteHistory: 'Delete history entry', newWindow: 'New window', printPage: 'Print page',
     about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync.',
-    adBlock: 'Hide ads', adBlockHint: 'Blocks known advertising and tracking domains', screenshot: 'Take screenshot', screenshotTab: 'Current tab', screenshotWindow: 'Window', screenshotArea: 'Selected area', screenshotScreen: 'Full screen', savePng: 'Save as PNG', copyClipboard: 'Copy to clipboard', closePreview: 'Close', savedScreenshot: 'Screenshot saved.', copiedScreenshot: 'Screenshot copied to clipboard.',
+    adBlock: 'Hide ads', adBlockHint: 'Blocks known advertising and tracking domains', screenshot: 'Take screenshot', screenshotTab: 'Current tab', screenshotWindow: 'Window', screenshotArea: 'Selected area', screenshotScreen: 'Full page (including scroll)', savePng: 'Save as PNG', copyClipboard: 'Copy to clipboard', closePreview: 'Close', savedScreenshot: 'Screenshot saved.', copiedScreenshot: 'Screenshot copied to clipboard.',
     address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
     privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', history: 'Save local history', historyHint: 'Off by default', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
@@ -55,6 +63,8 @@ const translations = {
     importPasswords: 'Import password CSV', savedPasswords: 'Saved passwords', noPasswords: 'No passwords imported yet.', reveal: 'Show', hide: 'Hide', passwordLocal: 'Passwords are stored in the operating system keychain.',
     downloadTitle: 'Downloads', clearFinished: 'Clear completed', downloading: 'Downloading', completed: 'Completed', failed: 'Failed', noDownloads: 'No downloads yet.',
     welcome: 'Enter an address or search.', focusAddress: 'Go to address bar', saved: 'Bookmark saved', importedBookmarks: 'bookmarks imported', importedPasswords: 'passwords imported into secure storage', downloadEmpty: 'Downloads cleared',
+    bookmarkPageTitle: 'Bookmarks', allBookmarks: 'All bookmarks', newFolder: 'New folder', uncategorized: 'Unfiled', open: 'Open', folder: 'Folder', removeBookmark: 'Remove bookmark', backToPage: 'Return to page', noSuggestions: 'No matches found', fromBookmark: 'Bookmark', fromHistory: 'History', sslInfo: 'Connection security', secureConnection: 'Secure connection', certificateSubject: 'Certificate subject', certificateIssuer: 'Issued by', certificateValid: 'Validity', certificateFingerprint: 'SHA-256 fingerprint', certificateNames: 'Names', certificateProtocol: 'Connection protocol', certificateCipher: 'Encryption', certificateTrusted: 'Certificate is valid and trusted', certificateUntrusted: 'Certificate validation failed', clipboardCut: 'Cut', clipboardCopy: 'Copy', clipboardPaste: 'Paste', selectAll: 'Select all',
+    setupTitle: 'Set up Bagin', setupIntro: 'Your choices stay on this device. You can change them later in Settings.', defaultBrowserChoice: 'Make Bagin the default browser', defaultBrowserHint: 'Your operating system settings will open so you can confirm the default app.', checkUpdatesChoice: 'Check for updates on startup', checkUpdatesHint: 'Updates are checked only when this option is enabled.', startUsing: 'Start using Bagin',
   },
 } as const;
 
@@ -121,7 +131,22 @@ function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [url, setUrl] = useState('');
   const [settings, setSettings] = useState<Settings>(defaults);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [setupLanguage, setSetupLanguage] = useState<Settings['language']>('tr');
+  const [setupClearData, setSetupClearData] = useState(true);
+  const [setupAdBlock, setSetupAdBlock] = useState(true);
+  const [setupHistory, setSetupHistory] = useState(false);
+  const [setupUpdates, setSetupUpdates] = useState(false);
+  const [setupDefaultBrowser, setSetupDefaultBrowser] = useState(false);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [bookmarkFolders, setBookmarkFolders] = useState<BookmarkFolder[]>([]);
+  const [bookmarkPage, setBookmarkPage] = useState(false);
+  const [bookmarkPageSearch, setBookmarkPageSearch] = useState('');
+  const [selectedBookmarkFolder, setSelectedBookmarkFolder] = useState<string | null>(null);
+  const [addressSuggestions, setAddressSuggestions] = useState<AddressSuggestion[]>([]);
+  const [addressSuggestionsOpen, setAddressSuggestionsOpen] = useState(false);
+  const [selectedSuggestion, setSelectedSuggestion] = useState(-1);
+  const [addressContext, setAddressContext] = useState<{ x: number; y: number } | null>(null);
   const [engines, setEngines] = useState<SearchEngine[]>([]);
   const [passwords, setPasswords] = useState<PasswordEntry[]>([]);
   const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
@@ -133,11 +158,13 @@ function App() {
   const [capturePreview, setCapturePreview] = useState<string | null>(null);
   const [downloadsExpanded, setDownloadsExpanded] = useState(false);
   const [notice, setNotice] = useState('');
+  const [draggingTab, setDraggingTab] = useState<string | null>(null);
   const closeCapturePreview = useCallback(() => {
     setCapturePreview(null);
     void invoke('set_capture_preview', { visible: false }).catch((error) => setNotice(String(error)));
   }, []);
   const inputRef = useRef<HTMLInputElement>(null);
+  const addressAreaRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const passwordImportRef = useRef<HTMLInputElement>(null);
@@ -159,6 +186,9 @@ function App() {
   const refreshBookmarks = useCallback(async (search = '') => {
     const result = await invoke<Bookmark[]>('list_bookmarks', { search: search || null });
     setBookmarks(result);
+  }, []);
+  const refreshBookmarkFolders = useCallback(async () => {
+    setBookmarkFolders(await invoke<BookmarkFolder[]>('list_bookmark_folders'));
   }, []);
 
   const refreshEngines = useCallback(async () => {
@@ -210,6 +240,7 @@ function App() {
       unlistenOpenHistory = stopOpenHistory;
       applySnapshot(snapshot);
       setSettings(loadedSettings);
+      setSettingsLoaded(true);
       setEngines(loadedEngines);
       setDownloads(loadedDownloads);
     }).catch((error) => setNotice(String(error)));
@@ -223,18 +254,101 @@ function App() {
   }, [applySnapshot, refreshTabs]);
 
   useEffect(() => {
+    let stops: UnlistenFn[] = [];
+    void Promise.all([
+      listen<null>('panel-closed', () => setPopover(null)),
+      listen<Settings>('settings-changed', (event) => setSettings(event.payload)),
+      listen<null>('address-suggestions-closed', () => { setAddressSuggestionsOpen(false); setAddressSuggestions([]); }),
+      listen<string>('screenshot-preview', (event) => {
+        setCapturePreview(event.payload);
+      }),
+      listen<{ state: string; version?: string; percent?: number; message?: string }>('update-status', (event) => {
+        const u = event.payload;
+        if (u.state === 'available') {
+          setNotice(`${settings.language === 'tr' ? 'Yeni sürüm bulundu' : 'Update available'} ${u.version}`);
+          if (window.confirm(`${settings.language === 'tr' ? `Bagin ${u.version} sürümü bulundu. Şimdi indirilsin mi?` : `Bagin ${u.version} is available. Download now?`}`)) void invoke('download_update');
+        } else if (u.state === 'downloaded') {
+          if (window.confirm(settings.language === 'tr' ? `Bagin ${u.version} güncellemesi hazır. Yeniden başlatıp kurulsun mu?` : `Bagin ${u.version} is ready. Restart and install?`)) void invoke('install_update');
+          else setNotice(settings.language === 'tr' ? 'Güncelleme uygulamayı kapatınca kurulacak.' : 'The update will install when you restart Bagin.');
+        } else if (u.state === 'downloading') setNotice(`${settings.language === 'tr' ? 'Güncelleme indiriliyor' : 'Downloading update'} ${u.percent}%`);
+        else if (u.state === 'current') setNotice(settings.language === 'tr' ? 'Bagin güncel.' : 'Bagin is up to date.');
+        else if (u.state === 'error') setNotice(`${settings.language === 'tr' ? 'Güncelleme denetlenemedi' : 'Update check failed'}: ${u.message}`);
+      }),
+    ]).then((items) => { stops = items; });
+    return () => stops.forEach((stop) => stop());
+  }, [settings.language]);
+
+  useEffect(() => {
+    const query = url.trim();
+    if (!addressSuggestionsOpen || query.length < 2) {
+      setAddressSuggestions([]);
+      void invoke('close_address_suggestions').catch(() => undefined);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void invoke<AddressSuggestion[]>('suggest_addresses', { query }).then((items) => setAddressSuggestions(items)).catch(() => setAddressSuggestions([]));
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, [url, addressSuggestionsOpen]);
+
+  useEffect(() => {
+    if (!addressSuggestionsOpen) {
+      void invoke('close_address_suggestions').catch(() => undefined);
+      return;
+    }
+    const updateNativeSuggestions = () => {
+      const rect = addressAreaRef.current?.getBoundingClientRect();
+      if (!rect || addressSuggestions.length === 0) {
+        void invoke('close_address_suggestions').catch(() => undefined);
+        return;
+      }
+      void invoke('show_address_suggestions', {
+        items: addressSuggestions,
+        selected: selectedSuggestion,
+        anchor: { left: rect.left, bottom: rect.bottom, width: rect.width },
+      }).catch((error) => setNotice(String(error)));
+    };
+    updateNativeSuggestions();
+    window.addEventListener('resize', updateNativeSuggestions);
+    window.addEventListener('scroll', updateNativeSuggestions, true);
+    return () => {
+      window.removeEventListener('resize', updateNativeSuggestions);
+      window.removeEventListener('scroll', updateNativeSuggestions, true);
+    };
+  }, [addressSuggestionsOpen, addressSuggestions, selectedSuggestion]);
+
+  useEffect(() => {
+    if (!addressContext) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.address-context')) setAddressContext(null);
+    };
+    window.addEventListener('pointerdown', dismiss);
+    return () => window.removeEventListener('pointerdown', dismiss);
+  }, [addressContext]);
+
+  useEffect(() => {
+    const firstRun = settingsLoaded && !settings.setupComplete;
+    void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun }).catch((error) => setNotice(String(error)));
+    if (bookmarkPage) {
+      setUrl('bagini://bookmarks');
+      void Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]).catch((error) => setNotice(String(error)));
+    } else if (activeTab) setUrl(activeTab.url);
+  }, [bookmarkPage, activeId, settingsLoaded, settings.setupComplete]);
+
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    setSetupLanguage(settings.language);
+    setSetupClearData(settings.clearDataOnClose);
+    setSetupAdBlock(settings.adBlockEnabled);
+    setSetupHistory(settings.historyEnabled);
+    setSetupUpdates(settings.checkUpdatesOnStartup);
+  }, [settingsLoaded]);
+
+  useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(''), 2600);
     return () => window.clearTimeout(timer);
   }, [notice]);
-
-  useEffect(() => {
-    const bookmarkPanelHeight = bookmarks.length === 0
-      ? 210
-      : Math.min(500, 168 + Math.min(bookmarks.length, 7) * 44);
-    const height = popover === 'bookmarks' ? bookmarkPanelHeight + 40 : popover === 'settings' ? 720 : popover === 'screenshots' ? 240 : 80;
-    void invoke('set_panel_height', { height }).catch((error) => setNotice(String(error)));
-  }, [popover, bookmarks.length]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -245,6 +359,8 @@ function App() {
       }
       if (event.key === 'Escape') {
         setPopover(null);
+        setAddressContext(null);
+        setAddressSuggestionsOpen(false);
         if (capturePreview) closeCapturePreview();
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'h') {
@@ -256,14 +372,9 @@ function App() {
         if (activeId) void invoke('print_tab', { id: activeId });
       }
     };
-    const onPointerDown = (event: globalThis.MouseEvent) => {
-      if (popover && !popoverRef.current?.contains(event.target as Node)) setPopover(null);
-    };
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('mousedown', onPointerDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('mousedown', onPointerDown);
     };
   }, [popover, activeId, capturePreview, closeCapturePreview]);
 
@@ -277,9 +388,12 @@ function App() {
 
   const navigate = (event: FormEvent) => {
     event.preventDefault();
+    setAddressSuggestionsOpen(false);
+    void invoke('close_address_suggestions').catch(() => undefined);
     const input = url.trim();
     if (!input) return;
     void run(async () => {
+      setBookmarkPage(false);
       if (activeId) {
         const finalUrl = await invoke<string>('navigate_tab', { id: activeId, input });
         setUrl(finalUrl);
@@ -292,6 +406,7 @@ function App() {
   };
 
   const createTab = () => void run(async () => {
+    setBookmarkPage(false);
     await invoke<Tab>('create_tab', { input: 'bagini://newtab' });
     await refreshTabs();
     inputRef.current?.focus();
@@ -351,6 +466,7 @@ function App() {
   const openNewWindow = () => void run(() => invoke('open_new_window').then(() => undefined));
 
   const activateTab = (id: string) => void run(async () => {
+    setBookmarkPage(false);
     await invoke('activate_tab', { id });
     await refreshTabs();
   });
@@ -368,11 +484,92 @@ function App() {
     void run(() => invoke(command, { id: activeId }).then(() => undefined));
   };
 
-  const openPopover = (target: Exclude<Popover, null>) => {
+  const openPopover = (target: Exclude<Popover, null>, button: HTMLButtonElement) => {
     setPopover((current) => current === target ? null : target);
     if (target === 'bookmarks') void refreshBookmarks(bookmarkSearch).catch((error) => setNotice(String(error)));
     if (target === 'settings') void Promise.all([refreshEngines(), refreshPasswords(), refreshDownloads()]).catch((error) => setNotice(String(error)));
+    const rect = button.getBoundingClientRect();
+    void invoke('open_panel', { mode: target, anchor: { left: rect.left, bottom: rect.bottom, width: rect.width } }).catch((error) => setNotice(String(error)));
   };
+
+  const openBookmarksPage = () => {
+    setPopover(null);
+    setBookmarkPageSearch('');
+    setSelectedBookmarkFolder(null);
+    setBookmarkPage(true);
+  };
+
+  const openBookmarkUrl = (target: string) => void run(async () => {
+    if (activeId) await invoke('navigate_tab', { id: activeId, input: target });
+    else await invoke<Tab>('create_tab', { input: target });
+    setBookmarkPage(false);
+    setPopover(null);
+    await refreshTabs();
+  });
+
+  const createBookmarkFolder = () => {
+    const name = window.prompt(settings.language === 'tr' ? 'Yeni klasör adı' : 'New folder name');
+    if (!name?.trim()) return;
+    void run(async () => {
+      await invoke('add_bookmark_folder', { name: name.trim(), parentId: null });
+      await refreshBookmarkFolders();
+    });
+  };
+
+  const inspectCertificate = () => void run(async () => {
+    if (!activeTab?.url.startsWith('https://')) return;
+    await invoke('open_certificate_info', { url: activeTab.url });
+  });
+
+  const runAddressEdit = (action: 'cut' | 'copy' | 'paste' | 'selectAll') => void run(async () => {
+    setAddressContext(null);
+    const input = inputRef.current;
+    if (!input) return;
+    const start = input.selectionStart ?? 0;
+    const end = input.selectionEnd ?? 0;
+    if (action === 'selectAll') { input.focus(); input.select(); return; }
+    if (action === 'copy' || action === 'cut') {
+      if (start === end) return;
+      await invoke('clipboard_write', { text: url.slice(start, end) });
+      if (action === 'cut') {
+        const next = `${url.slice(0, start)}${url.slice(end)}`;
+        setUrl(next);
+        requestAnimationFrame(() => { input.focus(); input.setSelectionRange(start, start); });
+      }
+    } else {
+      const pasted = await invoke<string>('clipboard_read');
+      const next = `${url.slice(0, start)}${pasted}${url.slice(end)}`;
+      setUrl(next);
+      requestAnimationFrame(() => { input.focus(); input.setSelectionRange(start + pasted.length, start + pasted.length); });
+    }
+    setAddressContext(null);
+  });
+
+  const chooseSuggestion = (item: AddressSuggestion) => {
+    setAddressSuggestionsOpen(false);
+    setAddressSuggestions([]);
+    setSelectedSuggestion(-1);
+    void invoke('close_address_suggestions').catch(() => undefined);
+    void openBookmarkUrl(item.url);
+  };
+
+  const finishFirstRun = () => void run(async () => {
+    const next = await invoke<Settings>('update_settings', {
+      language: setupLanguage,
+      clearDataOnClose: setupClearData,
+      adBlockEnabled: setupAdBlock,
+      historyEnabled: setupHistory,
+      checkUpdatesOnStartup: setupUpdates,
+      setupComplete: true,
+    });
+    setSettings(next);
+    setSettingsLoaded(true);
+    if (setupDefaultBrowser) await invoke('open_default_browser_settings');
+  });
+
+  const filteredPageBookmarks = bookmarks.filter((item) =>
+    (selectedBookmarkFolder === null || (selectedBookmarkFolder === '' ? !item.folder : item.folder === selectedBookmarkFolder)) &&
+    (!bookmarkPageSearch || `${item.title} ${item.url} ${item.folder ?? ''}`.toLowerCase().includes(bookmarkPageSearch.toLowerCase())));
 
   const addBookmark = () => {
     if (!activeTab) return;
@@ -398,7 +595,9 @@ function App() {
             ? { clearDataOnClose: value }
             : key === 'adBlockEnabled'
               ? { adBlockEnabled: value }
-              : { language: value };
+              : key === 'checkUpdatesOnStartup'
+                ? { checkUpdatesOnStartup: value }
+                : { language: value };
       const next = await invoke<Settings>('update_settings', payload);
       setSettings(next);
     });
@@ -426,7 +625,8 @@ function App() {
     void run(async () => {
       const items = parseBookmarkHtml(await file.text());
       const count = await invoke<number>('import_bookmarks', { items });
-      await refreshBookmarks(bookmarkSearch);
+      await refreshBookmarks(bookmarkPage ? bookmarkPageSearch : bookmarkSearch);
+      if (bookmarkPage) await refreshBookmarkFolders();
       setNotice(`${count} ${tr(settings.language, 'importedBookmarks')}`);
     });
   };
@@ -473,13 +673,15 @@ function App() {
     <main className="app-shell">
       <header className="topbar" aria-label={settings.language === 'tr' ? 'Tarayıcı araç çubuğu' : 'Browser toolbar'}>
         <div className="toolbar-row tab-row">
-          <div className="brand" title="Bagin"><img className="brand-mark" src={logo} alt="Bagin" /></div>
           <nav className="tabs" aria-label={tr(settings.language, 'tabs')}>
             {tabs.map((tab) => (
-              <div className={`tab ${tab.id === activeId ? 'tab-active' : ''}`} key={tab.id}>
+              <div className={`tab ${tab.id === activeId ? 'tab-active' : ''} ${draggingTab === tab.id ? 'tab-dragging' : ''}`} key={tab.id}
+                draggable onDragStart={(event) => { setDraggingTab(tab.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', tab.id); }}
+                onDragEnd={() => setDraggingTab(null)} onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => { event.preventDefault(); const fromId = event.dataTransfer.getData('text/plain'); setDraggingTab(null); if (fromId && fromId !== tab.id) void invoke('reorder_tab', { fromId, toId: tab.id }); }}>
                 <button className="tab-select" type="button" title={`${tab.title}\n${tab.url}`} onClick={() => activateTab(tab.id)}>
                   {tab.favicon ? <img className="tab-favicon" src={tab.favicon} alt="" /> : <span className="tab-favicon-placeholder"><Icon name="globe" /></span>}
-                  <span className="tab-title">{displayTitle(tab)}</span>
+                  <span className="tab-title">{bookmarkPage && tab.id === activeId ? tr(settings.language, 'bookmarkPageTitle') : displayTitle(tab)}</span>
                 </button>
                 <button className="tab-close" type="button" aria-label={tr(settings.language, 'closeTab')} title={tr(settings.language, 'closeTab')} onClick={(event) => closeTab(event, tab.id)}><Icon name="close" /></button>
               </div>
@@ -500,30 +702,49 @@ function App() {
           <button className="icon-button" type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')}><Icon name="reload" /></button>
           </div>
 
-        <form className="address-form" data-no-drag onSubmit={navigate}>
-          <Icon name={activeTab?.url.startsWith('https:') ? 'lock' : 'search'} className="address-state" />
-          <input
-            ref={inputRef}
-            aria-label={tr(settings.language, 'address')}
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
-            onFocus={(event) => event.currentTarget.select()}
-            placeholder={tr(settings.language, 'address')}
-          />
-          {url && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
-        </form>
+        <div className="address-area" data-no-drag ref={addressAreaRef}>
+          <form className="address-form" onSubmit={(event) => { setAddressSuggestionsOpen(false); setSelectedSuggestion(-1); navigate(event); }}>
+            {!bookmarkPage && activeTab?.url.startsWith('https:')
+              ? <button className="address-security" type="button" title={tr(settings.language, 'sslInfo')} aria-label={tr(settings.language, 'sslInfo')} onClick={inspectCertificate}><Icon name="lock" /></button>
+              : <Icon name="search" className="address-state" />}
+            <input
+              ref={inputRef}
+              aria-label={tr(settings.language, 'address')}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              value={url}
+              onChange={(event) => { setUrl(event.target.value); setAddressSuggestions([]); setAddressSuggestionsOpen(true); setSelectedSuggestion(-1); }}
+              onFocus={(event) => { event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
+              onBlur={() => window.setTimeout(() => setAddressSuggestionsOpen(false), 320)}
+              onContextMenu={(event) => { event.preventDefault(); setAddressContext({ x: event.clientX, y: event.clientY }); }}
+              onKeyDown={(event) => {
+                if (!addressSuggestions.length) return;
+                if (event.key === 'ArrowDown') { event.preventDefault(); setSelectedSuggestion((value) => Math.min(value + 1, addressSuggestions.length - 1)); }
+                else if (event.key === 'ArrowUp') { event.preventDefault(); setSelectedSuggestion((value) => Math.max(value - 1, 0)); }
+                else if (event.key === 'Enter' && selectedSuggestion >= 0) { event.preventDefault(); chooseSuggestion(addressSuggestions[selectedSuggestion]); }
+                else if (event.key === 'Escape') { setAddressSuggestionsOpen(false); setAddressContext(null); }
+              }}
+              placeholder={tr(settings.language, 'address')}
+            />
+            {url && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
+          </form>
+          {addressContext && <div className="address-context" role="menu" style={{ left: addressContext.x, top: addressContext.y }} onMouseDown={(event) => event.preventDefault()}>
+            <button type="button" role="menuitem" onClick={() => runAddressEdit('cut')}>{tr(settings.language, 'clipboardCut')}</button>
+            <button type="button" role="menuitem" onClick={() => runAddressEdit('copy')}>{tr(settings.language, 'clipboardCopy')}</button>
+            <button type="button" role="menuitem" onClick={() => runAddressEdit('paste')}>{tr(settings.language, 'clipboardPaste')}</button>
+            <button type="button" role="menuitem" onClick={() => runAddressEdit('selectAll')}>{tr(settings.language, 'selectAll')}</button>
+          </div>}
+        </div>
 
         <div className="right-actions">
-          <button className={`icon-button ${popover === 'screenshots' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-expanded={popover === 'screenshots'} onClick={() => openPopover('screenshots')}><Icon name="camera" /></button>
+          <button className={`icon-button ${popover === 'screenshots' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-expanded={popover === 'screenshots'} onClick={(event) => openPopover('screenshots', event.currentTarget)}><Icon name="camera" /></button>
           <button className="icon-button donate-button" type="button" title={tr(settings.language, 'donate')} aria-label={tr(settings.language, 'donate')} onClick={openDonate}><Icon name="heart" /></button>
-          <button className={`icon-button ${popover === 'bookmarks' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-expanded={popover === 'bookmarks'} onClick={() => openPopover('bookmarks')}>
+          <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
             <Icon name="bookmark" />
           </button>
-          <button className={`icon-button ${popover === 'settings' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} aria-expanded={popover === 'settings'} onClick={() => openPopover('settings')}>
-            <Icon name="settings" />
+          <button className={`icon-button ${popover === 'settings' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} aria-expanded={popover === 'settings'} onClick={(event) => openPopover('settings', event.currentTarget)}>
+            <img className="brand-mark" src={logo} alt="Bagin" />
           </button>
         </div>
 
@@ -636,6 +857,52 @@ function App() {
           </div>
         )}
       </header>
+      {settingsLoaded && !settings.setupComplete && <div className="first-run-backdrop">
+        <section className="first-run-dialog" role="dialog" aria-modal="true" aria-labelledby="first-run-title">
+          <div className="first-run-brand"><img src={logo} alt="Bagin" /><span>Bagin</span></div>
+          <h1 id="first-run-title">{tr(setupLanguage, 'setupTitle')}</h1>
+          <p className="first-run-intro">{tr(setupLanguage, 'setupIntro')}</p>
+          <label className="setup-language"><span>{tr(setupLanguage, 'language')}</span><select value={setupLanguage} onChange={(event) => setSetupLanguage(event.target.value as Settings['language'])}><option value="tr">Türkçe</option><option value="en">English</option></select></label>
+          <div className="setup-options">
+            <label className="setup-option"><span><strong>{tr(setupLanguage, 'clearClose')}</strong><small>{tr(setupLanguage, 'clearCloseHint')}</small></span><input type="checkbox" checked={setupClearData} onChange={(event) => setSetupClearData(event.target.checked)} /></label>
+            <label className="setup-option"><span><strong>{tr(setupLanguage, 'adBlock')}</strong><small>{tr(setupLanguage, 'adBlockHint')}</small></span><input type="checkbox" checked={setupAdBlock} onChange={(event) => setSetupAdBlock(event.target.checked)} /></label>
+            <label className="setup-option"><span><strong>{tr(setupLanguage, 'history')}</strong><small>{tr(setupLanguage, 'historyHint')}</small></span><input type="checkbox" checked={setupHistory} onChange={(event) => setSetupHistory(event.target.checked)} /></label>
+            <label className="setup-option"><span><strong>{tr(setupLanguage, 'checkUpdatesChoice')}</strong><small>{tr(setupLanguage, 'checkUpdatesHint')}</small></span><input type="checkbox" checked={setupUpdates} onChange={(event) => setSetupUpdates(event.target.checked)} /></label>
+            <label className="setup-option setup-default"><span><strong>{tr(setupLanguage, 'defaultBrowserChoice')}</strong><small>{tr(setupLanguage, 'defaultBrowserHint')}</small></span><input type="checkbox" checked={setupDefaultBrowser} onChange={(event) => setSetupDefaultBrowser(event.target.checked)} /></label>
+          </div>
+          <button className="setup-finish" type="button" onClick={finishFirstRun}>{tr(setupLanguage, 'startUsing')}<span>→</span></button>
+        </section>
+      </div>}
+      {bookmarkPage && <section className="bookmarks-page" aria-label={tr(settings.language, 'bookmarkPageTitle')}>
+        <header className="bookmarks-page-header">
+          <div><span className="bookmarks-eyebrow">BAGIN · {tr(settings.language, 'localOnly')}</span><h1>{tr(settings.language, 'bookmarkPageTitle')}</h1><p>{bookmarks.length} {tr(settings.language, 'bookmarkCount')}</p></div>
+          <div className="bookmarks-page-actions">
+            <input ref={bookmarkImportRef} className="file-input" type="file" accept=".html,.htm,text/html" onChange={importBookmarks} />
+            <button type="button" className="subtle-button" onClick={() => bookmarkImportRef.current?.click()}>{tr(settings.language, 'importHtml')}</button>
+            <button type="button" className="subtle-button" onClick={createBookmarkFolder}>{tr(settings.language, 'newFolder')}</button>
+            <button type="button" className="primary-button" disabled={!activeTab} onClick={() => void addBookmark()}><Icon name="star" />{tr(settings.language, 'save')}</button>
+            <button type="button" className="icon-button bookmarks-return" title={tr(settings.language, 'backToPage')} aria-label={tr(settings.language, 'backToPage')} onClick={() => setBookmarkPage(false)}><Icon name="close" /></button>
+          </div>
+        </header>
+        <div className="bookmarks-page-tools">
+          <label className="bookmark-page-search"><Icon name="search" /><input value={bookmarkPageSearch} onChange={(event) => { setBookmarkPageSearch(event.target.value); void refreshBookmarks(event.target.value).catch((error) => setNotice(String(error))); }} placeholder={tr(settings.language, 'searchBookmarks')} /></label>
+          <span>{filteredPageBookmarks.length} / {bookmarks.length}</span>
+        </div>
+        <div className="bookmarks-page-layout">
+          <nav className="bookmark-folder-nav" aria-label={tr(settings.language, 'folder')}>
+            <button className={!selectedBookmarkFolder ? 'folder-active' : ''} type="button" onClick={() => setSelectedBookmarkFolder(null)}><Icon name="bookmark" />{tr(settings.language, 'allBookmarks')}<span>{bookmarks.length}</span></button>
+            {bookmarkFolders.map((folder) => <button className={selectedBookmarkFolder === folder.name ? 'folder-active' : ''} type="button" key={folder.id} onClick={() => setSelectedBookmarkFolder(folder.name)}><Icon name="folder" />{folder.name}<span>{bookmarks.filter((item) => item.folder === folder.name).length}</span></button>)}
+            <button className={selectedBookmarkFolder === '' ? 'folder-active' : ''} type="button" onClick={() => setSelectedBookmarkFolder('')}><Icon name="globe" />{tr(settings.language, 'uncategorized')}<span>{bookmarks.filter((item) => !item.folder).length}</span></button>
+          </nav>
+          <div className="bookmark-page-list">
+            {filteredPageBookmarks.length ? filteredPageBookmarks.map((bookmark) => <article className="bookmark-card" key={bookmark.id}>
+              <button className="bookmark-card-main" type="button" onClick={() => openBookmarkUrl(bookmark.url)}><span className="bookmark-card-icon"><Icon name="globe" /></span><span className="bookmark-card-copy"><strong>{bookmark.title || bookmark.url}</strong><small>{bookmark.url}</small></span></button>
+              <label className="bookmark-folder-select"><Icon name="folder" /><select aria-label={`${tr(settings.language, 'folder')}: ${bookmark.title}`} value={bookmark.folder ?? ''} onChange={(event) => void run(async () => { await invoke('move_bookmark', { id: bookmark.id, folder: event.target.value || null }); await refreshBookmarks(bookmarkPageSearch); await refreshBookmarkFolders(); })}><option value="">{tr(settings.language, 'uncategorized')}</option>{bookmarkFolders.map((folder) => <option value={folder.name} key={folder.id}>{folder.name}</option>)}</select></label>
+              <button className="icon-button bookmark-delete" type="button" title={tr(settings.language, 'removeBookmark')} aria-label={`${tr(settings.language, 'removeBookmark')}: ${bookmark.title}`} onClick={() => void run(async () => { await invoke('remove_bookmark', { id: bookmark.id }); await refreshBookmarks(bookmarkPageSearch); })}><Icon name="trash" /></button>
+            </article>) : <div className="bookmark-page-empty"><Icon name="bookmark" /><strong>{tr(settings.language, 'emptyBookmarks')}</strong><span>{tr(settings.language, 'localOnly')}</span></div>}
+          </div>
+        </div>
+      </section>}
       {capturePreview && (
         <div className="capture-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCapturePreview(); }}>
           <section className="capture-dialog" role="dialog" aria-modal="true" aria-labelledby="capture-title">

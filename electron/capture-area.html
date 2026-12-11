@@ -30,11 +30,20 @@
       const error = document.getElementById('error');
       let start = null;
       let active = false;
+      let ready = false;
       if (query.get('language') === 'en') {
         document.documentElement.lang = 'en';
         document.title = 'Bagin — Select area';
         hint.textContent = 'Drag to select an area · Esc to cancel';
       }
+      image.addEventListener('load', () => {
+        ready = true;
+        hint.textContent = query.get('language') === 'en' ? 'Drag to select an area · Esc to cancel' : 'Sürükleyerek alanı seçin · Esc iptal';
+      }, { once: true });
+      image.addEventListener('error', () => {
+        error.textContent = query.get('language') === 'en' ? 'Screenshot preview could not be loaded.' : 'Ekran görüntüsü önizlemesi yüklenemedi.';
+        error.style.display = 'block';
+      }, { once: true });
       image.src = query.get('image') || '';
       function draw(point) {
         const x = Math.min(start.x, point.x);
@@ -46,7 +55,11 @@
         selection.style.height = `${Math.abs(point.y - start.y)}px`;
       }
       window.addEventListener('mousedown', (event) => {
-        if (event.button !== 0 || !image.complete) return;
+        if (event.button !== 0) return;
+        if (!ready) {
+          hint.textContent = query.get('language') === 'en' ? 'Preparing screenshot…' : 'Ekran görüntüsü hazırlanıyor…';
+          return;
+        }
         active = true;
         start = { x: event.clientX, y: event.clientY };
         draw(start);

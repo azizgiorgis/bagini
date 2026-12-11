@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'package.json'
+      - 'package-lock.json'
 
 permissions:
   contents: write
@@ -22,11 +23,8 @@ jobs:
             args: --win --x64
             artifact: packages-windows
           - runner: macos-latest
-            args: --mac --arm64
-            artifact: packages-macos-arm64
-          - runner: macos-latest
-            args: --mac --x64
-            artifact: packages-macos-x64
+            args: --mac --universal
+            artifact: packages-macos-universal
 
     runs-on: ${{ matrix.runner }}
     steps:
@@ -43,7 +41,7 @@ jobs:
         run: npm ci
 
       - name: Build desktop packages
-        run: npm run dist -- ${{ matrix.args }} --publish never
+        run: npm run dist -- ${{ matrix.args }} --publish always
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
@@ -54,6 +52,9 @@ jobs:
             dist/*.deb
             dist/*.exe
             dist/*.dmg
+            dist/*.zip
+            dist/latest*.yml
+            dist/*.blockmap
           if-no-files-found: error
           retention-days: 1
 

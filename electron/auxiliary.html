@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Yeni pencere — Bagin</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #17191f; color: #e7e9ee; font: 13px system-ui, sans-serif; }
+    .toolbar { position: relative; z-index: 2; display: flex; align-items: center; gap: 6px; height: 44px; padding: 5px 9px; border-bottom: 1px solid #30333b; background: #17191f; }
+    button { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border: 0; border-radius: 7px; background: transparent; color: #aeb3bd; font: 17px system-ui, sans-serif; cursor: pointer; }
+    button:hover { background: #2a2d35; color: #fff; }
+    button:disabled { opacity: .35; cursor: default; }
+    form { display: flex; align-items: center; min-width: 0; height: 32px; flex: 1; gap: 8px; padding: 0 10px; border: 1px solid #353943; border-radius: 8px; background: #20232a; }
+    form:focus-within { border-color: #656d78; }
+    .secure { color: #80cf9e; }
+    input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: #e7e9ee; font: 12px system-ui, sans-serif; }
+    #status { position: fixed; z-index: 3; top: 52px; right: 12px; max-width: 45vw; overflow: hidden; padding: 5px 8px; border: 1px solid #373b45; border-radius: 6px; background: #20232a; color: #aeb3bd; font-size: 10px; opacity: 0; pointer-events: none; text-overflow: ellipsis; white-space: nowrap; }
+    body.loading #status { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button id="back" type="button" title="Geri" aria-label="Geri">‹</button>
+    <button id="forward" type="button" title="İleri" aria-label="İleri">›</button>
+    <button id="reload" type="button" title="Yenile" aria-label="Yenile">⟳</button>
+    <form id="address"><span id="secure" aria-hidden="true">⌕</span><input id="url" aria-label="Adres veya ara" placeholder="Adres veya ara" autocomplete="off" spellcheck="false" /><button id="go" type="submit" aria-label="Git">➜</button></form>
+  </div>
+  <div id="status"></div>
+  <script>
+    const input = document.querySelector('#url');
+    const status = document.querySelector('#status');
+    const sync = (state) => {
+      if (!state) return;
+      input.value = state.url || '';
+      document.querySelector('#back').disabled = !state.canGoBack;
+      document.querySelector('#forward').disabled = !state.canGoForward;
+      document.querySelector('#secure').textContent = (state.url || '').startsWith('https:') ? '▣' : '⌕';
+      document.querySelector('#secure').className = (state.url || '').startsWith('https:') ? 'secure' : '';
+      document.title = `${state.title || 'Yeni pencere'} — Bagin`;
+      document.body.classList.remove('loading');
+      status.textContent = '';
+    };
+    window.bagini.listen('aux-state', (state) => sync(state));
+    document.querySelector('#address').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      document.body.classList.add('loading'); status.textContent = 'Açılıyor…';
+      try { await window.bagini.invoke('aux_navigate', { input: input.value }); }
+      catch (error) { document.body.classList.remove('loading'); status.textContent = String(error); }
+    });
+    document.querySelector('#back').addEventListener('click', () => window.bagini.invoke('aux_back'));
+    document.querySelector('#forward').addEventListener('click', () => window.bagini.invoke('aux_forward'));
+    document.querySelector('#reload').addEventListener('click', () => window.bagini.invoke('aux_reload'));
+    input.addEventListener('contextmenu', (event) => event.stopPropagation());
+    window.bagini.invoke('aux_state').then(sync).catch((error) => { status.textContent = String(error); });
+  </script>
+</body>
+</html>

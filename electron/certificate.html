@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bağlantı sertifikası — Bagin</title>
+  <style>
+    :root { color-scheme: dark; font: 13px system-ui, sans-serif; background: #17191f; color: #e7e9ee; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 23px 26px 20px; }
+    header { display: flex; align-items: center; gap: 13px; padding-bottom: 18px; border-bottom: 1px solid #343741; }
+    .lock { display: grid; place-items: center; width: 42px; height: 42px; flex: 0 0 42px; border: 1px solid #315847; border-radius: 12px; background: #1e342b; color: #82d4a6; font-size: 20px; }
+    h1 { margin: 0; font-size: 17px; font-weight: 620; }
+    header p { margin: 4px 0 0; color: #9ba1ad; font-size: 11px; overflow-wrap: anywhere; }
+    .status { display: flex; align-items: center; gap: 8px; margin: 16px 0 12px; padding: 11px 12px; border-radius: 8px; font-size: 11px; }
+    .status::before { content: ''; width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: currentColor; }
+    .valid { background: #1d3429; color: #9dddb6; }
+    .invalid { background: #42292d; color: #ffb3b8; }
+    .error { margin: 0 0 12px; color: #ffb3b8; font-size: 10px; overflow-wrap: anywhere; }
+    dl { display: grid; margin: 0; }
+    dl > div { display: grid; grid-template-columns: minmax(135px, .62fr) minmax(0, 1.38fr); gap: 14px; padding: 11px 2px; border-bottom: 1px solid #30333b; }
+    dt { color: #969ca8; font-size: 10px; }
+    dd { margin: 0; color: #e1e4e9; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+    footer { padding-top: 14px; color: #9ba1ad; font-size: 10px; line-height: 1.6; }
+    @media (max-width: 520px) { body { padding: 18px; } dl > div { grid-template-columns: 1fr; gap: 5px; } }
+  </style>
+</head>
+<body>
+  <header><span class="lock">▣</span><div><h1 id="heading">Bağlantı güvenliği</h1><p id="host"></p></div></header>
+  <div id="status" class="status"></div><p id="error" class="error"></p>
+  <dl id="details"></dl>
+  <footer id="note"></footer>
+  <script>
+    const query = new URLSearchParams(location.search);
+    const language = query.get('language') === 'en' ? 'en' : 'tr';
+    const en = language === 'en';
+    const cert = JSON.parse(query.get('certificate') || '{}');
+    const text = (id, value) => { document.getElementById(id).textContent = value; };
+    document.documentElement.lang = language;
+    document.title = en ? 'Connection certificate — Bagin' : 'Bağlantı sertifikası — Bagin';
+    text('heading', en ? 'Connection security' : 'Bağlantı güvenliği');
+    text('host', cert.host || '');
+    const status = document.getElementById('status');
+    status.className = `status ${cert.trusted ? 'valid' : 'invalid'}`;
+    status.textContent = cert.trusted ? (en ? 'Certificate is valid and trusted' : 'Sertifika geçerli ve güvenilir') : (en ? 'Certificate validation failed' : 'Sertifika doğrulaması başarısız');
+    text('error', cert.trustError || '');
+    const labels = en
+      ? [['Certificate subject', Object.entries(cert.subject || {}).map(([k,v]) => `${k}: ${v}`).join(' · ') || cert.host], ['Issued by', Object.entries(cert.issuer || {}).map(([k,v]) => `${k}: ${v}`).join(' · ') || '—'], ['Valid from / until', `${cert.validFrom || '—'} — ${cert.validTo || '—'}`], ['TLS protocol', cert.protocol || '—'], ['Cipher', cert.cipher || '—'], ['DNS names', cert.subjectAltName || '—'], ['SHA-256 fingerprint', cert.fingerprint || '—'], ['Serial number', cert.serialNumber || '—']]
+      : [['Sertifika sahibi', Object.entries(cert.subject || {}).map(([k,v]) => `${k}: ${v}`).join(' · ') || cert.host], ['Veren kuruluş', Object.entries(cert.issuer || {}).map(([k,v]) => `${k}: ${v}`).join(' · ') || '—'], ['Geçerlilik', `${cert.validFrom || '—'} — ${cert.validTo || '—'}`], ['TLS protokolü', cert.protocol || '—'], ['Şifreleme', cert.cipher || '—'], ['Alan adları', cert.subjectAltName || '—'], ['SHA-256 parmak izi', cert.fingerprint || '—'], ['Seri numarası', cert.serialNumber || '—']];
+    const details = document.getElementById('details');
+    for (const [label, value] of labels) {
+      const row = document.createElement('div'); const dt = document.createElement('dt'); const dd = document.createElement('dd');
+      dt.textContent = label; dd.textContent = value; row.append(dt, dd); details.append(row);
+    }
+    text('note', en ? 'The certificate details are checked when you open this window. Bagin does not send page content or browsing data for this check.' : 'Sertifika bilgileri bu pencereyi açtığınızda denetlenir. Bu denetimde sayfa içeriği veya gezinme verisi gönderilmez.');
+  </script>
+</body>
+</html>
