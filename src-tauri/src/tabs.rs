@@ -1,8 +1,8 @@
 use serde::Serialize;
-use std::sync::Mutex;
+use std::{sync::Mutex, thread, time::Duration};
 use tauri::{
-    webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder},
-    Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl,
+    webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder},
+    Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindowBuilder,
 };
 use url::Url;
 
@@ -10,11 +10,16 @@ use crate::commands::BrowserState;
 
 const TOOLBAR_HEIGHT: u32 = 40;
 
-// Plain user-activated target=_blank links become browser tabs. Script-driven
-// popups (including OAuth) remain related webviews so window.opener/postMessage
-// and shared webview storage keep working.
+// An explicit desktop Safari-compatible UA avoids WebKitGTK's Google-login
+// user-agent quirk without presenting the engine as Chromium.
+#[cfg(target_os = "linux")]
+const WEBKITGTK_DESKTOP_USER_AGENT: &str =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+
+// Only top-level user-activated target=_blank links become browser tabs.
+// Iframe links (including challenge/ad frames) must never replace the page URL.
 const LINK_TARGET_SCRIPT: &str = r#"(() => {
-  if (window.__baginiLinkRoutingInstalled) return;
+  if (window.top !== window || window.__baginiLinkRoutingInstalled) return;
   window.__baginiLinkRoutingInstalled = true;
   document.addEventListener('click', (event) => {
     if (!(event instanceof MouseEvent) || event.defaultPrevented || event.button !== 0 ||
@@ -26,7 +31,7 @@ const LINK_TARGET_SCRIPT: &str = r#"(() => {
     try { destination = new URL(anchor.href, location.href); } catch { return; }
     if (destination.protocol !== 'http:' && destination.protocol !== 'https:') return;
     event.preventDefault();
-    location.href = `bagini-new-tab://open?url=${encodeURIComponent(destination.href)}`;
+    location.href = `bagini-new-tab://open?token=__BAGINI_NONCE__&url=${encodeURIComponent(destination.href)}`;
   }, true);
 })();"#;
 
@@ -40,7 +45,7 @@ const SPA_URL_SCRIPT: &str = r#"(() => {
     const nextUrl = location.href;
     if (nextUrl === lastUrl) return;
     lastUrl = nextUrl;
-    location.href = `bagini-url-change://update?url=${encodeURIComponent(nextUrl)}`;
+    location.href = `bagini-url-change://update?token=__BAGINI_NONCE__&url=${encodeURIComponent(nextUrl)}`;
   };
   for (const method of ['pushState', 'replaceState']) {
     const original = history[method].bind(history);
@@ -53,6 +58,67 @@ const SPA_URL_SCRIPT: &str = r#"(() => {
   addEventListener('popstate', report);
   addEventListener('hashchange', report);
 })();"#;
+
+fn is_address_bar_url(url: &Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if host == "challenges.cloudflare.com" || url.path().starts_with("/cdn-cgi/challenge-platform")
+    {
+        return false;
+    }
+
+    const AD_AND_TRACKER_HOSTS: &[&str] = &[
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.com",
+        "adnxs.com",
+        "taboola.com",
+        "outbrain.com",
+        "adform.net",
+        "criteo.com",
+        "scorecardresearch.com",
+        "quantserve.com",
+    ];
+    !AD_AND_TRACKER_HOSTS
+        .iter()
+        .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+}
+
+fn is_allowed_auth_popup(url: &Url, opener_host: Option<&str>) -> bool {
+    if url.as_str() == "about:blank" {
+        // Firebase's popup resolver commonly opens a blank window first and
+        // navigates it to authDomain immediately afterwards.
+        return true;
+    }
+    if url.scheme() != "https" {
+        return false;
+    }
+
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let path = url.path();
+    let google_auth = host == "accounts.google.com"
+        || (host.ends_with(".google.com")
+            && (path.starts_with("/o/oauth2/") || path.starts_with("/signin/")));
+    let firebase_handler = path.starts_with("/__/auth/handler")
+        && (opener_host.is_some_and(|opener| host == opener)
+            || host == "firebaseapp.com"
+            || host.ends_with(".firebaseapp.com")
+            || host == "web.app"
+            || host.ends_with(".web.app"));
+    google_auth || firebase_handler
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +173,11 @@ impl TabState {
     pub fn add<R: Runtime>(&self, app: &tauri::AppHandle<R>, url: Url) -> Result<TabInfo, String> {
         let id = self.allocate()?;
         let title = url.host_str().unwrap_or("Yeni sekme").to_string();
+        // `on_navigation` has no main-frame flag in the stable Tauri API.
+        // A random per-webview token prevents an iframe from forging our private schemes.
+        let navigation_nonce = uuid::Uuid::new_v4().to_string();
+        let link_target_script = LINK_TARGET_SCRIPT.replace("__BAGINI_NONCE__", &navigation_nonce);
+        let spa_url_script = SPA_URL_SCRIPT.replace("__BAGINI_NONCE__", &navigation_nonce);
         let native_window = app
             .get_window("main")
             .ok_or_else(|| "Ana pencere bulunamadı".to_string())?;
@@ -114,21 +185,30 @@ impl TabState {
         let navigation_app = app.clone();
         let navigation_tab_id = id.clone();
         let title_app = app.clone();
+        let popup_app = app.clone();
+        let popup_tab_id = id.clone();
+        let webview_builder = WebviewBuilder::new(&id, WebviewUrl::External(url.clone()));
+        #[cfg(target_os = "linux")]
+        let webview_builder = webview_builder.user_agent(WEBKITGTK_DESKTOP_USER_AGENT);
         let webview = native_window
             .add_child(
-                WebviewBuilder::new(&id, WebviewUrl::External(url.clone()))
-                    .initialization_script_for_all_frames(LINK_TARGET_SCRIPT)
-                    .initialization_script(SPA_URL_SCRIPT)
+                webview_builder
+                    .initialization_script(link_target_script)
+                    .initialization_script(spa_url_script)
                     .on_navigation(move |next| {
                         if next.scheme() == "bagini-url-change" {
-                            if let Some(target) = next
-                                .query_pairs()
-                                .find_map(|(key, value)| (key == "url").then(|| value.into_owned()))
+                            let query = next.query_pairs().collect::<Vec<_>>();
+                            let valid_token = query
+                                .iter()
+                                .any(|(key, value)| key == "token" && value == &navigation_nonce);
+                            if let Some(target) = query
+                                .iter()
+                                .find_map(|(key, value)| (key == "url").then(|| value.to_string()))
+                                .filter(|_| valid_token)
                             {
-                                if Url::parse(&target)
-                                    .is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
-                                {
-                                    if let Some(state) = navigation_app.try_state::<BrowserState>() {
+                                if Url::parse(&target).is_ok_and(|url| is_address_bar_url(&url)) {
+                                    if let Some(state) = navigation_app.try_state::<BrowserState>()
+                                    {
                                         state.tabs.update_location(
                                             &navigation_app,
                                             &navigation_tab_id,
@@ -140,14 +220,20 @@ impl TabState {
                             return false;
                         }
                         if next.scheme() == "bagini-new-tab" {
-                            if let Some(target) = next
-                                .query_pairs()
-                                .find_map(|(key, value)| (key == "url").then(|| value.into_owned()))
+                            let query = next.query_pairs().collect::<Vec<_>>();
+                            let valid_token = query
+                                .iter()
+                                .any(|(key, value)| key == "token" && value == &navigation_nonce);
+                            if let Some(target) = query
+                                .iter()
+                                .find_map(|(key, value)| (key == "url").then(|| value.to_string()))
+                                .filter(|_| valid_token)
                             {
                                 if Url::parse(&target)
                                     .is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
                                 {
-                                    let _ = navigation_app.emit_to("main", "open-link-new-tab", target);
+                                    let _ =
+                                        navigation_app.emit_to("main", "open-link-new-tab", target);
                                 }
                             }
                             return false;
@@ -173,19 +259,116 @@ impl TabState {
                             state.tabs.update_title(&title_app, webview.label(), title);
                         }
                     })
-                    .on_new_window(move |url, _features| {
-                        if matches!(url.scheme(), "http" | "https" | "about") {
-                            // Delegate to Wry so the native popup keeps the original
-                            // window.open opener, message channel and close lifecycle.
-                            NewWindowResponse::Allow
-                        } else {
-                            NewWindowResponse::Deny
+                    .on_download(|webview, event| {
+                        let app = webview.app_handle();
+                        let Some(state) = app.try_state::<BrowserState>() else {
+                            return true;
+                        };
+                        match event {
+                            DownloadEvent::Requested { url, destination } => {
+                                if let Some(parent) = destination.parent() {
+                                    let _ = std::fs::create_dir_all(parent);
+                                }
+                                if let Ok(db) = state.db.lock() {
+                                    let _ = db.add_download(url.as_str(), destination);
+                                    if let Ok(downloads) = db.downloads() {
+                                        let _ = app.emit_to("main", "downloads-changed", downloads);
+                                    }
+                                }
+                            }
+                            DownloadEvent::Finished { url, path, success } => {
+                                if let Ok(db) = state.db.lock() {
+                                    let _ =
+                                        db.finish_download(url.as_str(), path.as_deref(), success);
+                                    if let Ok(downloads) = db.downloads() {
+                                        let _ = app.emit_to("main", "downloads-changed", downloads);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                        true
+                    })
+                    .on_new_window(move |url, features| {
+                        let opener_host = popup_app.try_state::<BrowserState>().and_then(|state| {
+                            state
+                                .tabs
+                                .list()
+                                .ok()?
+                                .0
+                                .into_iter()
+                                .find(|tab| tab.id == popup_tab_id)
+                                .and_then(|tab| Url::parse(&tab.url).ok())
+                                .and_then(|url| url.host_str().map(str::to_owned))
+                        });
+                        if !is_allowed_auth_popup(&url, opener_host.as_deref()) {
+                            return NewWindowResponse::Deny;
+                        }
+
+                        // Keep OAuth popups visible to the app while using
+                        // Tauri's opener features to preserve the related
+                        // WebKit view, opener and shared cookie context.
+                        let popup_label = format!("auth-popup-{}", uuid::Uuid::new_v4());
+                        let callback_host = opener_host.clone();
+                        let close_label = popup_label.clone();
+                        let popup_app_for_callback = popup_app.clone();
+                        match WebviewWindowBuilder::new(
+                            &popup_app,
+                            &popup_label,
+                            WebviewUrl::External(url),
+                        )
+                        .title("Kimlik doğrulama")
+                        .inner_size(520.0, 700.0)
+                        .window_features(features)
+                        .on_page_load(move |_window, payload| {
+                            if payload.event() != PageLoadEvent::Finished
+                                || !is_firebase_auth_callback(
+                                    payload.url(),
+                                    callback_host.as_deref(),
+                                )
+                            {
+                                return;
+                            }
+
+                            // Firebase's handler posts the result to its opener
+                            // during page load. Give that callback a moment to
+                            // run, then clean up a popup that stayed open.
+                            let app = popup_app_for_callback.clone();
+                            let label = close_label.clone();
+                            thread::spawn(move || {
+                                thread::sleep(Duration::from_millis(1200));
+                                let app_for_close = app.clone();
+                                let _ = app.run_on_main_thread(move || {
+                                    if let Some(popup) = app_for_close.get_webview_window(&label) {
+                                        let _ = popup.close();
+                                    }
+                                });
+                            });
+                        })
+                        .build()
+                        {
+                            Ok(window) => NewWindowResponse::Create { window },
+                            Err(error) => {
+                                eprintln!("OAuth popup oluşturulamadı: {error}");
+                                NewWindowResponse::Deny
+                            }
                         }
                     }),
                 position,
                 size,
             )
             .map_err(|e| format!("Sekme webview'i oluşturulamadı: {e}"))?;
+        #[cfg(target_os = "linux")]
+        webview
+            .with_webview(|platform_webview| {
+                use webkit2gtk::{SettingsExt, WebViewExt};
+
+                let view = platform_webview.inner();
+                if let Some(settings) = view.settings() {
+                    settings.set_enable_smooth_scrolling(true);
+                }
+            })
+            .map_err(|error| format!("WebView ayarları uygulanamadı: {error}"))?;
         let info = TabInfo {
             id: id.clone(),
             title,
@@ -269,7 +452,7 @@ impl TabState {
         let Ok(parsed) = Url::parse(url) else {
             return;
         };
-        if !matches!(parsed.scheme(), "http" | "https") {
+        if !is_address_bar_url(&parsed) {
             return;
         }
         let Ok(mut tabs) = self.tabs.lock() else {
@@ -303,7 +486,8 @@ impl TabState {
             return;
         };
         let title = title.trim();
-        if !title.is_empty() {
+        let current_url_is_page = Url::parse(&tab.url).is_ok_and(|url| is_address_bar_url(&url));
+        if !title.is_empty() && current_url_is_page {
             tab.title = title.chars().take(160).collect();
         }
         drop(tabs);
@@ -478,6 +662,23 @@ impl TabState {
             );
         }
     }
+}
+
+fn is_firebase_auth_callback(url: &Url, opener_host: Option<&str>) -> bool {
+    if url.scheme() != "https" || !url.path().starts_with("/__/auth/handler") {
+        return false;
+    }
+
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    opener_host.is_some_and(|opener| host == opener)
+        || host == "firebaseapp.com"
+        || host.ends_with(".firebaseapp.com")
+        || host == "web.app"
+        || host.ends_with(".web.app")
 }
 
 pub fn parse_navigation_input(input: &str) -> Result<Url, String> {

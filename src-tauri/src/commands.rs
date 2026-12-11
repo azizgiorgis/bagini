@@ -1,5 +1,8 @@
 use crate::{
-    db::{AppSettings, Bookmark, Database, HistoryVisit},
+    db::{
+        AppSettings, Bookmark, Database, DownloadEntry, HistoryVisit, ImportBookmark,
+        ImportPassword, PasswordEntry, SearchEngine,
+    },
     tabs::{parse_navigation_input, TabInfo, TabState},
 };
 use serde::Serialize;
@@ -58,7 +61,7 @@ pub async fn create_tab(
     input: String,
 ) -> Result<TabInfo, String> {
     require_ui(&webview)?;
-    let url = resolve_input(&state, &input)?;
+    let url = resolve_tab_input(&state, &input)?;
     let tab = state.tabs.add(&app, url.clone())?;
     state
         .database()?
@@ -97,7 +100,7 @@ pub fn navigate_tab(
     input: String,
 ) -> Result<String, String> {
     require_ui(&webview)?;
-    let url = resolve_input(&state, &input)?;
+    let url = resolve_tab_input(&state, &input)?;
     state.tabs.navigate(&app, &id, url.clone())?;
     state
         .database()?
@@ -183,11 +186,12 @@ pub fn update_settings(
     search_engine: Option<String>,
     history_enabled: Option<bool>,
     clear_data_on_close: Option<bool>,
+    language: Option<String>,
 ) -> Result<AppSettings, String> {
     require_ui(&webview)?;
     let db = state.database()?;
     if let Some(engine) = search_engine {
-        if !matches!(engine.as_str(), "duckduckgo" | "startpage" | "brave") {
+        if !db.search_engines()?.iter().any(|item| item.id == engine) {
             return Err("Desteklenmeyen arama motoru".into());
         }
         db.set_setting("search_engine", &engine)?;
@@ -201,7 +205,100 @@ pub fn update_settings(
             if enabled { "true" } else { "false" },
         )?;
     }
+    if let Some(language) = language {
+        if !matches!(language.as_str(), "tr" | "en") {
+            return Err("Desteklenmeyen arayüz dili".into());
+        }
+        db.set_setting("language", &language)?;
+    }
     db.settings()
+}
+
+#[tauri::command]
+pub fn list_search_engines(
+    webview: Webview,
+    state: State<'_, BrowserState>,
+) -> Result<Vec<SearchEngine>, String> {
+    require_ui(&webview)?;
+    state.database()?.search_engines()
+}
+
+#[tauri::command]
+pub fn add_search_engine(
+    webview: Webview,
+    state: State<'_, BrowserState>,
+    name: String,
+    template: String,
+) -> Result<SearchEngine, String> {
+    require_ui(&webview)?;
+    state.database()?.add_search_engine(&name, &template)
+}
+
+#[tauri::command]
+pub fn remove_search_engine(
+    webview: Webview,
+    state: State<'_, BrowserState>,
+    id: String,
+) -> Result<(), String> {
+    require_ui(&webview)?;
+    state.database()?.remove_search_engine(&id)
+}
+
+#[tauri::command]
+pub fn import_bookmarks(
+    webview: Webview,
+    state: State<'_, BrowserState>,
+    items: Vec<ImportBookmark>,
+) -> Result<usize, String> {
+    require_ui(&webview)?;
+    state.database()?.import_bookmarks(&items)
+}
+
+#[tauri::command]
+pub fn import_passwords(
+    webview: Webview,
+    state: State<'_, BrowserState>,
+    items: Vec<ImportPassword>,
+) -> Result<usize, String> {
+    require_ui(&webview)?;
+    state.database()?.import_passwords(&items)
+}
+
+#[tauri::command]
+pub fn list_passwords(
+    webview: Webview,
+    state: State<'_, BrowserState>,
+) -> Result<Vec<PasswordEntry>, String> {
+    require_ui(&webview)?;
+    state.database()?.list_passwords()
+}
+
+#[tauri::command]
+pub fn get_password(
+    webview: Webview,
+    state: State<'_, BrowserState>,
+    id: i64,
+) -> Result<String, String> {
+    require_ui(&webview)?;
+    state.database()?.password(id)
+}
+
+#[tauri::command]
+pub fn list_downloads(
+    webview: Webview,
+    state: State<'_, BrowserState>,
+) -> Result<Vec<DownloadEntry>, String> {
+    require_ui(&webview)?;
+    state.database()?.downloads()
+}
+
+#[tauri::command]
+pub fn clear_finished_downloads(
+    webview: Webview,
+    state: State<'_, BrowserState>,
+) -> Result<(), String> {
+    require_ui(&webview)?;
+    state.database()?.clear_finished_downloads()
 }
 
 #[tauri::command]
@@ -275,17 +372,49 @@ pub async fn close_session(
     Ok(())
 }
 
+fn resolve_tab_input(state: &BrowserState, input: &str) -> Result<Url, String> {
+    let trimmed = input.trim();
+    // A blank/new-tab request uses the locally selected search provider's home page.
+    if trimmed.is_empty() || trimmed == "bagini://newtab" {
+        let database = state.database()?;
+        let settings = database.settings()?;
+        let engine = database
+            .search_engines()?
+            .into_iter()
+            .find(|engine| engine.id == settings.search_engine)
+            .unwrap_or_else(|| SearchEngine {
+                id: "duckduckgo".into(),
+                name: "DuckDuckGo".into(),
+                template: "https://duckduckgo.com/?q={query}".into(),
+                built_in: true,
+            });
+        let base = engine
+            .template
+            .split("{query}")
+            .next()
+            .unwrap_or(&engine.template);
+        let mut url = Url::parse(base).map_err(|_| "Arama motoru adresi geçersiz".to_string())?;
+        if engine.template.contains("{query}") {
+            url.set_query(None);
+        }
+        return Ok(url);
+    }
+    resolve_input(state, trimmed)
+}
+
 fn resolve_input(state: &BrowserState, input: &str) -> Result<Url, String> {
     let trimmed = input.trim();
     if trimmed.contains(' ') || !trimmed.contains('.') {
-        let settings = state.database()?.settings()?;
+        let database = state.database()?;
+        let settings = database.settings()?;
         let encoded = url::form_urlencoded::byte_serialize(trimmed.as_bytes()).collect::<String>();
-        let base = match settings.search_engine.as_str() {
-            "startpage" => "https://www.startpage.com/sp/search?query=",
-            "brave" => "https://search.brave.com/search?q=",
-            _ => "https://duckduckgo.com/?q=",
-        };
-        return Url::parse(&format!("{base}{encoded}"))
+        let template = database
+            .search_engines()?
+            .into_iter()
+            .find(|engine| engine.id == settings.search_engine)
+            .map(|engine| engine.template)
+            .unwrap_or_else(|| "https://duckduckgo.com/?q={query}".into());
+        return Url::parse(&template.replace("{query}", &encoded))
             .map_err(|_| "Arama adresi oluşturulamadı".into());
     }
     parse_navigation_input(trimmed)

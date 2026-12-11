@@ -1,0 +1,15 @@
+import { contextBridge, ipcRenderer } from 'electron';
+
+const allowedEvents = new Set(['tabs-changed', 'open-link-new-tab', 'downloads-changed']);
+
+contextBridge.exposeInMainWorld('bagini', {
+  invoke: (command: string, args?: Record<string, unknown>) =>
+    ipcRenderer.invoke('bagini:invoke', { command, args }),
+  listen: (channel: string, callback: (payload: unknown) => void) => {
+    if (!allowedEvents.has(channel)) throw new Error('Unsupported app event');
+    const eventName = `bagini:event:${channel}`;
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);
+    ipcRenderer.on(eventName, handler);
+    return () => ipcRenderer.removeListener(eventName, handler);
+  },
+});

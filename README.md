@@ -1,45 +1,40 @@
-# Bagini
+# Bagin
 
-Yerel ve gizlilik odaklı masaüstü tarayıcısı. Tauri v2, Rust, React ve TypeScript ile geliştirilir.
+Bagin, masaüstünde Chromium kullanan, gizlilik odaklı bir tarayıcıdır. Yer imleri, ayarlar, isteğe bağlı geçmiş ve indirmeler cihazdaki SQLite veritabanında tutulur. Telemetri, bulut eşitlemesi veya arka planda otomatik güncelleme kontrolü yoktur.
 
-## Geliştirme kurulumu
+## Geliştirme
 
-Ön koşullar: Node.js 20.19+ veya 22.12+, Rust stable (rustup/cargo) ve işletim sistemine ait Tauri v2 derleme bağımlılıkları. Linux'ta WebKitGTK geliştirme paketleri, Windows'ta WebView2, macOS'ta Xcode Command Line Tools gerekir.
+Ön koşullar: Node.js 22.12+ ve npm.
 
 ```sh
 npm install
-npm run tauri dev
+npm run dev
 ```
 
-Frontend'i tek başına çalıştırmak için `npm run dev` kullanın. Masaüstü derlemesi için:
+Electron ikilisi eksikse `npx install-electron` komutuyla kurun. Kurulum ve paketleme:
 
 ```sh
-npm run tauri build
+npm run build
+npm run dist
 ```
 
-Tauri hedef işletim sisteminin yerel SDK ve sistem kitaplıklarını kullandığından, Linux, macOS ve Windows paketlerini ilgili platformda üretin.
+`npm run dist` çalıştığı işletim sistemi için Linux AppImage/deb, Windows NSIS `.exe` veya macOS `.dmg` üretir. macOS ve Windows paketleri kendi işletim sistemlerindeki runner'larda derlenmelidir.
 
-## 2. adım: Rust çekirdeği
+## Veri ve güvenlik
 
-`src-tauri/src/commands.rs` arayüz komutlarını, `tabs.rs` sekme ve webview yaşam döngüsünü, `db.rs` SQLite tablolarını ve yerel saklamayı yönetir. Veritabanı `app_data_dir()/bagini.sqlite3` yolundadır. Geçmiş varsayılan olarak kapalı, kapanışta web verisi temizliği varsayılan olarak açıktır.
+Linux'ta profil `~/.local/share/app.bagini.browser`, macOS ve Windows'ta standart uygulama veri dizinlerinde tutulur. Profil yolu ve mevcut `persist:bagini` Chromium bölümü, önceki kurulumlardaki yerel verileri korumak için sabit bırakılmıştır.
 
-Tüm sekmeler normal, yeniden boyutlandırılabilir tek ana pencerenin içinde child webview olarak gösterilir. Tauri v2'de aynı pencereye webview ekleme API'si `unstable` özelliğini gerektirir; proje bu özelliği etkinleştirir. Bu seçim native pencere çerçevesini, tek pencere davranışını ve içerik alanının doğru boyutlandırılmasını sağlar. Her sekme için ayrı bir webview oluşturulur; yalnızca `main` arayüz webview'i capability alır.
+Her uzak site ayrı `WebContentsView` içinde açılır; Node.js erişimi ve Bagin IPC köprüsü yoktur. Site pencereleri kısıtlı biçimde açılır. SQLite ve parola kasası uygulama içinde yerel kalır.
 
-Arayüz üst şeridi ana pencerenin içinde kalır. Sekme webview'leri pencere boyutu değişince kullanılabilir içerik alanına yeniden boyutlandırılır. Yer imleri ve ayarlar açıldığında web sayfası, panel kapanana kadar şeridin altında kalan alana göre ayarlanır.
+## Yayınlama
 
-Uygulama açılışında yerel bir başlangıç ekranı gösterilir; kullanıcı adres girmeden veya yeni sekme açmadan hiçbir web sitesine otomatik gezinme yapılmaz.
+`docs/` GitHub Pages tanıtım sayfasıdır. `.github/workflows/pages.yml` `main` dalına yapılan her gönderimde sayfayı yayımlar. Release iş akışı `v*` etiketiyle Linux, Windows ve macOS paketlerini oluşturur.
 
-Harici sayfa pencerelerine capability verilmez. Rust komutları da çağrıyı yalnızca `main` yerel arayüz penceresinden kabul eder. Sekme gezintisi yalnızca HTTP ve HTTPS adreslerini kabul eder; HTTP(S) ve `about:blank` popup istekleri Tauri/Wry’nin ilişkili popup mekanizmasıyla açılır.
-
-## Dağıtım
-
-`docs/` GitHub Pages tanıtım sayfasıdır. `.github/workflows/pages.yml`, `main` veya `master` dalına gönderimde bu klasörü GitHub Pages'e yayımlar. Depo ayarlarında **Settings → Pages → Build and deployment → Source: GitHub Actions** seçili olmalıdır.
-
-`.github/workflows/release.yml`, `v*` biçimindeki bir sürüm etiketi gönderildiğinde Linux x86_64 (`.AppImage`, `.deb`), Windows x86_64 (`.exe`, `.msi`) ve macOS (Apple Silicon ve Intel `.dmg`) kurulum paketlerini oluşturup GitHub Release'e yükler. İlk sürüm için, depo kurulduktan ve değişiklikler gönderildikten sonra:
+Yeni sürüm etiketi örneği:
 
 ```sh
-git tag v0.1.2
-git push origin v0.1.2
+git tag v0.1.5
+git push origin v0.1.5
 ```
 
-İndirme sayfasındaki düğmeler son yayımlanmış Release asset'lerine doğrudan gider. Kod imzalama sertifikaları eklenmediği için yayın paketleri imzasız olacaktır.
+Paketler imzasızdır; işletim sistemi ilk açılışta yayıncı uyarısı gösterebilir.

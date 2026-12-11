@@ -1,4 +1,4 @@
-name: Deploy Bagini website
+name: Deploy Bagin website
 
 on:
   push:
