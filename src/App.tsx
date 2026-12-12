@@ -21,8 +21,7 @@ type SearchEngine = { id: string; name: string; template: string; builtIn: boole
 type PasswordEntry = { id: number; name: string; url: string; username: string };
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
 type TabSnapshot = { tabs: Tab[]; activeId: string | null };
-type Popover = 'bookmarks' | 'screenshots' | null;
-type ScreenshotMode = 'tab' | 'window' | 'area' | 'screen';
+type Popover = 'bookmarks' | null;
 
 const defaults: Settings = {
   searchEngine: 'duckduckgo',
@@ -170,6 +169,7 @@ function App() {
   const addressAreaRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const screenshotButtonRef = useRef<HTMLButtonElement>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const passwordImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
@@ -447,18 +447,6 @@ function App() {
     setPopover(null);
   });
 
-  const takeScreenshot = (mode: ScreenshotMode) => {
-    setPopover(null);
-    void run(async () => {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-      const image = await invoke<string | null>('capture_screenshot', { mode });
-      if (image) {
-        await invoke('set_capture_preview', { visible: true });
-        setCapturePreview(image);
-      }
-    });
-  };
-
   const saveScreenshot = () => {
     if (!capturePreview) return;
     void run(async () => {
@@ -506,11 +494,19 @@ function App() {
 
   const openPopover = (target: Exclude<Popover, null>) => {
     setPopover((current) => current === target ? null : target);
-    // WebContentsView sits above the app renderer, so native popovers must not
-    // compete with it. Settings has its own native panel; this closes it before
-    // opening the in-renderer bookmarks and screenshot popovers.
+    // WebContentsView sits above the app renderer. Keep renderer popovers limited
+    // to the bookmarks page, where the native browser view is hidden.
     void invoke('close_panel').catch(() => undefined);
     if (target === 'bookmarks') void refreshBookmarks(bookmarkSearch).catch((error) => setNotice(String(error)));
+  };
+
+  const openScreenshotPanel = () => {
+    setPopover(null);
+    const rect = screenshotButtonRef.current?.getBoundingClientRect();
+    void invoke('open_panel', {
+      mode: 'screenshots',
+      anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 80, width: 32 },
+    }).catch((error) => setNotice(String(error)));
   };
 
   const openSettingsPanel = () => {
@@ -761,7 +757,7 @@ function App() {
         </div>
 
         <div className="right-actions">
-          <button className={`icon-button ${popover === 'screenshots' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-expanded={popover === 'screenshots'} onClick={() => openPopover('screenshots')}><Icon name="camera" /></button>
+          <button ref={screenshotButtonRef} className="icon-button" type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-haspopup="dialog" onClick={openScreenshotPanel}><Icon name="camera" /></button>
           <button className="icon-button" type="button" title={tr(settings.language, 'copyAddress')} aria-label={tr(settings.language, 'copyAddress')} disabled={!activeTab || !/^https?:\/\//i.test(activeTab.url)} onClick={copyActiveAddress}><Icon name="copy" /></button>
           <button className="icon-button donate-button" type="button" title={tr(settings.language, 'donate')} aria-label={tr(settings.language, 'donate')} onClick={openDonate}><Icon name="heart" /></button>
           <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
@@ -775,9 +771,8 @@ function App() {
         </div>
 
         {popover && (
-          <div className={`popover ${popover === 'bookmarks' ? 'bookmarks-popover' : 'screenshot-popover'}`} ref={popoverRef} data-no-drag>
-            {popover === 'bookmarks' ? (
-              <section aria-label={tr(settings.language, 'bookmarks')}>
+          <div className="popover bookmarks-popover" ref={popoverRef} data-no-drag>
+            <section aria-label={tr(settings.language, 'bookmarks')}>
                 <div className="popover-heading">
                   <div><strong>{tr(settings.language, 'bookmarks')}</strong><span>{bookmarks.length ? `${bookmarks.length} ${tr(settings.language, 'bookmarkCount')}` : tr(settings.language, 'localOnly')}</span></div>
                   <div className="popover-actions">
@@ -800,18 +795,7 @@ function App() {
                     </div>
                   )) : <p className="empty-state">{tr(settings.language, 'emptyBookmarks')}</p>}
                 </div>
-              </section>
-            ) : popover === 'screenshots' ? (
-              <section aria-label={tr(settings.language, 'screenshot')}>
-                <div className="popover-heading"><div><strong>{tr(settings.language, 'screenshot')}</strong><span>{tr(settings.language, 'localOnly')}</span></div><Icon name="camera" className="heading-icon" /></div>
-                <div className="screenshot-options">
-                  <button className="subtle-button" type="button" disabled={!activeId} onClick={() => takeScreenshot('tab')}>{tr(settings.language, 'screenshotTab')}</button>
-                  <button className="subtle-button" type="button" onClick={() => takeScreenshot('window')}>{tr(settings.language, 'screenshotWindow')}</button>
-                  <button className="subtle-button" type="button" onClick={() => takeScreenshot('area')}>{tr(settings.language, 'screenshotArea')}</button>
-                  <button className="subtle-button" type="button" onClick={() => takeScreenshot('screen')}>{tr(settings.language, 'screenshotScreen')}</button>
-                </div>
-              </section>
-            ) : null}
+            </section>
           </div>
         )}
       </header>

@@ -1,9 +1,9 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.21",
+  "version": "0.1.22",
   "license": "MIT",
-  "author": "Bagin Maintainers <aziz.giorgis@gmail.com>",
+  "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
   "homepage": "https://azizgiorgis.github.io/bagini/",
   "repository": "github:azizgiorgis/bagini",
@@ -54,7 +54,7 @@
   "build": {
     "appId": "app.bagin.browser",
     "productName": "Bagin",
-    "copyright": "Copyright © 2026 Aziz Giorgis",
+    "copyright": "Copyright © 2026 Atilla Yılmaz",
     "files": [
       "dist/index.html",
       "dist/assets/**",
@@ -82,7 +82,7 @@
     "linux": {
       "icon": "build/icons",
       "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
-      "maintainer": "Bagin Maintainers <aziz.giorgis@gmail.com>",
+      "maintainer": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
       "target": [
         "AppImage",
         "deb"

@@ -1032,7 +1032,7 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
         version: packageInfo.version ?? app.getVersion(),
         electron: process.versions.electron,
         chromium: process.versions.chrome,
-        developer: packageInfo.author ?? 'Bagin contributors',
+        developer: packageInfo.author?.split('<')[0].trim() ?? 'Atilla Yılmaz',
         language: browserLanguage(),
       } })
       : isNewTabPage
@@ -1465,10 +1465,18 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         const sourcePanel = panelWindow;
         sourcePanel?.hide();
         await new Promise((resolve) => setTimeout(resolve, 120));
-        const image = await captureScreenshot(String(args.mode ?? ''));
-        if (image) showScreenshotPreview(image);
-        sourcePanel?.close();
-        return null;
+        try {
+          const image = await captureScreenshot(String(args.mode ?? ''));
+          if (image) showScreenshotPreview(image);
+          sourcePanel?.close();
+          return null;
+        } catch (error) {
+          if (sourcePanel && !sourcePanel.isDestroyed()) {
+            sourcePanel.show();
+            sourcePanel.focus();
+          }
+          throw error;
+        }
       }
       return captureScreenshot(String(args.mode ?? ''));
     }

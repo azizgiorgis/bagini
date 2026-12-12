@@ -8,7 +8,7 @@ The Windows package job checks out the repository, installs the lockfile depende
 
 ## Release and signing approval
 
-Repository owner `azizgiorgis` is the designated approver for Bagin releases and any code-signing request. Release tags, the source revision, CI run, and published assets must remain traceable to the official repository. The owner must approve the source revision and the exact Windows artifacts before signing or publication.
+The developer and release approver is Atilla Yılmaz, using the repository-owner GitHub account `azizgiorgis`. Release tags, the source revision, CI run, and published assets must remain traceable to the official repository. The repository owner must approve the source revision and the exact Windows artifacts before signing or publication.
 
 ## Signing service and key handling
 

@@ -89,7 +89,6 @@ button { color: inherit; }
 .close-window:hover { background: #c94b55; color: #fff; }
 .popover { position: absolute; z-index: 100; top: 90px; width: 326px; max-height: min(580px, calc(100vh - 98px)); overflow: auto; border: 1px solid #353943; border-radius: 11px; background: #20232a; box-shadow: 0 14px 38px #0008; color: #e6e8ed; user-select: text; }
 .bookmarks-popover { right: 42px; }
-.screenshot-popover { right: 96px; width: min(280px, calc(100vw - 24px)); }
 .settings-popover { right: 8px; width: min(440px, calc(100vw - 24px)); }
 .file-input { display: none; }
 .popover-actions { display: flex; align-items: center; gap: 5px; }
@@ -102,8 +101,6 @@ button { color: inherit; }
 .settings-quick-actions .subtle-button { justify-content: center; min-width: 0; height: 30px; padding: 0 5px; font-size: 9px; white-space: nowrap; }
 .settings-quick-actions .subtle-button svg { flex: 0 0 12px; }
 .settings-downloads { padding-bottom: 6px; border-bottom: 1px solid #30333b; }
-.screenshot-options { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; padding: 12px; }
-.screenshot-options .subtle-button { justify-content: center; min-height: 34px; }
 .subtle-button { display: inline-flex; align-items: center; gap: 5px; height: 25px; padding: 0 8px; border: 1px solid #42464f; border-radius: 6px; background: #292c34; color: #d6dfd0; font-size: 10px; cursor: pointer; }
 .subtle-button:hover { background: #343841; }
 .subtle-button:disabled { opacity: .4; cursor: default; }
