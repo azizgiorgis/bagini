@@ -707,6 +707,7 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
       webSecurity: true,
       allowRunningInsecureContent: false,
       webviewTag: false,
+      disableHtmlFullscreenWindowResize: false,
     },
   });
   const info: TabInfo = {
@@ -720,13 +721,11 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
   contents.on('enter-html-full-screen', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     htmlFullscreenTabId = id;
-    mainWindow.setFullScreen(true);
     layoutTabs();
   });
   contents.on('leave-html-full-screen', () => {
     if (htmlFullscreenTabId !== id) return;
     htmlFullscreenTabId = null;
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()) mainWindow.setFullScreen(false);
     layoutTabs();
   });
 
@@ -899,7 +898,6 @@ function closeTab(id: string) {
   const wasActive = activeTabId === id;
   if (htmlFullscreenTabId === id) {
     htmlFullscreenTabId = null;
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()) mainWindow.setFullScreen(false);
   }
   tabs.delete(id);
   historyVisitByTab.delete(id);
@@ -1485,6 +1483,7 @@ function createMainWindow() {
       contextIsolation: true,
       sandbox: true,
       webSecurity: true,
+      disableHtmlFullscreenWindowResize: false,
     },
   });
   mainWindow.webContents.on('context-menu', (_event, params) => {
@@ -1503,6 +1502,17 @@ function createMainWindow() {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   mainWindow.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  // Chromium owns the HTML fullscreen transition. Expand the active browser
+  // view over the chrome without starting a competing native fullscreen call.
+  mainWindow.on('enter-html-full-screen', () => {
+    if (!activeTabId) return;
+    htmlFullscreenTabId = activeTabId;
+    layoutTabs();
+  });
+  mainWindow.on('leave-html-full-screen', () => {
+    htmlFullscreenTabId = null;
+    layoutTabs();
+  });
   mainWindow.on('resize', () => { panelWindow?.close(); layoutTabs(); });
   mainWindow.on('app-command', (_event, command) => {
     const contents = activeTabId ? tabs.get(activeTabId)?.view.webContents : undefined;
@@ -1549,10 +1559,22 @@ app.whenReady().then(() => {
     return invokeCommand(event, request.command, args);
   });
   browserSession = session.fromPartition(sharedSessionPartition);
-  // No site gets camera, microphone, geolocation, notifications, or other
-  // Chromium permissions until Bagin has a user-facing permission manager.
-  browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  browserSession.setPermissionCheckHandler(() => false);
+  // Keep site permissions denied by default, but allow a user-initiated HTML
+  // fullscreen request from the active HTTPS tab. Electron models fullscreen
+  // as a session permission; blanket denial disables every site's video button.
+  browserSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const activeContents = activeTabId ? tabs.get(activeTabId)?.view.webContents : null;
+    const requestingUrl = 'requestingUrl' in details ? details.requestingUrl : undefined;
+    const allowFullscreen = permission === 'fullscreen' && contents === activeContents &&
+      typeof requestingUrl === 'string' && isWebUrl(requestingUrl)?.protocol === 'https:';
+    callback(allowFullscreen);
+  });
+  browserSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
+    const activeContents = activeTabId ? tabs.get(activeTabId)?.view.webContents : null;
+    const requestingUrl = details.requestingUrl ?? requestingOrigin;
+    return permission === 'fullscreen' && contents === activeContents &&
+      typeof requestingUrl === 'string' && isWebUrl(requestingUrl)?.protocol === 'https:';
+  });
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.on('checking-for-update', () => emit('update-status', { state: 'checking' }));
