@@ -3,9 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f5f5f2" />
-    <meta name="description" content="Bagin, verilerinizi cihazınızda tutan sade ve gizlilik odaklı masaüstü tarayıcısı." />
-    <title>Bagin — İnternet, kendi koşullarında</title>
+    <meta name="theme-color" content="#090a0b" />
+    <meta name="description" content="Bagin, Chromium uyumluluğunu sade bir masaüstü deneyimiyle birleştiren; yer imlerini ve tercihleri cihazında tutan yerel öncelikli tarayıcı." />
+    <meta property="og:title" content="Bagin — Gezinti senin. Veri de senin." />
+    <meta property="og:description" content="Hesapsız, telemetrisiz ve yerel öncelikli masaüstü tarayıcı." />
+    <meta property="og:image" content="./assets/bagin-logo.png" />
+    <title>Bagin — Gezinti senin. Veri de senin.</title>
     <link rel="icon" type="image/png" href="./assets/bagin-logo.png" />
     <link rel="stylesheet" href="./style.css" />
   </head>
@@ -13,98 +16,166 @@
     <header class="site-header wrap">
       <a class="wordmark" href="#top" aria-label="Bagin ana sayfa">
         <img src="./assets/bagin-logo.png" alt="" />
-        <span>Bagin</span>
+        <span>bagin<span class="wordmark-dot">.</span></span>
       </a>
       <nav aria-label="Ana menü">
-        <a href="#ozellikler">Özellikler</a>
+        <a href="#fark">Yaklaşım</a>
+        <a href="#teknoloji">Teknoloji</a>
         <a href="#indir">İndir</a>
-        <a class="github-link" href="https://github.com/azizgiorgis/bagini">GitHub <span aria-hidden="true">↗</span></a>
+        <a class="nav-support" href="#destek">Destek ol <span aria-hidden="true">↗</span></a>
       </nav>
     </header>
 
     <main id="top">
       <section class="hero wrap">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="pulse"></span> Yerel. Sade. Senin.</p>
-          <h1>İnternet,<br /><em>kendi koşullarında.</em></h1>
-          <p class="lead">Bagin; yer imlerinizi, tercihlerinizi ve isteğe bağlı geçmişinizi cihazınızda tutan gizlilik odaklı bir masaüstü tarayıcısıdır.</p>
+          <p class="eyebrow"><span class="signal"></span> Masaüstü tarayıcı · 0.1.15</p>
+          <h1>Gezinti senin.<br /><span>Veri de senin.</span></h1>
+          <p class="hero-lead">Bagin, web’in alışıldık uyumluluğunu sade bir masaüstü tarayıcıda sunar. Yer imlerin, ayarların ve istersen geçmişin kendi cihazında kalır.</p>
           <div class="hero-actions">
-            <a class="button primary" href="#indir">İndir <span aria-hidden="true">↓</span></a>
-            <a class="text-link" href="#ozellikler">Yakından tanı <span aria-hidden="true">→</span></a>
+            <a class="button button-light" href="#indir">Bagin’ı indir <span aria-hidden="true">↓</span></a>
+            <a class="text-link" href="#fark">Nasıl çalışıyor? <span aria-hidden="true">↘</span></a>
           </div>
-          <p class="version-note">Sürüm 0.1.12 <span>·</span> Linux, macOS ve Windows</p>
+          <div class="hero-meta"><span>Linux</span><i></i><span>macOS</span><i></i><span>Windows</span><i></i><span>Ücretsiz</span></div>
         </div>
-        <div class="hero-art" aria-label="Bagin logosu">
-          <div class="orbit orbit-one"></div>
-          <div class="orbit orbit-two"></div>
-          <div class="logo-card"><img src="./assets/bagin-logo.png" alt="Bagin logosu" /></div>
-          <span class="art-caption">Gizlilik varsayılan olsun.</span>
+
+        <div class="product-stage" aria-label="Bagin yeni sekme görünümü">
+          <div class="stage-glow"></div>
+          <div class="browser-window">
+            <div class="browser-topline">
+              <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="preview-tab"><img src="./assets/bagin-logo.png" alt="" /><span>Yeni sekme</span><b>×</b></div>
+              <span class="preview-plus" aria-hidden="true">+</span>
+              <span class="preview-window-controls" aria-hidden="true">−　□　×</span>
+            </div>
+            <div class="browser-address"><span class="address-lock">⌑</span><span>bagini://newtab</span><span class="address-actions">☆　↓</span></div>
+            <div class="browser-page">
+              <img src="./assets/newtab-landscape.jpg" alt="Dağlar, orman ve nehir manzarası; Stéphane Christiaens, Pexels." />
+              <div class="page-shade"></div>
+              <div class="page-wordmark"><img src="./assets/bagin-logo.png" alt="" /><span>Bagin</span></div>
+              <span class="page-caption">Yeni sekme. Sakin bir başlangıç.</span>
+            </div>
+          </div>
+          <div class="stage-label"><span class="stage-label-index">01</span><span>Arayüz: yalnızca ihtiyacın olanlar</span><span class="stage-line"></span></div>
+          <p class="photo-credit">Yeni sekme fotoğrafı · Stéphane Christiaens / Pexels</p>
         </div>
       </section>
 
-      <section class="principle-band">
-        <div class="wrap principle-inner">
-          <span>Hesap yok.</span><i></i><span>Senkronizasyon sunucusu yok.</span><i></i><span>Telemetri yok.</span>
+      <section class="signal-band" aria-label="Bagin ilkeleri">
+        <div class="wrap signal-inner">
+          <span><b>01</b> Hesap gerektirmez</span>
+          <span><b>02</b> Telemetri göndermez</span>
+          <span><b>03</b> Eşitleme sunucusu yok</span>
+          <span><b>04</b> Tercihler cihazında</span>
         </div>
       </section>
 
-      <section class="features wrap" id="ozellikler">
-        <div class="section-heading">
-          <p class="eyebrow">Daha az iz, daha çok kontrol</p>
-          <h2>Tarayıcının işi<br /><em>tarayıcı olmak.</em></h2>
+      <section class="difference wrap" id="fark">
+        <div class="section-intro">
+          <p class="eyebrow">Başka bir öncelik sırası</p>
+          <h2>Tarayıcı seni<br />izlemek için değil,<br /><span>işini görmek için.</span></h2>
+          <p class="section-copy">Bagin’in farkı yeni bir web motoru icat etmesi değil. Chromium’un olgun uyumluluğunu alıp, hesabı ve bulut katmanını ürünün merkezinden çıkaran küçük bir masaüstü deneyimi kurması.</p>
+          <a class="inline-link" href="#teknoloji">Mimarinin ayrıntısı <span aria-hidden="true">→</span></a>
         </div>
-        <div class="feature-grid">
-          <article class="feature-card">
-            <span class="feature-number">01</span>
-            <div class="feature-icon">⌂</div>
-            <h3>Veriler sende kalır</h3>
-            <p>Yer imleri ve ayarlar yalnızca bu cihazda saklanır. Geçmiş kaydı isteğe bağlıdır.</p>
+        <div class="difference-list">
+          <article class="difference-item">
+            <span class="item-index">A / 01</span>
+            <div><h3>Yerel veri, gerçek anlamıyla</h3><p>Yer imleri, ayarlar, indirmeler ve isteğe bağlı geçmiş bilgisayardaki yerel SQLite veritabanında saklanır. Parolalar işletim sisteminin güvenli saklama mekanizmasıyla korunur.</p></div>
+            <span class="item-mark" aria-hidden="true">↘</span>
           </article>
-          <article class="feature-card">
-            <span class="feature-number">02</span>
-            <div class="feature-icon">◌</div>
-            <h3>Temiz bir başlangıç</h3>
-            <p>Tarayıcı kapanırken çerezleri ve oturum verilerini temizlemeyi seçebilirsin.</p>
+          <article class="difference-item">
+            <span class="item-index">A / 02</span>
+            <div><h3>Gizlilik seçenekleri görünür</h3><p>Geçmişi kapatabilir, kapanışta çerez ve oturum verilerini temizleyebilir, yerel reklam filtresini açıp kapatabilirsin. Seçimler ayarlarda; gizli bir profilde değil.</p></div>
+            <span class="item-mark" aria-hidden="true">↘</span>
           </article>
-          <article class="feature-card">
-            <span class="feature-number">03</span>
-            <div class="feature-icon">⌘</div>
-            <h3>Sade ve hafif</h3>
-            <p>Dikkat dağıtmayan arayüz, sekmeler ve hızlı erişim için gereken kontroller.</p>
+          <article class="difference-item">
+            <span class="item-index">A / 03</span>
+            <div><h3>Günlük kullanım için tasarlandı</h3><p>Sekmeler, klasörlü yer imleri, indirme takibi, ekran görüntüleri, parola içe aktarma ve seçilebilir arama motorları aynı sade arayüzde.</p></div>
+            <span class="item-mark" aria-hidden="true">↘</span>
           </article>
+        </div>
+      </section>
+
+      <section class="privacy-map">
+        <div class="wrap privacy-layout">
+          <div class="privacy-heading">
+            <p class="eyebrow">Cihazında olan, cihazında kalır</p>
+            <h2>Veri yolculuğu<br /><span>kısa tutulur.</span></h2>
+            <p>Bagin hesabı açtırmaz ve tarayıcı kullanımını raporlayan telemetri içermez. Arama yaptığında sorgu seçtiğin arama sağlayıcısına gider; ziyaret ettiğin site de kendi içeriğini yükler. Bagin bu bilgileri kendi sunucusuna eşitlemez.</p>
+          </div>
+          <div class="data-flow" aria-label="Yerel veri akışı şeması">
+            <div class="flow-node flow-device"><span class="flow-kicker">SENİN BİLGİSAYARIN</span><strong>Bagin</strong><span>Chromium · Electron</span></div>
+            <div class="flow-connect"><span>SQLite</span><i></i><span>Yerel dosyalar</span></div>
+            <div class="flow-node flow-storage"><span class="flow-kicker">APP DATA</span><strong>Yerel profil</strong><span>Yer imleri · ayarlar · geçmiş*</span></div>
+            <div class="flow-note"><span class="flow-note-mark">↗</span><span>* Geçmiş kaydı isteğe bağlıdır. Kapanış temizliği de ayarlardan seçilir.</span></div>
+            <div class="flow-zero"><span>↛</span><span>Bagin bulutuna veri akışı yok</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="capabilities wrap">
+        <div class="capabilities-heading">
+          <p class="eyebrow">Küçük araçlar, tek yerde</p>
+          <h2>Gündelik web için.<br /><span>Fazlası değil.</span></h2>
+        </div>
+        <div class="capability-grid">
+          <article><span class="capability-code">01 — ORGANİZE ET</span><h3>Yer imleri ve klasörler</h3><p>İçe aktar, ara, klasörle. Kalabalık listeler de yönetilebilir kalsın.</p></article>
+          <article><span class="capability-code">02 — KONTROL ET</span><h3>Reklam filtresi</h3><p>Yerel alan adı listesiyle bilinen reklam ve izleyici isteklerini engelle; gerektiğinde kapat.</p></article>
+          <article><span class="capability-code">03 — İŞİNİ BİTİR</span><h3>İndirme ve yakalama</h3><p>İndirme ilerlemesini gör, dosyayı klasöründe bul. Sayfayı ya da ekranın bir bölümünü kaydet.</p></article>
+          <article><span class="capability-code">04 — SEN SEÇ</span><h3>Arama ve dil</h3><p>Google, DuckDuckGo, Startpage, Brave Search, Yandex veya kendi motorun. Türkçe ya da İngilizce.</p></article>
+        </div>
+      </section>
+
+      <section class="technology" id="teknoloji">
+        <div class="wrap technology-layout">
+          <div>
+            <p class="eyebrow">Nasıl yapıldı</p>
+            <h2>Yeni motor değil.<br /><span>Yeni bir tercih.</span></h2>
+            <p class="section-copy">Bagin, web standardı uyumluluğu için Electron’un Chromium motorunu kullanır. Masaüstü kabuğu TypeScript ile, yerel veri katmanı Node.js SQLite ile çalışır. Veritabanı ve tarama profili cihazında tutulur.</p>
+          </div>
+          <div class="stack-list">
+            <div><span>01</span><strong>Electron</strong><small>Masaüstü kabuğu · Linux, macOS, Windows</small></div>
+            <div><span>02</span><strong>Chromium</strong><small>Web sayfalarının görüntülenmesi</small></div>
+            <div><span>03</span><strong>SQLite</strong><small>Yerel ayarlar, yer imleri ve isteğe bağlı geçmiş</small></div>
+            <div><span>04</span><strong>Yerel ayarlar</strong><small>Telemetri yok · bulut eşitleme yok</small></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="support-section" id="destek">
+        <div class="wrap support-inner">
+          <div class="support-sign" aria-hidden="true"><img src="./assets/bagin-logo.png" alt="" /><span>bağımsız<br />geliştirme</span></div>
+          <div class="support-copy">
+            <p class="eyebrow">Bağımsız bir masaüstü projesi</p>
+            <h2>Bagin’in gelişmesine<br />destek ol.</h2>
+            <p>Bakım, hata düzeltmeleri ve yeni platform sürümleri zaman alıyor. Bagin’i kullanışlı buluyorsan, desteğin projeyi sürdürmeye katkı sağlar.</p>
+            <a class="button button-dark" href="https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&amp;src=pl" target="_blank" rel="noopener noreferrer">Payoneer ile bağış yap <span aria-hidden="true">↗</span></a>
+            <small>Ödeme sağlayıcısına yalnızca düğmeye tıkladığında gidersin.</small>
+          </div>
+          <div class="support-aside"><span>PROJENİN DEĞERLERİ</span><p>Yerel öncelikli.<br />Hesapsız.<br />Toplulukla gelişen.</p><a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">Kaynak kodunu gör ↗</a></div>
         </div>
       </section>
 
       <section class="download-section" id="indir">
         <div class="wrap download-layout">
           <div class="download-copy">
-            <p class="eyebrow">Bagin 0.1.15</p>
-            <h2>Kendi cihazına<br /><em>indir.</em></h2>
-            <p>İşletim sistemini seç ve kurulumu başlat. Paketler GitHub Releases üzerinden sunulur.</p>
-            <a class="release-link" href="https://github.com/azizgiorgis/bagini/releases/latest">Tüm sürümleri gör <span aria-hidden="true">↗</span></a>
+            <p class="eyebrow">Bagin · 0.1.15</p>
+            <h2>Bilgisayarın için<br /><span>indir.</span></h2>
+            <p>Ücretsiz. Hesap gerekmez. Kurulum paketleri GitHub Releases üzerinden sunulur.</p>
+            <a class="inline-link" href="https://github.com/azizgiorgis/bagini/releases/latest" target="_blank" rel="noopener noreferrer">Sürüm notları ve tüm dosyalar <span aria-hidden="true">↗</span></a>
           </div>
           <div class="download-list">
             <article class="download-card">
-              <div class="platform-icon linux" aria-hidden="true">L</div>
-              <div class="platform-info"><h3>Linux</h3><p>64-bit · AppImage veya Debian paketi</p></div>
-              <div class="download-actions">
-                <a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.15-linux-x86_64.AppImage">AppImage <span>↓</span></a>
-                <a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.15-linux-amd64.deb">.deb <span>↓</span></a>
-              </div>
+              <div class="platform-index">01</div><div class="platform-info"><h3>Linux</h3><p>64-bit · AppImage veya Debian paketi</p></div>
+              <div class="download-actions"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.15-linux-x86_64.AppImage">AppImage <span>↓</span></a><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.15-linux-amd64.deb">.deb <span>↓</span></a></div>
             </article>
             <article class="download-card">
-              <div class="platform-icon windows" aria-hidden="true">⊞</div>
-              <div class="platform-info"><h3>Windows</h3><p>Windows 10 veya üzeri · 64-bit</p></div>
-              <div class="download-actions">
-                <a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.15-win-x64.exe">Kurulum dosyası (.exe) <span>↓</span></a>
-              </div>
+              <div class="platform-index">02</div><div class="platform-info"><h3>Windows</h3><p>Windows 10 veya üzeri · 64-bit</p></div>
+              <div class="download-actions"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.15-win-x64.exe">Kurulum dosyası (.exe) <span>↓</span></a></div>
             </article>
             <article class="download-card">
-              <div class="platform-icon mac" aria-hidden="true">⌘</div>
-              <div class="platform-info"><h3>macOS</h3><p>Universal · Intel ve Apple Silicon</p></div>
-              <div class="download-actions">
-                <a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.15-mac-universal.dmg">İndir (.dmg) <span>↓</span></a>
-              </div>
+              <div class="platform-index">03</div><div class="platform-info"><h3>macOS</h3><p>Universal · Intel ve Apple Silicon</p></div>
+              <div class="download-actions"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.15-mac-universal.dmg">İndir (.dmg) <span>↓</span></a></div>
             </article>
           </div>
         </div>
@@ -112,9 +183,9 @@
     </main>
 
     <footer class="site-footer wrap">
-      <a class="wordmark footer-wordmark" href="#top"><img src="./assets/bagin-logo.png" alt="" /><span>Bagin</span></a>
-      <span>Verilerin senin. Nokta.</span>
-      <a href="https://github.com/azizgiorgis/bagini">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="wordmark footer-wordmark" href="#top"><img src="./assets/bagin-logo.png" alt="" /><span>bagin<span class="wordmark-dot">.</span></span></a>
+      <span>Az iz. Daha çok kontrol.</span>
+      <div><a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub ↗</a><a href="#top">Başa dön ↑</a></div>
     </footer>
   </body>
 </html>
