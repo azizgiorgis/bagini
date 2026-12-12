@@ -9,8 +9,8 @@
     * { box-sizing: border-box; }
     html, body { width: 100%; min-height: 100%; margin: 0; }
     body { min-height: 100vh; overflow: auto; color: #fff; background: #10151b url('./newtab-background.jpg') center / cover fixed no-repeat; font: 15px system-ui, sans-serif; }
-    body::before { content: ''; position: fixed; inset: -10px; z-index: 0; pointer-events: none; background: linear-gradient(130deg, #080b10b8, #090c11a6 55%, #090d12c7), url('./newtab-background.jpg') center / cover no-repeat; filter: blur(5px); transform: scale(1.02); }
-    .launcher { position: relative; z-index: 1; width: min(100% - 40px, 940px); margin: clamp(48px, 12vh, 120px) auto 56px; padding: clamp(24px, 5vw, 48px); border: 1px solid #ffffff29; border-radius: 22px; background: #11171dc9; box-shadow: 0 24px 80px #0007; backdrop-filter: blur(16px); }
+    body::before { content: ''; position: fixed; inset: -10px; z-index: 0; pointer-events: none; background: linear-gradient(130deg, #080b1060, #090c1140 55%, #090d126b), url('./newtab-background.jpg') center / cover no-repeat; filter: blur(1px); transform: scale(1.01); }
+    .launcher { position: relative; z-index: 1; width: min(100% - 40px, 940px); margin: clamp(48px, 12vh, 120px) auto 56px; padding: clamp(24px, 5vw, 48px); border: 1px solid #ffffff40; border-radius: 22px; background: #11171d91; box-shadow: 0 24px 80px #0005; backdrop-filter: blur(8px); }
     header { margin-bottom: 30px; }
     h1 { margin: 0; font-size: clamp(30px, 5vw, 44px); letter-spacing: -.04em; }
     header p { margin: 8px 0 0; color: #c2cbd5; }
@@ -55,7 +55,7 @@
       <div class="dialog-actions"><button type="button" id="cancel-add">Vazgeç</button><button class="save" id="submit-add" type="submit">Ekle</button></div>
     </form>
   </dialog>
-  <div class="credit">Fotoğraf: Stéphane Christiaens · Pexels</div>
+  <div class="credit">Artvin fotoğrafı: Hatice Kesnik / Pexels</div>
   <script src="./newtab.js"></script>
 </body>
 </html>

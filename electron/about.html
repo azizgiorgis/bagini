@@ -2,7 +2,7 @@
 <html lang="tr">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Bagin — Hakkında</title>
     <style>
@@ -10,7 +10,7 @@
       * { box-sizing: border-box; }
       body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 32px; }
       main { width: min(100%, 650px); padding: 40px; border: 1px solid #2d3038; border-radius: 18px; background: #181a20; }
-      .mark { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: #1015ed; color: #c5c4c7; font-family: Georgia, serif; font-size: 36px; }
+      .mark { display: block; width: 56px; height: 56px; border-radius: 14px; object-fit: cover; }
       h1 { margin: 24px 0 4px; font-size: clamp(26px, 5vw, 34px); letter-spacing: -.04em; }
       .version { margin: 0; color: #aeb3bd; font-size: 14px; }
       p { color: #b8bbc4; line-height: 1.7; }
@@ -26,10 +26,10 @@
   </head>
   <body>
     <main>
-      <div class="mark" aria-hidden="true">b</div>
+      <img class="mark" src="../src/assets/bagin-logo.png" alt="Bagin logosu" />
       <h1 id="app-name">Bagin</h1>
       <p class="version"><span id="version-label">Sürüm</span> <span id="version"></span></p>
-      <p id="summary">Bagin, gizlilik odaklı ve yerel öncelikli bir masaüstü tarayıcısıdır. Tarama verileri cihazınızda kalır; telemetri veya bulut eşitlemesi kullanılmaz.</p>
+      <p id="summary">Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları sunar.</p>
       <dl>
         <div><dt id="electron-label">Electron</dt><dd id="electron"></dd></div>
         <div><dt>Chromium</dt><dd id="chromium"></dd></div>
@@ -44,8 +44,8 @@
       const query = new URLSearchParams(location.search);
       const language = query.get('language') === 'en' ? 'en' : 'tr';
       const labels = language === 'en'
-        ? { title: 'About', version: 'Version', developer: 'Developer', summary: 'Bagin is a privacy-focused, local-first desktop browser. Browsing data stays on your device; no telemetry or cloud sync is used.', pages: 'GitHub Pages', support: 'Support Bagin' }
-        : { title: 'Hakkında', version: 'Sürüm', developer: 'Geliştirici', summary: 'Bagin, gizlilik odaklı ve yerel öncelikli bir masaüstü tarayıcısıdır. Tarama verileri cihazınızda kalır; telemetri veya bulut eşitlemesi kullanılmaz.', pages: 'GitHub Pages', support: 'Destek Ol' };
+        ? { title: 'About', version: 'Version', developer: 'Developer', summary: 'Bagin is a Chromium-based desktop web browser. It includes tabs, bookmarks, downloads and screenshot tools.', pages: 'GitHub Pages', support: 'Support Bagin' }
+        : { title: 'Hakkında', version: 'Sürüm', developer: 'Geliştirici', summary: 'Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları sunar.', pages: 'GitHub Pages', support: 'Destek Ol' };
       document.documentElement.lang = language;
       document.title = `${query.get('name') || 'Bagin'} — ${labels.title}`;
       document.getElementById('app-name').textContent = query.get('name') || 'Bagin';

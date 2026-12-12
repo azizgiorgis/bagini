@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { invoke, listen, type UnlistenFn } from './lib/desktop';
+import { copyTextToClipboard, invoke, listen, type UnlistenFn } from './lib/desktop';
 import logo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 
 type Tab = { id: string; title: string; url: string; favicon?: string };
 type Settings = {
   searchEngine: string;
-  historyEnabled: boolean;
+  recordingPaused: boolean;
   clearDataOnClose: boolean;
   adBlockEnabled: boolean;
   checkUpdatesOnStartup: boolean;
@@ -26,7 +26,7 @@ type ScreenshotMode = 'tab' | 'window' | 'area' | 'screen';
 
 const defaults: Settings = {
   searchEngine: 'duckduckgo',
-  historyEnabled: false,
+  recordingPaused: false,
   clearDataOnClose: true,
   adBlockEnabled: true,
   checkUpdatesOnStartup: false,
@@ -37,14 +37,14 @@ const defaults: Settings = {
 
 const translations = {
   tr: {
-    tabs: 'Sekmeler', newTab: 'Yeni sekme', closeTab: 'Sekmeyi kapat', back: 'Geri', forward: 'İleri', reload: 'Yenile',
+    tabs: 'Sekmeler', newTab: 'Yeni sekme', closeTab: 'Sekmeyi kapat', back: 'Geri', forward: 'İleri', reload: 'Yenile', copyAddress: 'Adres bağlantısını kopyala', copiedAddress: 'Adres panoya kopyalandı.', credentialSaved: 'Giriş bilgisi parola kasasına kaydedildi.',
     minimizeWindow: 'Küçült', maximizeWindow: 'Büyüt', closeWindow: 'Pencereyi kapat',
     historyView: 'Geçmiş', clearHistory: 'Geçmişi temizle', searchHistory: 'Geçmişte ara', noHistory: 'Kayıtlı gezinme yok.', deleteHistory: 'Geçmiş kaydını sil', newWindow: 'Yeni pencere', printPage: 'Sayfayı yazdır',
     about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz.',
     adBlock: 'Reklamları Gizle', adBlockHint: 'Bilinen reklam ve takip alan adlarını engeller', screenshot: 'Ekran Görüntüsü Al', screenshotTab: 'Geçerli Sekme', screenshotWindow: 'Pencere', screenshotArea: 'Seçili Alan', screenshotScreen: 'Tam Sayfa (kaydırma dahil)', savePng: 'Dosyaya Kaydet (PNG)', copyClipboard: 'Panoya Kopyala', closePreview: 'Kapat', savedScreenshot: 'Ekran görüntüsü kaydedildi.', copiedScreenshot: 'Ekran görüntüsü panoya kopyalandı.',
     address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
-    privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', history: 'Yerel geçmişi kaydet', historyHint: 'Varsayılan olarak kapalıdır', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
+    privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', pauseRecording: 'Geçmiş ve yeni kayıtları durdur', pauseRecordingHint: 'Açık site oturumları etkilenmez. Bu mod açılışta kapalıdır.', pausedNotice: 'Geçmiş ve parola kaydı duraklatıldı.', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
     clearLocal: 'Yerel verileri ve yer imlerini sil', clearAll: 'Tüm Verileri Temizle', customEngine: 'Arama motoru ekle', engineName: 'Ad', engineTemplate: 'HTTPS adresi ({query})', add: 'Ekle', remove: 'Sil',
     importPasswords: 'Parola CSV içe aktar', savedPasswords: 'Kayıtlı parolalar', noPasswords: 'Henüz parola aktarılmadı.', reveal: 'Göster', hide: 'Gizle', fillPassword: 'Etkin sayfada doldur', passwordFilled: 'Parola etkin sayfaya dolduruldu.', passwordNotFilled: 'Etkin sayfada uygun parola alanı bulunamadı.', passwordLocal: 'Parolalar işletim sistemi kasasında saklanır.',
     downloadTitle: 'İndirilenler', clearFinished: 'Tamamlananları temizle', downloading: 'İndiriliyor', completed: 'Tamamlandı', failed: 'Başarısız', noDownloads: 'Henüz indirme yok.',
@@ -53,14 +53,14 @@ const translations = {
     setupTitle: 'Bagin’i kişiselleştirin', setupIntro: 'Tercihleriniz yalnızca bu cihazda saklanır. İstediğiniz zaman ayarlardan değiştirebilirsiniz.', defaultBrowserChoice: 'Bagin’ı varsayılan tarayıcı yap', defaultBrowserHint: 'İşletim sisteminin varsayılan uygulama ekranı açılır; son onayı siz verirsiniz.', checkUpdatesChoice: 'Başlangıçta güncellemeleri denetle', checkUpdatesHint: 'Güncelleme denetimi yalnızca bu seçenek açıksa yapılır.', startUsing: 'Bagin’ı kullanmaya başla',
   },
   en: {
-    tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload',
+    tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload', copyAddress: 'Copy page address', copiedAddress: 'Address copied to clipboard.', credentialSaved: 'Sign-in saved in the password vault.',
     minimizeWindow: 'Minimize', maximizeWindow: 'Maximize', closeWindow: 'Close window',
     historyView: 'History', clearHistory: 'Clear history', searchHistory: 'Search history', noHistory: 'No history entries.', deleteHistory: 'Delete history entry', newWindow: 'New window', printPage: 'Print page',
     about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync.',
     adBlock: 'Hide ads', adBlockHint: 'Blocks known advertising and tracking domains', screenshot: 'Take screenshot', screenshotTab: 'Current tab', screenshotWindow: 'Window', screenshotArea: 'Selected area', screenshotScreen: 'Full page (including scroll)', savePng: 'Save as PNG', copyClipboard: 'Copy to clipboard', closePreview: 'Close', savedScreenshot: 'Screenshot saved.', copiedScreenshot: 'Screenshot copied to clipboard.',
     address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
-    privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', history: 'Save local history', historyHint: 'Off by default', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
+    privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', pauseRecording: 'Pause history and new saves', pauseRecordingHint: 'Open site sessions stay active. This mode turns off when Bagin closes.', pausedNotice: 'History and password saving are paused.', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
     clearLocal: 'Clear local data and bookmarks', clearAll: 'Clear all data', customEngine: 'Add search engine', engineName: 'Name', engineTemplate: 'HTTPS URL ({query})', add: 'Add', remove: 'Remove',
     importPasswords: 'Import password CSV', savedPasswords: 'Saved passwords', noPasswords: 'No passwords imported yet.', reveal: 'Show', hide: 'Hide', fillPassword: 'Fill active page', passwordFilled: 'Password filled into the active page.', passwordNotFilled: 'No suitable password field found on the active page.', passwordLocal: 'Passwords are stored in the operating system keychain.',
     downloadTitle: 'Downloads', clearFinished: 'Clear completed', downloading: 'Downloading', completed: 'Completed', failed: 'Failed', noDownloads: 'No downloads yet.',
@@ -140,7 +140,6 @@ function App() {
   const [setupLanguage, setSetupLanguage] = useState<Settings['language']>('tr');
   const [setupClearData, setSetupClearData] = useState(true);
   const [setupAdBlock, setSetupAdBlock] = useState(true);
-  const [setupHistory, setSetupHistory] = useState(false);
   const [setupUpdates, setSetupUpdates] = useState(false);
   const [setupDefaultBrowser, setSetupDefaultBrowser] = useState(false);
   const [setupSearchEngine, setSetupSearchEngine] = useState('duckduckgo');
@@ -270,6 +269,14 @@ function App() {
   }, [applySnapshot, refreshTabs]);
 
   useEffect(() => {
+    let stop: UnlistenFn | undefined;
+    void listen<{ host: string }>('credential-saved', () => {
+      setNotice(tr(settings.language, 'credentialSaved'));
+    }).then((unlisten) => { stop = unlisten; }).catch(() => undefined);
+    return () => stop?.();
+  }, [settings.language]);
+
+  useEffect(() => {
     let stops: UnlistenFn[] = [];
     void Promise.all([
       listen<null>('panel-closed', () => setPopover(null)),
@@ -357,7 +364,6 @@ function App() {
     setSetupLanguage(settings.language);
     setSetupClearData(settings.clearDataOnClose);
     setSetupAdBlock(settings.adBlockEnabled);
-    setSetupHistory(settings.historyEnabled);
     setSetupUpdates(settings.checkUpdatesOnStartup);
   }, [settingsLoaded]);
 
@@ -554,7 +560,6 @@ function App() {
       language: setupLanguage,
       clearDataOnClose: setupClearData,
       adBlockEnabled: setupAdBlock,
-      historyEnabled: setupHistory,
       checkUpdatesOnStartup: setupUpdates,
       searchEngine: setupSearchEngine,
       setupComplete: true,
@@ -586,9 +591,7 @@ function App() {
     void run(async () => {
       const payload = key === 'searchEngine'
         ? { searchEngine: value }
-        : key === 'historyEnabled'
-          ? { historyEnabled: value }
-          : key === 'clearDataOnClose'
+        : key === 'clearDataOnClose'
             ? { clearDataOnClose: value }
             : key === 'adBlockEnabled'
               ? { adBlockEnabled: value }
@@ -604,6 +607,18 @@ function App() {
 
   const makeDefaultBrowser = () => void run(async () => {
     setDefaultBrowserStatus(await invoke<boolean>('set_default_browser'));
+  });
+
+  const copyActiveAddress = () => void run(async () => {
+    if (!activeTab || !/^https?:\/\//i.test(activeTab.url)) return;
+    await copyTextToClipboard(activeTab.url);
+    setNotice(tr(settings.language, 'copiedAddress'));
+  });
+
+  const toggleRecordingPause = () => void run(async () => {
+    const next = await invoke<Settings>('set_recording_paused', { paused: !settings.recordingPaused });
+    setSettings(next);
+    if (next.recordingPaused) setNotice(tr(next.language, 'pausedNotice'));
   });
 
   const clearAll = () => void run(async () => {
@@ -747,6 +762,7 @@ function App() {
 
         <div className="right-actions">
           <button className={`icon-button ${popover === 'screenshots' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-expanded={popover === 'screenshots'} onClick={(event) => openPopover('screenshots', event.currentTarget)}><Icon name="camera" /></button>
+          <button className="icon-button" type="button" title={tr(settings.language, 'copyAddress')} aria-label={tr(settings.language, 'copyAddress')} disabled={!activeTab || !/^https?:\/\//i.test(activeTab.url)} onClick={copyActiveAddress}><Icon name="copy" /></button>
           <button className="icon-button donate-button" type="button" title={tr(settings.language, 'donate')} aria-label={tr(settings.language, 'donate')} onClick={openDonate}><Icon name="heart" /></button>
           <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
             <Icon name="bookmark" />
@@ -825,8 +841,8 @@ function App() {
                   </div>
                 </div>
                 <label className="setting-row">
-                  <span><strong>{tr(settings.language, 'history')}</strong><small>{tr(settings.language, 'historyHint')}</small></span>
-                  <input type="checkbox" checked={settings.historyEnabled} onChange={(event) => updateSetting('historyEnabled', event.target.checked)} />
+                  <span><strong>{tr(settings.language, 'pauseRecording')}</strong><small>{tr(settings.language, 'pauseRecordingHint')}</small></span>
+                  <input type="checkbox" checked={settings.recordingPaused} onChange={toggleRecordingPause} />
                 </label>
                 <label className="setting-row">
                   <span><strong>{tr(settings.language, 'adBlock')}</strong><small>{tr(settings.language, 'adBlockHint')}</small></span>
@@ -888,7 +904,6 @@ function App() {
           <div className="setup-options">
             <label className="setup-option"><span><strong>{tr(setupLanguage, 'clearClose')}</strong><small>{tr(setupLanguage, 'clearCloseHint')}</small></span><input type="checkbox" checked={setupClearData} onChange={(event) => setSetupClearData(event.target.checked)} /></label>
             <label className="setup-option"><span><strong>{tr(setupLanguage, 'adBlock')}</strong><small>{tr(setupLanguage, 'adBlockHint')}</small></span><input type="checkbox" checked={setupAdBlock} onChange={(event) => setSetupAdBlock(event.target.checked)} /></label>
-            <label className="setup-option"><span><strong>{tr(setupLanguage, 'history')}</strong><small>{tr(setupLanguage, 'historyHint')}</small></span><input type="checkbox" checked={setupHistory} onChange={(event) => setSetupHistory(event.target.checked)} /></label>
             <label className="setup-option"><span><strong>{tr(setupLanguage, 'checkUpdatesChoice')}</strong><small>{tr(setupLanguage, 'checkUpdatesHint')}</small></span><input type="checkbox" checked={setupUpdates} onChange={(event) => setSetupUpdates(event.target.checked)} /></label>
             <label className="setup-option setup-default"><span><strong>{tr(setupLanguage, 'defaultBrowserChoice')}</strong><small>{tr(setupLanguage, 'defaultBrowserHint')}</small></span><input type="checkbox" checked={setupDefaultBrowser} onChange={(event) => setSetupDefaultBrowser(event.target.checked)} /></label>
           </div>

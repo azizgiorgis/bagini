@@ -38,9 +38,6 @@ h1 { margin-bottom: 18px; font-size: clamp(54px, 8vw, 82px); line-height: 1; let
 .button-primary { background: var(--green); color: #fff; }
 .button-primary:hover { background: var(--green-dark); color: #fff; }
 .text-link { color: var(--green-dark); font-size: 16px; font-weight: 590; }
-.landscape { margin: 46px 0 0; }
-.landscape img { width: 100%; height: clamp(260px, 39vw, 450px); border-radius: 5px; object-fit: cover; object-position: center 57%; }
-.landscape figcaption { margin-top: 9px; color: #6c716a; font-size: 13px; }
 
 .details-section { padding-block: 68px 72px; border-block: 1px solid var(--line); background: #e9ece7; }
 .details-grid { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 72px; align-items: start; }
@@ -79,7 +76,6 @@ h2 { margin-bottom: 15px; font-size: clamp(31px, 4vw, 42px); line-height: 1.2; l
   .intro { padding-block: 50px 56px; }
   .details-grid { grid-template-columns: 1fr; gap: 18px; }
   .details-section { padding-block: 48px 52px; }
-  .landscape img { height: clamp(240px, 52vw, 360px); }
 }
 
 @media (max-width: 540px) {
@@ -94,8 +90,6 @@ h2 { margin-bottom: 15px; font-size: clamp(31px, 4vw, 42px); line-height: 1.2; l
   .lead { font-size: 19px; }
   .intro-detail { font-size: 16px; }
   .intro-actions { align-items: flex-start; flex-direction: column; gap: 13px; }
-  .landscape { margin-top: 32px; }
-  .landscape img { height: 235px; }
   .details-section { padding-block: 42px; }
   .details-copy p { font-size: 16px; }
   .downloads { padding-block: 48px 52px; }

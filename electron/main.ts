@@ -21,6 +21,9 @@ const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
 type AuxiliaryBrowser = { window: BrowserWindow; view: WebContentsView; url: string; title: string };
 const auxiliaryBrowsers = new Map<number, AuxiliaryBrowser>();
 const historyVisitByTab = new Map<string, number | null>();
+let recordingPaused = false;
+let tabsBeforeRecordingPause: { url: string; active: boolean }[] | null = null;
+const credentialPromptAt = new Map<number, number>();
 const pendingDownloadPaths = new Map<number, string>();
 const DONATE_URL = 'https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&src=pl';
 const PAGES_URL = 'https://azizgiorgis.github.io/bagini/';
@@ -364,12 +367,96 @@ function persistOpenTabs() {
     database.clearSavedTabs();
     return;
   }
+  if (recordingPaused && tabsBeforeRecordingPause) {
+    database.saveOpenTabs(tabsBeforeRecordingPause);
+    return;
+  }
   const visibleTabs = [...tabs.values()].filter(({ info }) => info.url === 'bagini://newtab' || Boolean(isWebUrl(info.url)));
   const activeIndex = visibleTabs.findIndex(({ info }) => info.id === activeTabId);
   database.saveOpenTabs(visibleTabs.map(({ info }, index) => ({ url: info.url, active: index === activeIndex })));
 }
 
+function appSettings() {
+  return { ...database.settings(), recordingPaused };
+}
+
+function setRecordingPaused(paused: unknown) {
+  if (typeof paused !== 'boolean') throw new Error('Kayıt durdurma seçimi geçersiz.');
+  if (paused === recordingPaused) return appSettings();
+  if (paused) {
+    tabsBeforeRecordingPause = [...tabs.values()]
+      .filter(({ info }) => info.url === 'bagini://newtab' || Boolean(isWebUrl(info.url)))
+      .map(({ info }) => ({ url: info.url, active: info.id === activeTabId }));
+    recordingPaused = true;
+  } else {
+    recordingPaused = false;
+    tabsBeforeRecordingPause = null;
+  }
+  const settings = appSettings();
+  emit('settings-changed', settings);
+  return settings;
+}
+
+async function offerPasswordSave(event: Electron.IpcMainEvent, candidate: unknown) {
+  if (recordingPaused || event.sender.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
+  const active = activeTabId ? tabs.get(activeTabId) : null;
+  if (!active || active.view.webContents !== event.sender) return;
+  const now = Date.now();
+  if (now - (credentialPromptAt.get(event.sender.id) ?? 0) < 5000) return;
+  const value = candidate as { username?: unknown; password?: unknown } | null;
+  if (!value || typeof value.username !== 'string' || typeof value.password !== 'string' ||
+      !value.username.trim() || !value.password || value.username.length > 1024 || value.password.length > 4096) return;
+  let origin = '';
+  try {
+    const current = new URL(event.sender.getURL());
+    if (current.protocol !== 'https:' || current.username || current.password) return;
+    origin = current.origin;
+  } catch { return; }
+  if (!await safeStorage.isAsyncEncryptionAvailable()) return;
+  if (process.platform === 'linux' && ['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend())) return;
+  credentialPromptAt.set(event.sender.id, now);
+  const language = browserLanguage();
+  let password = value.password;
+  const username = value.username.trim();
+  try {
+    const promptOptions: Electron.MessageBoxOptions = {
+      type: 'question',
+      title: language === 'tr' ? 'Giriş bilgileri kaydedilsin mi?' : 'Save sign-in details?',
+      message: language === 'tr' ? `${new URL(origin).hostname} için bu giriş bilgisini Bagin kasasına kaydetmek ister misiniz?` : `Save this sign-in for ${new URL(origin).hostname} in the Bagin password vault?`,
+      detail: username,
+      buttons: language === 'tr' ? ['Kaydet', 'Şimdi değil'] : ['Save', 'Not now'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    };
+    const result = mainWindow && !mainWindow.isDestroyed()
+      ? await dialog.showMessageBox(mainWindow, promptOptions)
+      : await dialog.showMessageBox(promptOptions);
+    if (result.response !== 0 || recordingPaused || event.sender.isDestroyed()) return;
+    const finalUrl = new URL(event.sender.getURL());
+    if (finalUrl.protocol !== 'https:' || finalUrl.origin !== origin) return;
+    const matchingRecord = database.passwordsForUrl(origin).find((record) => {
+      try {
+        const existingUsername = record.encryptedUsername
+          ? safeStorage.decryptString(Buffer.from(record.encryptedUsername))
+          : record.username;
+        return existingUsername === username;
+      } catch { return false; }
+    });
+    const encryptedUsername = await safeStorage.encryptStringAsync(username);
+    const encrypted = await safeStorage.encryptStringAsync(password);
+    database.savePassword(new URL(origin).hostname, origin, encryptedUsername, encrypted, matchingRecord?.id);
+    emit('credential-saved', { host: new URL(origin).hostname });
+  } catch {
+    // Do not log or expose credential values in errors.
+  } finally {
+    password = '';
+  }
+}
+
 function restoreStartupTabs() {
+  recordingPaused = false;
+  tabsBeforeRecordingPause = null;
   if (!database.settings().restoreLastTabs) {
     database.clearSavedTabs();
     createTab('bagini://newtab');
@@ -477,10 +564,13 @@ async function fillPasswordIntoActiveTab(passwordId: number): Promise<boolean> {
   if (!entry) return false;
   const secret = database.passwordSecret(entry.id);
   if (!secret) return false;
+  const username = entry.encryptedUsername
+    ? (await safeStorage.decryptStringAsync(Buffer.from(entry.encryptedUsername))).result
+    : entry.username;
   const password = (await safeStorage.decryptStringAsync(Buffer.from(secret))).result;
   // This command is only reachable from the app's password UI. Never run it on
   // page load: filling is an explicit user action because page JS can read DOM values.
-  const payload = JSON.stringify({ username: entry.username, password });
+  const payload = JSON.stringify({ username, password });
   const script = `(() => {
     const credential = ${payload};
     const visible = (field) => field.getClientRects().length > 0 && !field.disabled && !field.readOnly;
@@ -753,7 +843,11 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
   const view = new WebContentsView({
     webPreferences: {
       session: getBrowserSession(),
-      ...(isNewTabPage ? { preload: path.join(here, 'preload-newtab.cjs') } : {}),
+      ...(isNewTabPage
+        ? { preload: path.join(here, 'preload-newtab.cjs') }
+        : !isInternalPage
+          ? { preload: path.join(here, 'preload-password.cjs') }
+          : {}),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -954,7 +1048,7 @@ function updateTabLocation(id: string, value: string) {
   const tab = tabs.get(id);
   if (!url || !tab) return;
   tab.info.url = url.toString();
-  historyVisitByTab.set(id, database.recordVisit(tab.info.title, tab.info.url));
+  historyVisitByTab.set(id, database.recordVisit(tab.info.title, tab.info.url, !recordingPaused));
   emitTabs();
   emit('history-changed', null);
 }
@@ -1122,6 +1216,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
       'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
+      'set_recording_paused',
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'list_bookmark_folders',
       'add_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download',
       'move_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
@@ -1136,6 +1231,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'select_import_file', 'list_passwords',
       'import_passwords', 'get_password', 'fill_password', 'delete_password', 'list_downloads', 'open_download', 'reveal_download',
       'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
+      'set_recording_paused',
       'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel',
     ]),
     auxiliary: new Set(['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload']),
@@ -1354,13 +1450,15 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       layoutTabs();
       return;
     }
-    case 'get_settings': return database.settings();
+    case 'get_settings': return appSettings();
     case 'update_settings': {
       const updated = database.updateSettings(args);
       adBlockEnabled = updated.adBlockEnabled;
-      emit('settings-changed', updated);
-      return updated;
+      const settings = { ...updated, recordingPaused };
+      emit('settings-changed', settings);
+      return settings;
     }
+    case 'set_recording_paused': return setRecordingPaused(args.paused);
     case 'capture_screenshot': {
       if (event.sender === panelWindow?.webContents) {
         const sourcePanel = panelWindow;
@@ -1461,8 +1559,19 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'list_downloads': return database.downloads();
     case 'clear_finished_downloads': database.clearFinishedDownloads(); emit('downloads-changed', database.downloads()); return;
-    case 'list_passwords': return database.passwords();
+    case 'list_passwords': {
+      if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('İşletim sistemi güvenli parola deposu kullanılamıyor.');
+      return database.passwords().map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        url: entry.url,
+        username: entry.encryptedUsername
+          ? safeStorage.decryptString(Buffer.from(entry.encryptedUsername))
+          : entry.username,
+      }));
+    }
     case 'import_passwords': {
+      if (recordingPaused) throw new Error('Kayıt duraklatılmışken yeni parola eklenemez.');
       if (process.platform === 'linux' && ['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend())) {
         throw new Error('Linux parola kasası kullanılamıyor; parolalar içe aktarılmadı.');
       }
@@ -1479,7 +1588,12 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         return { name: item.name || item.url, url: item.url, username: item.username, password: item.password };
       });
       const encrypted = [];
-      for (const item of entries) encrypted.push({ name: item.name, url: item.url, username: item.username, encrypted: await safeStorage.encryptStringAsync(item.password) });
+      for (const item of entries) encrypted.push({
+        name: item.name,
+        url: item.url,
+        encryptedUsername: await safeStorage.encryptStringAsync(item.username),
+        encrypted: await safeStorage.encryptStringAsync(item.password),
+      });
       database.insertPasswords(encrypted);
       return entries.length;
     }
@@ -1606,9 +1720,17 @@ function createMainWindow() {
   else void mainWindow.loadFile(path.join(here, '../dist/index.html'));
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   cleanupLegacyCaptureFiles();
   database = new LocalDatabase(app.getPath('userData'));
+  if (await safeStorage.isAsyncEncryptionAvailable()) {
+    for (const legacy of database.legacyPlaintextUsernames()) {
+      try {
+        const encrypted = await safeStorage.encryptStringAsync(legacy.username);
+        database.encryptLegacyUsername(legacy.id, encrypted);
+      } catch { /* Retain the legacy value if the OS key store is unavailable. */ }
+    }
+  }
   adBlockEnabled = database.settings().adBlockEnabled;
   ipcMain.handle('bagini:invoke', (event, message: unknown) => {
     if (!message || typeof message !== 'object' || Array.isArray(message)) throw new Error('IPC iletisi geçersiz.');
@@ -1618,6 +1740,11 @@ app.whenReady().then(() => {
     const args = (request.args ?? {}) as Record<string, any>;
     if (Object.keys(args).length > 64) throw new Error('IPC argüman sayısı sınırı aşıldı.');
     return invokeCommand(event, request.command, args);
+  });
+  ipcMain.on('bagini:credential-candidate', (event, candidate: unknown) => {
+    void offerPasswordSave(event, candidate).catch(() => {
+      // Candidate values are sensitive and must never reach console or crash logs.
+    });
   });
   browserSession = session.fromPartition(sharedSessionPartition);
   // Keep site permissions denied by default, but allow a user-initiated HTML

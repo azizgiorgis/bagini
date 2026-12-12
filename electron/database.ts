@@ -5,7 +5,6 @@ import { randomUUID } from 'node:crypto';
 
 export type Settings = {
   searchEngine: string;
-  historyEnabled: boolean;
   clearDataOnClose: boolean;
   adBlockEnabled: boolean;
   checkUpdatesOnStartup: boolean;
@@ -17,7 +16,7 @@ export type SearchEngine = { id: string; name: string; template: string; builtIn
 export type Bookmark = { id: number; title: string; url: string; folder: string | null; createdAt: string };
 export type TabInfo = { id: string; title: string; url: string; favicon?: string };
 export type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null; receivedBytes: number; totalBytes: number };
-export type PasswordEntry = { id: number; name: string; url: string; username: string };
+export type EncryptedPasswordEntry = { id: number; name: string; url: string; username: string; encryptedUsername: Uint8Array | null };
 export type HistoryEntry = { id: number; title: string; url: string; visitedAt: string };
 export type LauncherShortcut = { id: number; title: string; url: string };
 export type SavedTab = { url: string; position: number; active: boolean };
@@ -47,7 +46,7 @@ export class LocalDatabase {
   constructor(directory: string) {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (process.platform === 'linux') fs.chmodSync(directory, 0o700);
-    // Keep the Tauri database intact until the explicit SQLite/keyring migration is implemented.
+    // Keep the previous profile file untouched until a validated migration exists.
     const databasePath = path.join(directory, 'bagini-electron.sqlite3');
     this.db = new DatabaseSync(databasePath);
     if (process.platform === 'linux') fs.chmodSync(databasePath, 0o600);
@@ -67,12 +66,16 @@ export class LocalDatabase {
       CREATE TABLE IF NOT EXISTS saved_tabs (position INTEGER PRIMARY KEY, url TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0);
     `);
     const downloadColumns = new Set((this.db.prepare('PRAGMA table_info(downloads)').all() as { name: string }[]).map((column) => column.name));
+    const passwordColumns = new Set((this.db.prepare('PRAGMA table_info(passwords)').all() as { name: string }[]).map((column) => column.name));
+    if (!passwordColumns.has('encrypted_username')) this.db.exec('ALTER TABLE passwords ADD COLUMN encrypted_username BLOB');
     if (!downloadColumns.has('received_bytes')) this.db.exec('ALTER TABLE downloads ADD COLUMN received_bytes INTEGER NOT NULL DEFAULT 0');
     if (!downloadColumns.has('total_bytes')) this.db.exec('ALTER TABLE downloads ADD COLUMN total_bytes INTEGER NOT NULL DEFAULT 0');
     const hadPreviousSettings = Number((this.db.prepare('SELECT COUNT(*) AS count FROM settings').get() as { count: number }).count) > 0;
     const setDefault = this.db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)');
     setDefault.run('search_engine', 'duckduckgo');
-    setDefault.run('history_enabled', 'false');
+    // History is the normal mode. The pause-recording mode is transient and
+    // intentionally never persisted between launches.
+    this.db.prepare("DELETE FROM settings WHERE key='history_enabled'").run();
     setDefault.run('clear_data_on_close', 'true');
     setDefault.run('ad_block_enabled', 'true');
     setDefault.run('language', 'tr');
@@ -96,7 +99,6 @@ export class LocalDatabase {
     const language = values.get('language') === 'en' ? 'en' : 'tr';
     return {
       searchEngine: values.get('search_engine') ?? 'duckduckgo',
-      historyEnabled: values.get('history_enabled') === 'true',
       clearDataOnClose: values.get('clear_data_on_close') !== 'false',
       adBlockEnabled: values.get('ad_block_enabled') !== 'false',
       checkUpdatesOnStartup: values.get('check_updates_on_startup') === 'true',
@@ -107,16 +109,15 @@ export class LocalDatabase {
   }
 
   updateSettings(values: Partial<Settings>): Settings {
-    const known = new Set(['searchEngine', 'historyEnabled', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language']);
+    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language']);
     if (Object.keys(values).some((key) => !known.has(key))) throw new Error('Bilinmeyen ayar alanı.');
     if (values.searchEngine !== undefined && (typeof values.searchEngine !== 'string' || !this.searchEngines().some((engine) => engine.id === values.searchEngine))) throw new Error('Arama motoru seçimi geçersiz.');
-    for (const key of ['historyEnabled', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete'] as const) {
+    for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete'] as const) {
       if (values[key] !== undefined && typeof values[key] !== 'boolean') throw new Error(`${key} ayarı boolean olmalı.`);
     }
     if (values.language !== undefined && values.language !== 'tr' && values.language !== 'en') throw new Error('Dil seçimi geçersiz.');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     if (values.searchEngine) set.run('search_engine', values.searchEngine);
-    if (values.historyEnabled !== undefined) set.run('history_enabled', String(values.historyEnabled));
     if (values.clearDataOnClose !== undefined) set.run('clear_data_on_close', String(values.clearDataOnClose));
     if (values.adBlockEnabled !== undefined) set.run('ad_block_enabled', String(values.adBlockEnabled));
     if (values.checkUpdatesOnStartup !== undefined) set.run('check_updates_on_startup', String(values.checkUpdatesOnStartup));
@@ -240,14 +241,20 @@ export class LocalDatabase {
     this.db.prepare('UPDATE bookmarks SET folder=? WHERE id=?').run(folder, id);
   }
   deletePassword(id: number) { this.db.prepare('DELETE FROM passwords WHERE id=?').run(id); }
-  passwordsForUrl(value: string): PasswordEntry[] {
+  passwordsForUrl(value: string): EncryptedPasswordEntry[] {
     let origin: string;
     try { const url = new URL(value); if (url.protocol !== 'https:') return []; origin = url.origin; } catch { return []; }
-    const rows = this.db.prepare('SELECT id,name,url,username FROM passwords ORDER BY id DESC').all() as PasswordEntry[];
+    const rows = this.db.prepare('SELECT id,name,url,username,encrypted_username AS encryptedUsername FROM passwords ORDER BY id DESC').all() as EncryptedPasswordEntry[];
     return rows.filter((row) => { try { return new URL(row.url).origin === origin; } catch { return false; } });
   }
   downloads(): DownloadEntry[] { return this.db.prepare('SELECT id,url,path,file_name AS fileName,status,started_at AS startedAt,finished_at AS finishedAt,received_bytes AS receivedBytes,total_bytes AS totalBytes FROM downloads ORDER BY id DESC').all() as DownloadEntry[]; }
-  passwords(): PasswordEntry[] { return this.db.prepare('SELECT id,name,url,username FROM passwords ORDER BY id DESC').all() as PasswordEntry[]; }
+  passwords(): EncryptedPasswordEntry[] { return this.db.prepare('SELECT id,name,url,username,encrypted_username AS encryptedUsername FROM passwords ORDER BY id DESC').all() as EncryptedPasswordEntry[]; }
+  legacyPlaintextUsernames(): { id: number; username: string }[] {
+    return this.db.prepare("SELECT id,username FROM passwords WHERE encrypted_username IS NULL AND username!=''").all() as { id: number; username: string }[];
+  }
+  encryptLegacyUsername(id: number, encrypted: Uint8Array) {
+    this.db.prepare("UPDATE passwords SET encrypted_username=?,username='' WHERE id=? AND encrypted_username IS NULL").run(encrypted, id);
+  }
 
   history(search = ''): HistoryEntry[] {
     const query = `%${search}%`;
@@ -277,15 +284,22 @@ export class LocalDatabase {
     return items.length;
   }
 
-  insertPassword(name: string, url: string, username: string, encrypted: Uint8Array) {
+  insertPassword(name: string, url: string, encryptedUsername: Uint8Array, encrypted: Uint8Array) {
     let origin = url;
     try { const parsed = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`); if (parsed.protocol !== 'https:') throw new Error(); origin = parsed.origin; } catch { throw new Error(`Parolalar yalnızca HTTPS siteleri için içe aktarılabilir: ${url}`); }
-    this.db.prepare('INSERT INTO passwords(name,url,username,encrypted_secret) VALUES (?,?,?,?)').run(name, origin, username, encrypted);
+    this.db.prepare("INSERT INTO passwords(name,url,username,encrypted_secret,encrypted_username) VALUES (?,?, '',?,?)").run(name, origin, encrypted, encryptedUsername);
   }
-  insertPasswords(items: { name: string; url: string; username: string; encrypted: Uint8Array }[]) {
+  savePassword(name: string, url: string, encryptedUsername: Uint8Array, encrypted: Uint8Array, existingId?: number) {
+    let origin = url;
+    try { const parsed = new URL(url); if (parsed.protocol !== 'https:') throw new Error(); origin = parsed.origin; }
+    catch { throw new Error('Parolalar yalnızca HTTPS siteleri için kaydedilebilir.'); }
+    if (existingId) this.db.prepare("UPDATE passwords SET name=?,username='',encrypted_username=?,encrypted_secret=? WHERE id=? AND url=?").run(name, encryptedUsername, encrypted, existingId, origin);
+    else this.db.prepare("INSERT INTO passwords(name,url,username,encrypted_secret,encrypted_username) VALUES (?,?, '',?,?)").run(name, origin, encrypted, encryptedUsername);
+  }
+  insertPasswords(items: { name: string; url: string; encryptedUsername: Uint8Array; encrypted: Uint8Array }[]) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      for (const item of items) this.insertPassword(item.name, item.url, item.username, item.encrypted);
+      for (const item of items) this.insertPassword(item.name, item.url, item.encryptedUsername, item.encrypted);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -311,7 +325,7 @@ export class LocalDatabase {
   clearAll() {
     this.db.exec('DELETE FROM bookmarks; DELETE FROM bookmark_folders; DELETE FROM history; DELETE FROM downloads; DELETE FROM passwords; DELETE FROM saved_tabs; DELETE FROM launcher_shortcuts; DELETE FROM search_engines WHERE built_in=0; DELETE FROM settings;');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
-    set.run('search_engine', 'duckduckgo'); set.run('history_enabled', 'false'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('check_updates_on_startup', 'false'); set.run('restore_last_tabs', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
+    set.run('search_engine', 'duckduckgo'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('check_updates_on_startup', 'false'); set.run('restore_last_tabs', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
     for (const engine of defaultEngines) this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)').run(engine.id, engine.name, engine.template);
     const addShortcut = this.db.prepare('INSERT INTO launcher_shortcuts(title,url) VALUES (?,?)');
     for (const shortcut of defaultShortcuts) addShortcut.run(shortcut.title, shortcut.url);
@@ -319,8 +333,8 @@ export class LocalDatabase {
   }
 
   clearFinishedDownloads() { this.db.prepare("DELETE FROM downloads WHERE status != 'downloading'").run(); }
-  recordVisit(title: string, url: string): number | null {
-    if (!this.settings().historyEnabled) return null;
+  recordVisit(title: string, url: string, record = true): number | null {
+    if (!record) return null;
     const result = this.db.prepare('INSERT INTO history(title,url) VALUES (?,?)').run(title, url);
     return Number(result.lastInsertRowid);
   }

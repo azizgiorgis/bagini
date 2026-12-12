@@ -1,7 +1,8 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.18",
+  "version": "0.1.19",
+  "license": "UNLICENSED",
   "author": "Bagin Maintainers <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
   "homepage": "https://azizgiorgis.github.io/bagini/",
@@ -22,16 +23,13 @@
     "dev": "concurrently -k \"npm:dev:web\" \"npm:dev:electron\"",
     "dev:web": "vite --host 127.0.0.1",
     "dev:electron": "npm run compile:electron && wait-on http://127.0.0.1:1420 && electron .",
-    "compile:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload.cjs && esbuild electron/preload-newtab.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload-newtab.cjs",
+    "compile:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload.cjs && esbuild electron/preload-newtab.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload-newtab.cjs && esbuild electron/preload-password.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload-password.cjs",
     "build:web": "vite build --target chrome156",
     "build": "tsc -b && tsc --noEmit -p tsconfig.electron.json && npm run compile:electron && npm run build:web",
     "dist": "npm run build && electron-builder",
-    "preview": "vite preview",
-    "tauri": "tauri"
+    "preview": "vite preview"
   },
   "devDependencies": {
-    "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/cli": "^2.9.0",
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
@@ -78,10 +76,10 @@
       "package.json"
     ],
     "directories": {
-      "buildResources": "src-tauri/icons"
+      "buildResources": "build/icons"
     },
     "linux": {
-      "icon": "src-tauri/icons",
+      "icon": "build/icons",
       "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
       "maintainer": "Bagin Maintainers <aziz.giorgis@gmail.com>",
       "target": [
@@ -91,14 +89,14 @@
       "category": "Network;WebBrowser;"
     },
     "win": {
-      "icon": "src-tauri/icons/icon.ico",
+      "icon": "build/icons/icon.ico",
       "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
       "target": [
         "nsis"
       ]
     },
     "mac": {
-      "icon": "src-tauri/icons/icon.icns",
+      "icon": "build/icons/icon.icns",
       "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
       "target": [
         "dmg",

@@ -1,42 +1,26 @@
 # Bagin
 
-Bagin, masaüstünde Chromium kullanan, gizlilik odaklı bir tarayıcıdır. Yer imleri, ayarlar, isteğe bağlı geçmiş ve indirmeler cihazdaki SQLite veritabanında tutulur. Telemetri, bulut eşitlemesi veya arka planda otomatik güncelleme kontrolü yoktur.
+Bagin, Electron ve Chromium tabanlı bir masaüstü tarayıcısıdır. Hesap veya tarayıcı bulut eşitlemesi yoktur. Ayarlar, yer imleri, indirme kayıtları ve isteğe bağlı parola kayıtları bu bilgisayarda tutulur. Geçmiş normal kullanımda kaydedilir. Ayarlardaki geçici kayıt duraklatma anahtarı yeni geçmiş ve parola kaydını durdurur, açık site oturumlarına dokunmaz ve uygulama yeniden açıldığında kapalı başlar.
 
-## Geliştirme
+## Geliştirme ve paketleme
 
-Ön koşullar: Node.js 22.12+ ve npm.
+Node.js 22.12 veya üzeri gerekir.
 
 ```sh
 npm install
 npm run dev
-```
-
-Electron ikilisi eksikse `npx install-electron` komutuyla kurun. Kurulum ve paketleme:
-
-```sh
 npm run build
 npm run dist
 ```
 
-`npm run dist` çalıştığı işletim sistemi için Linux AppImage/deb, Windows NSIS `.exe` veya macOS `.dmg` üretir. macOS ve Windows paketleri kendi işletim sistemlerindeki runner'larda derlenmelidir.
+Paketler derleme yapılan işletim sistemi için üretilir. Windows ve macOS paketleri ilgili sistem runner'ında oluşturulur.
 
-## Veri ve güvenlik
+## Yerel veri ve güvenlik
 
-Linux'ta profil `~/.local/share/app.bagini.browser`, macOS ve Windows'ta standart uygulama veri dizinlerinde tutulur. Profil yolu ve mevcut `persist:bagini` Chromium bölümü, önceki kurulumlardaki yerel verileri korumak için sabit bırakılmıştır.
+SQLite profili Linux'ta `~/.local/share/app.bagini.browser`, macOS'ta `~/Library/Application Support/app.bagini.browser`, Windows'ta `%APPDATA%/app.bagini.browser` içindedir. Parolalar Electron `safeStorage` ile korunur. Site formundaki giriş bilgileri ancak kullanıcı Bagin'in yerel onay penceresinde kaydetmeyi seçerse kasaya yazılır. Doldurma da parola kasasındaki açık kullanıcı eylemiyle başlar.
 
-Her uzak site ayrı `WebContentsView` içinde açılır; Node.js erişimi ve Bagin IPC köprüsü yoktur. Site pencereleri kısıtlı biçimde açılır. SQLite ve parola kasası uygulama içinde yerel kalır.
+Web siteleri sandbox ve context isolation açık `WebContentsView` içinde çalışır. Sayfalara Node.js veya Bagin IPC API'si verilmez. Form gönderimini izleyen preload bir API açmaz, yalnızca kaydetme adayı oluşturur. Onay ve origin denetimi ana süreçte yapılır.
 
-## Yayınlama
+## Dağıtım
 
-`docs/` GitHub Pages tanıtım sayfasıdır. `.github/workflows/pages.yml` `main` dalına yapılan belge gönderiminde sayfayı yayımlar. `.github/workflows/release.yml`, `package.json` değiştiğinde Linux, Windows ve macOS paketlerini oluşturup sürüm numarasından Release yayımlar. Windows paketi Windows 10 ve üzerini hedefler.
-
-Yeni sürüm için `package.json` sürümünü artırıp `main` dalına gönderin:
-
-```sh
-npm version patch --no-git-tag-version
-git add package.json package-lock.json
-git commit -m "Release Bagin <version>"
-git push origin main
-```
-
-Paketler imzasızdır; işletim sistemi ilk açılışta yayıncı uyarısı gösterebilir.
+Sürümler GitHub Releases üzerinden dağıtılır. Tanıtım ve indirme sayfası: <https://azizgiorgis.github.io/bagini/>. Bu depo uygulamanın dağıtım kaynağı olarak yönetilir.

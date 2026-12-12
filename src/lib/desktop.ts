@@ -4,11 +4,41 @@ type Event<T> = { payload: T };
 
 export function invoke<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (window.bagini) return window.bagini.invoke(command, args) as Promise<T>;
-  return import('@tauri-apps/api/core').then(({ invoke: tauriInvoke }) => tauriInvoke<T>(command, args));
+  return Promise.reject(new Error('Bagin masaüstü köprüsü kullanılamıyor.'));
 }
 
 export async function listen<T>(channel: string, callback: (event: Event<T>) => void): Promise<UnlistenFn> {
-  if (window.bagini) return window.bagini.listen(channel, (payload) => callback({ payload: payload as T }));
-  const { listen: tauriListen } = await import('@tauri-apps/api/event');
-  return tauriListen<T>(channel, callback);
+  if (!window.bagini) throw new Error('Bagin masaüstü köprüsü kullanılamıyor.');
+  return window.bagini.listen(channel, (payload) => callback({ payload: payload as T }));
+}
+
+export async function copyTextToClipboard(text: string): Promise<void> {
+  if (window.bagini) {
+    try {
+      await window.bagini.invoke('clipboard_write', { text });
+      return;
+    } catch {
+      // Continue through browser clipboard fallbacks when the app bridge fails.
+    }
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch {
+    // Clipboard permissions can be unavailable in embedded web contexts.
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  textarea.style.pointerEvents = 'none';
+  document.body.append(textarea);
+  textarea.select();
+  textarea.setSelectionRange(0, textarea.value.length);
+  const copied = document.execCommand('copy');
+  textarea.remove();
+  if (!copied) throw new Error('Metin panoya kopyalanamadı.');
 }

@@ -24,7 +24,8 @@ export type IconName =
   | 'heart'
   | 'settings'
   | 'camera'
-  | 'folder';
+  | 'folder'
+  | 'copy';
 
 const paths: Record<IconName, ReactNode> = {
   back: <path d="m15 18-6-6 6-6" />,
@@ -51,6 +52,7 @@ const paths: Record<IconName, ReactNode> = {
   settings: <><path d="M9.2 4.2 9.7 2.1h4.6l.5 2.1.7.3 1.9-1.2 3.3 3.3-1.2 1.9.3.7 2.1.5v4.6l-2.1.5-.3.7 1.2 1.9-3.3 3.3-1.9-1.2-.7.3-.5 2.1H9.7l-.5-2.1-.7-.3-1.9 1.2-3.3-3.3 1.2-1.9-.3-.7-2.1-.5V9.7l2.1-.5.3-.7-1.2-1.9 3.3-3.3 1.9 1.2Z" /><circle cx="12" cy="12" r="3" /></>,
   camera: <><path d="M14 4h-4L8.5 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.5L14 4Z" /><circle cx="12" cy="13" r="3.5" /></>,
   folder: <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H10l2 2h7.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-11Z" />,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
 };
 
 export function Icon({ name, ...props }: SVGProps<SVGSVGElement> & { name: IconName }) {
