@@ -2,7 +2,7 @@
   "name": "bagin",
   "private": true,
   "version": "0.1.21",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "author": "Bagin Maintainers <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
   "homepage": "https://azizgiorgis.github.io/bagini/",
@@ -54,6 +54,7 @@
   "build": {
     "appId": "app.bagin.browser",
     "productName": "Bagin",
+    "copyright": "Copyright © 2026 Aziz Giorgis",
     "files": [
       "dist/index.html",
       "dist/assets/**",

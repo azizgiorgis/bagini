@@ -1,26 +1,38 @@
 # Bagin
 
-Bagin, Electron ve Chromium tabanlı bir masaüstü tarayıcısıdır. Hesap veya tarayıcı bulut eşitlemesi yoktur. Ayarlar, yer imleri, indirme kayıtları ve isteğe bağlı parola kayıtları bu bilgisayarda tutulur. Geçmiş normal kullanımda kaydedilir. Ayarlardaki geçici kayıt duraklatma anahtarı yeni geçmiş ve parola kaydını durdurur, açık site oturumlarına dokunmaz ve uygulama yeniden açıldığında kapalı başlar.
+Bagin, Chromium tabanlı bir masaüstü tarayıcısıdır. Hesap veya bulut eşitlemesi kullanmaz. Uygulamanın ayarları, yer imleri, indirme kayıtları, parolaları ve tarayıcı profili kullanıcının bilgisayarında saklanır. Parolalar, işletim sisteminin sunduğu korumayla `safeStorage` üzerinden şifrelenir. Geçmiş kaydı ayarlardan duraklatılabilir.
 
-## Geliştirme ve paketleme
+Web sitelerini açmak için internet bağlantısı gerekir. Bagin, yerel tarama verilerini bir Bagin sunucusuna göndermez. Güncelleme denetimi ayarlardan açılabilir.
 
-Node.js 22.12 veya üzeri gerekir.
+## İndirme
+
+- Tanıtım ve indirme sayfası: <https://azizgiorgis.github.io/bagini/>
+- GitHub sürümleri: <https://github.com/azizgiorgis/bagini/releases>
+
+## Kaynak koddan derleme
+
+Node.js 22.12 veya üzeri gerekir. Depoyu klonladıktan sonra proje dizininde çalıştırın:
 
 ```sh
-npm install
+npm ci
 npm run dev
 npm run build
-npm run dist
 ```
 
-Paketler derleme yapılan işletim sistemi için üretilir. Windows ve macOS paketleri ilgili sistem runner'ında oluşturulur.
+Paket üretmek için hedef işletim sisteminde aşağıdaki komutlardan birini çalıştırın:
 
-## Yerel veri ve güvenlik
+```sh
+npm run dist -- --linux --x64 --publish never
+npm run dist -- --win --x64 --publish never
+npm run dist -- --mac --universal --publish never
+```
 
-SQLite profili Linux'ta `~/.local/share/app.bagini.browser`, macOS'ta `~/Library/Application Support/app.bagini.browser`, Windows'ta `%APPDATA%/app.bagini.browser` içindedir. Parolalar Electron `safeStorage` ile korunur. Site formundaki giriş bilgileri ancak kullanıcı Bagin'in yerel onay penceresinde kaydetmeyi seçerse kasaya yazılır. Doldurma da parola kasasındaki açık kullanıcı eylemiyle başlar.
+Windows ve macOS paketleri ilgili işletim sistemi runner'ında derlenmelidir. Resmî çoklu platform derlemeleri GitHub Actions üzerinden yapılır.
 
-Web siteleri sandbox ve context isolation açık `WebContentsView` içinde çalışır. Sayfalara Node.js veya Bagin IPC API'si verilmez. Form gönderimini izleyen preload bir API açmaz, yalnızca kaydetme adayı oluşturur. Onay ve origin denetimi ana süreçte yapılır.
+## Yerel veri
 
-## Dağıtım
+Bagin'in SQLite veritabanı ve Chromium profili Electron'un uygulama veri dizininde tutulur. Varsayılan dizin Linux'ta `~/.local/share/app.bagini.browser`, macOS'ta `~/Library/Application Support/app.bagini.browser`, Windows'ta `%APPDATA%/app.bagini.browser` konumudur. Ayarlardaki veri temizleme seçenekleri çerezleri, önbelleği ve oturum verilerini yönetir.
 
-Sürümler GitHub Releases üzerinden dağıtılır. Tanıtım ve indirme sayfası: <https://azizgiorgis.github.io/bagini/>. Bu depo uygulamanın dağıtım kaynağı olarak yönetilir.
+## Kod imzalama
+
+Windows paketlerinin kaynağı, onay akışı ve mevcut SignPath durumu için [CODE_SIGNING.md](CODE_SIGNING.md) dosyasına bakın.
