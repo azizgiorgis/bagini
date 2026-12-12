@@ -21,7 +21,7 @@ type SearchEngine = { id: string; name: string; template: string; builtIn: boole
 type PasswordEntry = { id: number; name: string; url: string; username: string };
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
 type TabSnapshot = { tabs: Tab[]; activeId: string | null };
-type Popover = 'bookmarks' | 'settings' | 'screenshots' | null;
+type Popover = 'bookmarks' | 'screenshots' | null;
 type ScreenshotMode = 'tab' | 'window' | 'area' | 'screen';
 
 const defaults: Settings = {
@@ -136,7 +136,6 @@ function App() {
   const [url, setUrl] = useState('');
   const [settings, setSettings] = useState<Settings>(defaults);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
-  const [defaultBrowserStatus, setDefaultBrowserStatus] = useState(false);
   const [setupLanguage, setSetupLanguage] = useState<Settings['language']>('tr');
   const [setupClearData, setSetupClearData] = useState(true);
   const [setupAdBlock, setSetupAdBlock] = useState(true);
@@ -170,6 +169,7 @@ function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const addressAreaRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const passwordImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
@@ -279,7 +279,6 @@ function App() {
   useEffect(() => {
     let stops: UnlistenFn[] = [];
     void Promise.all([
-      listen<null>('panel-closed', () => setPopover(null)),
       listen<Settings>('settings-changed', (event) => setSettings(event.payload)),
       listen<null>('address-suggestions-closed', () => { setAddressSuggestionsOpen(false); setAddressSuggestions([]); }),
       listen<string>('screenshot-preview', (event) => {
@@ -353,11 +352,6 @@ function App() {
     if (!settingsLoaded || !settings.setupComplete || bookmarkPage || !activeTab?.url.startsWith('bagini://')) return;
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [settingsLoaded, settings.setupComplete, bookmarkPage, activeId, activeTab?.url]);
-
-  useEffect(() => {
-    if (popover !== 'settings') return;
-    void invoke<boolean>('is_default_browser').then(setDefaultBrowserStatus).catch(() => setDefaultBrowserStatus(false));
-  }, [popover]);
 
   useEffect(() => {
     if (!settingsLoaded) return;
@@ -512,11 +506,20 @@ function App() {
 
   const openPopover = (target: Exclude<Popover, null>) => {
     setPopover((current) => current === target ? null : target);
-    // Settings, screenshots and bookmark controls are rendered by this React
-    // window. Close any legacy BrowserWindow panel before showing the popover.
+    // WebContentsView sits above the app renderer, so native popovers must not
+    // compete with it. Settings has its own native panel; this closes it before
+    // opening the in-renderer bookmarks and screenshot popovers.
     void invoke('close_panel').catch(() => undefined);
     if (target === 'bookmarks') void refreshBookmarks(bookmarkSearch).catch((error) => setNotice(String(error)));
-    if (target === 'settings') void Promise.all([refreshEngines(), refreshPasswords(), refreshDownloads()]).catch((error) => setNotice(String(error)));
+  };
+
+  const openSettingsPanel = () => {
+    setPopover(null);
+    const rect = settingsButtonRef.current?.getBoundingClientRect();
+    void invoke('open_panel', {
+      mode: 'settings',
+      anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 80, width: 32 },
+    }).catch((error) => setNotice(String(error)));
   };
 
   const openBookmarksPage = () => {
@@ -567,7 +570,7 @@ function App() {
     });
     setSettings(next);
     setSettingsLoaded(true);
-    if (setupDefaultBrowser) setDefaultBrowserStatus(await invoke<boolean>('set_default_browser'));
+    if (setupDefaultBrowser) await invoke<boolean>('set_default_browser');
   });
 
   const filteredPageBookmarks = bookmarks.filter((item) =>
@@ -605,10 +608,6 @@ function App() {
       setSettings(next);
     });
   };
-
-  const makeDefaultBrowser = () => void run(async () => {
-    setDefaultBrowserStatus(await invoke<boolean>('set_default_browser'));
-  });
 
   const copyActiveAddress = () => void run(async () => {
     if (!activeTab || !/^https?:\/\//i.test(activeTab.url)) return;
@@ -768,7 +767,7 @@ function App() {
           <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
             <Icon name="bookmark" />
           </button>
-          <button className={`icon-button ${popover === 'settings' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} aria-expanded={popover === 'settings'} onClick={() => openPopover('settings')}>
+          <button ref={settingsButtonRef} className="icon-button" type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} onClick={openSettingsPanel}>
             <img className="brand-mark" src={logo} alt="Bagin" />
           </button>
         </div>
@@ -776,7 +775,7 @@ function App() {
         </div>
 
         {popover && (
-          <div className={`popover ${popover === 'bookmarks' ? 'bookmarks-popover' : popover === 'screenshots' ? 'screenshot-popover' : 'settings-popover'}`} ref={popoverRef} data-no-drag>
+          <div className={`popover ${popover === 'bookmarks' ? 'bookmarks-popover' : 'screenshot-popover'}`} ref={popoverRef} data-no-drag>
             {popover === 'bookmarks' ? (
               <section aria-label={tr(settings.language, 'bookmarks')}>
                 <div className="popover-heading">
@@ -812,87 +811,7 @@ function App() {
                   <button className="subtle-button" type="button" onClick={() => takeScreenshot('screen')}>{tr(settings.language, 'screenshotScreen')}</button>
                 </div>
               </section>
-            ) : (
-              <section aria-label={tr(settings.language, 'settings')}>
-                <div className="popover-heading"><div><strong>{tr(settings.language, 'privacy')}</strong><span>{tr(settings.language, 'settingsLocal')}</span></div><Icon name="shield" className="heading-icon" /></div>
-                <div className="settings-quick-actions">
-                  <button className="subtle-button" type="button" onClick={openHistory}><Icon name="history" />{tr(settings.language, 'historyView')}</button>
-                  <button className="subtle-button" type="button" onClick={() => setDownloadsExpanded((expanded) => !expanded)} aria-expanded={downloadsExpanded}><Icon name="download" />{tr(settings.language, 'downloads')}</button>
-                  <button className="subtle-button" type="button" disabled={!activeId} onClick={() => { printPage(); setPopover(null); }}><Icon name="print" />{tr(settings.language, 'printPage')}</button>
-                  <button className="subtle-button" type="button" onClick={() => { openNewWindow(); setPopover(null); }}><Icon name="window" />{tr(settings.language, 'newWindow')}</button>
-                </div>
-                {downloadsExpanded && <div className="settings-downloads">
-                  <div className="popover-heading"><div><strong>{tr(settings.language, 'downloadTitle')}</strong><span>{downloads.length}</span></div><button className="subtle-button" type="button" onClick={clearFinishedDownloads}>{tr(settings.language, 'clearFinished')}</button></div>
-                  <div className="download-list">
-                    {downloads.length ? downloads.map((item) => <div className="download-row" key={item.id} title={item.path}>
-                      <span className="download-file">{item.fileName}</span>
-                      <small>{item.status === 'downloading' ? tr(settings.language, 'downloading') : item.status === 'completed' ? tr(settings.language, 'completed') : tr(settings.language, 'failed')}</small>
-                    </div>) : <p className="empty-state">{tr(settings.language, 'noDownloads')}</p>}
-                  </div>
-                </div>}
-                <label className="setting-row">
-                  <span><strong>{tr(settings.language, 'clearClose')}</strong><small>{tr(settings.language, 'clearCloseHint')}</small></span>
-                  <input type="checkbox" checked={settings.clearDataOnClose} onChange={(event) => updateSetting('clearDataOnClose', event.target.checked)} />
-                </label>
-                <div className="startup-setting">
-                  <div className="startup-heading"><strong>{tr(settings.language, 'startupMode')}</strong><small>{tr(settings.language, 'restoreLastTabsHint')}</small></div>
-                  <div className="startup-options">
-                    <label><input type="radio" name="startup-mode" checked={!settings.restoreLastTabs} onChange={() => updateSetting('restoreLastTabs', false)} /><span>{tr(settings.language, 'startWithLauncher')}</span></label>
-                    <label><input type="radio" name="startup-mode" checked={settings.restoreLastTabs} onChange={() => updateSetting('restoreLastTabs', true)} /><span>{tr(settings.language, 'restoreLastTabs')}</span></label>
-                  </div>
-                </div>
-                <label className="setting-row">
-                  <span><strong>{tr(settings.language, 'pauseRecording')}</strong><small>{tr(settings.language, 'pauseRecordingHint')}</small></span>
-                  <input type="checkbox" checked={settings.recordingPaused} onChange={toggleRecordingPause} />
-                </label>
-                <label className="setting-row">
-                  <span><strong>{tr(settings.language, 'adBlock')}</strong><small>{tr(settings.language, 'adBlockHint')}</small></span>
-                  <input type="checkbox" checked={settings.adBlockEnabled} onChange={(event) => updateSetting('adBlockEnabled', event.target.checked)} />
-                </label>
-                <div className="default-browser-row">
-                  <span><strong>{tr(settings.language, 'defaultBrowserChoice')}</strong><small>{tr(settings.language, 'defaultBrowserHint')}</small></span>
-                  {defaultBrowserStatus
-                    ? <small className="default-browser-status">{tr(settings.language, 'defaultBrowserReady')}</small>
-                    : <button className="subtle-button" type="button" onClick={makeDefaultBrowser}>{tr(settings.language, 'makeDefaultBrowser')}</button>}
-                </div>
-                <label className="engine-row">
-                  <span><strong>{tr(settings.language, 'searchEngine')}</strong><small>{tr(settings.language, 'searchEngineHint')}</small></span>
-                  <select value={settings.searchEngine} onChange={(event) => updateSetting('searchEngine', event.target.value)}>
-                    {engines.map((engine) => <option key={engine.id} value={engine.id}>{engine.name}</option>)}
-                  </select>
-                </label>
-                <label className="engine-row"><span><strong>{tr(settings.language, 'language')}</strong></span>
-                  <select value={settings.language} onChange={(event) => updateSetting('language', event.target.value as Settings['language'])}><option value="tr">Türkçe</option><option value="en">English</option></select>
-                </label>
-                <div className="engine-editor">
-                  <strong>{tr(settings.language, 'customEngine')}</strong>
-                  <div className="engine-inputs">
-                    <input value={engineName} onChange={(event) => setEngineName(event.target.value)} placeholder={tr(settings.language, 'engineName')} />
-                    <input value={engineTemplate} onChange={(event) => setEngineTemplate(event.target.value)} aria-label={tr(settings.language, 'engineTemplate')} placeholder={tr(settings.language, 'engineTemplate')} />
-                    <button className="subtle-button" type="button" onClick={addSearchEngine} disabled={!engineName.trim()}>{tr(settings.language, 'add')}</button>
-                  </div>
-                  <div className="custom-engines">{engines.filter((engine) => !engine.builtIn).map((engine) => <span key={engine.id}>{engine.name}<button type="button" aria-label={`${tr(settings.language, 'remove')} ${engine.name}`} onClick={() => removeSearchEngine(engine.id)}>×</button></span>)}</div>
-                </div>
-                <div className="password-import">
-                  <div><strong>{tr(settings.language, 'savedPasswords')} ({passwords.length})</strong><small>{tr(settings.language, 'passwordLocal')}</small></div>
-                  <input ref={passwordImportRef} className="file-input" type="file" accept=".csv,text/csv" onChange={importPasswords} />
-                  <button className="subtle-button" type="button" onClick={() => passwordImportRef.current?.click()}>{tr(settings.language, 'importPasswords')}</button>
-                  <div className="password-list">{passwords.length ? passwords.map((entry) => <div className="password-row" key={entry.id}>
-                    <span><strong>{entry.name}</strong><small>{entry.username} · {entry.url}</small></span>
-                    <button className="subtle-button" type="button" onClick={() => fillPassword(entry.id)}>{tr(settings.language, 'fillPassword')}</button>
-                    <button className="subtle-button" type="button" onClick={() => revealPassword(entry.id)}>{visiblePassword?.id === entry.id ? tr(settings.language, 'hide') : tr(settings.language, 'reveal')}</button>
-                    {visiblePassword?.id === entry.id && <input className="revealed-secret" readOnly value={visiblePassword.value} aria-label={entry.name} />}
-                  </div>) : <p className="empty-state">{tr(settings.language, 'noPasswords')}</p>}</div>
-                </div>
-                <div className="about-actions">
-                  <button className="subtle-button" type="button" onClick={openAbout}>{tr(settings.language, 'about')}</button>
-                </div>
-                <div className="popover-footer">
-                  <span>{tr(settings.language, 'clearLocal')}</span>
-                  <button className="danger-button" type="button" onClick={clearAll}><Icon name="trash" /> {tr(settings.language, 'clearAll')}</button>
-                </div>
-              </section>
-            )}
+            ) : null}
           </div>
         )}
       </header>

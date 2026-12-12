@@ -1211,7 +1211,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
       'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab',
-      'open_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
+      'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
@@ -1231,6 +1231,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'select_import_file', 'list_passwords',
       'import_passwords', 'get_password', 'fill_password', 'delete_password', 'list_downloads', 'open_download', 'reveal_download',
       'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
+      'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
       'set_recording_paused',
       'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel',
     ]),
