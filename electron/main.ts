@@ -12,7 +12,7 @@ const here = __dirname;
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
-  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'download-toast.html', 'about.html', 'support.html', 'certificate.html']
+  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html']
     .map((file) => path.resolve(here, `../electron/${file}`)),
 ]);
 const TOOLBAR_HEIGHT = 86;
@@ -41,10 +41,6 @@ let mainWindow: BrowserWindow | null = null;
 let historyWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
 let addressSuggestionsWindow: BrowserWindow | null = null;
-let downloadToastWindow: BrowserWindow | null = null;
-type DownloadToastPayload = { id: number; fileName: string; path: string; received: number; total: number; state: 'downloading' | 'completed' | 'failed'; language: 'tr' | 'en' };
-let latestDownloadToast: DownloadToastPayload | null = null;
-const dismissedDownloadNotifications = new Set<number>();
 let certificateWindow: BrowserWindow | null = null;
 let visibleAddressSuggestions: { title: string; url: string; source: 'bookmark' | 'history' }[] = [];
 let panelDialogOpen = false;
@@ -168,10 +164,13 @@ function resolveInput(input: string): string {
     const base = (template ?? 'https://duckduckgo.com/?q={query}').split('{query}')[0];
     return new URL(base).toString();
   }
-  if (value.includes(' ') || !value.includes('.')) return database.searchUrl(value);
-  const url = isWebUrl(value.startsWith('http://') || value.startsWith('https://') ? value : `https://${value}`);
-  if (!url) throw new Error('Yalnızca HTTP ve HTTPS adresleri desteklenir.');
-  return url.toString();
+  if (value.includes(' ')) return database.searchUrl(value);
+  const explicitWebUrl = /^https?:\/\//i.test(value);
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(value) && !explicitWebUrl) return database.searchUrl(value);
+  const url = isWebUrl(explicitWebUrl ? value : `https://${value}`);
+  if (!url || url.username || url.password) return database.searchUrl(value);
+  const looksLikeHost = url.hostname === 'localhost' || url.hostname.includes('.') || url.hostname.includes(':');
+  return looksLikeHost ? url.toString() : database.searchUrl(value);
 }
 
 function emit(channel: string, payload: unknown) {
@@ -179,7 +178,6 @@ function emit(channel: string, payload: unknown) {
   if (historyWindow && !historyWindow.isDestroyed()) historyWindow.webContents.send(`bagini:event:${channel}`, payload);
   if (panelWindow && !panelWindow.isDestroyed()) panelWindow.webContents.send(`bagini:event:${channel}`, payload);
   if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed()) addressSuggestionsWindow.webContents.send(`bagini:event:${channel}`, payload);
-  if (downloadToastWindow && !downloadToastWindow.isDestroyed()) downloadToastWindow.webContents.send(`bagini:event:${channel}`, payload);
   for (const browser of auxiliaryBrowsers.values()) {
     if (!browser.window.isDestroyed()) browser.window.webContents.send(`bagini:event:${channel}`, payload);
   }
@@ -353,6 +351,40 @@ function layoutTabs() {
   active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible);
 }
 
+function requestAddressBarFocus(select = true) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.focus();
+  mainWindow.webContents.focus();
+  mainWindow.webContents.send('bagini:event:focus-address-bar', { select });
+}
+
+function persistOpenTabs() {
+  if (!database) return;
+  if (!database.settings().restoreLastTabs) {
+    database.clearSavedTabs();
+    return;
+  }
+  const visibleTabs = [...tabs.values()].filter(({ info }) => info.url === 'bagini://newtab' || Boolean(isWebUrl(info.url)));
+  const activeIndex = visibleTabs.findIndex(({ info }) => info.id === activeTabId);
+  database.saveOpenTabs(visibleTabs.map(({ info }, index) => ({ url: info.url, active: index === activeIndex })));
+}
+
+function restoreStartupTabs() {
+  if (!database.settings().restoreLastTabs) {
+    database.clearSavedTabs();
+    createTab('bagini://newtab');
+    return;
+  }
+  const saved = database.savedTabs();
+  if (!saved.length) {
+    createTab('bagini://newtab');
+    return;
+  }
+  const restored = saved.map((item) => createTab(item.url));
+  const activeIndex = saved.findIndex((item) => item.active);
+  if (activeIndex >= 0 && restored[activeIndex]) activateTab(restored[activeIndex].id);
+}
+
 function showScreenshotPreview(image: string) {
   // Hide the native WebContentsView before notifying React. Native web contents
   // are composited above renderer DOM and can otherwise cover the preview UI.
@@ -410,9 +442,29 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'passwords' | 'screenshots' 
   const opened = panelWindow;
   opened.on('closed', () => { if (panelWindow === opened) panelWindow = null; });
   opened.on('closed', () => emit('panel-closed', null));
-  opened.on('blur', () => { setTimeout(() => { if (!panelDialogOpen && panelWindow === opened && !opened.isDestroyed() && !opened.webContents.isLoading()) opened.close(); }, 180); });
+  opened.on('blur', () => {
+    // Keep the downloads panel open after transfers finish and when focus returns
+    // to the page. The user closes it with its close button or Escape.
+    if (mode === 'downloads') return;
+    setTimeout(() => { if (!panelDialogOpen && panelWindow === opened && !opened.isDestroyed() && !opened.webContents.isLoading()) opened.close(); }, 180);
+  });
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, language: browserLanguage() } }).then(() => opened.show()).catch(() => opened.close());
+}
+
+function ensureDownloadsPanel() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (panelWindow && !panelWindow.isDestroyed()) {
+    try {
+      if (new URL(panelWindow.webContents.getURL()).searchParams.get('mode') === 'downloads') {
+        panelWindow.show();
+        panelWindow.focus();
+        return;
+      }
+    } catch { /* panel is still loading */ }
+  }
+  const { width } = mainWindow.getContentBounds();
+  openPanel('downloads', { left: Math.max(0, width - 32), bottom: TOOLBAR_HEIGHT, width: 24 });
 }
 
 async function fillPasswordIntoActiveTab(passwordId: number): Promise<boolean> {
@@ -701,6 +753,7 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
   const view = new WebContentsView({
     webPreferences: {
       session: getBrowserSession(),
+      ...(isNewTabPage ? { preload: path.join(here, 'preload-newtab.cjs') } : {}),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -731,7 +784,15 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
 
   contents.on('context-menu', (_event, params) => showPageContextMenu(contents, id, url, params));
   contents.on('before-input-event', (event, inputEvent) => {
-    if ((inputEvent.control || inputEvent.meta) && inputEvent.key.toLowerCase() === 'h') {
+    const key = inputEvent.key.toLowerCase();
+    if ((inputEvent.control || inputEvent.meta) && key === 't') {
+      event.preventDefault();
+      createTab('bagini://newtab');
+      requestAddressBarFocus(false);
+    } else if (((inputEvent.control || inputEvent.meta) && key === 'l') || (inputEvent.alt && key === 'd')) {
+      event.preventDefault();
+      requestAddressBarFocus(true);
+    } else if ((inputEvent.control || inputEvent.meta) && key === 'h') {
       event.preventDefault();
       emit('open-history', null);
     } else if ((inputEvent.control || inputEvent.meta) && inputEvent.key.toLowerCase() === 'p') {
@@ -813,7 +874,13 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
     guardAuthPopup(popup, contents);
   });
   contents.on('will-navigate', (event, target) => {
-    if (isNewTabPage && target.startsWith('file://')) return;
+    if (isNewTabPage && target.startsWith('file://')) {
+      try {
+        if (path.resolve(fileURLToPath(new URL(target))) === path.resolve(here, '../electron/newtab.html')) return;
+      } catch { /* reject malformed file navigation */ }
+      event.preventDefault();
+      return;
+    }
     if (options.viewSource && target.startsWith('view-source:https://')) return;
     if (!isWebUrl(target)) event.preventDefault();
   });
@@ -875,7 +942,7 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
         language: browserLanguage(),
       } })
       : isNewTabPage
-        ? contents.loadFile(path.join(here, '../electron/newtab.html'))
+        ? contents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage() } })
         : contents.loadURL(loadUrl);
   void load.catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
   emitTabs();
@@ -946,40 +1013,6 @@ function inspectTlsCertificate(value: string): Promise<Record<string, unknown>> 
 function closeAddressSuggestions() {
   visibleAddressSuggestions = [];
   if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed()) addressSuggestionsWindow.close();
-}
-
-function showDownloadToast(payload: DownloadToastPayload) {
-  if (dismissedDownloadNotifications.has(payload.id)) return;
-  latestDownloadToast = payload;
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const owner = mainWindow.getBounds();
-  const display = screen.getDisplayMatching(owner);
-  const width = Math.min(360, display.workArea.width - 16);
-  const x = Math.max(display.workArea.x + 8, Math.min(owner.x + owner.width - width - 12, display.workArea.x + display.workArea.width - width - 8));
-  const y = Math.min(owner.y + TOOLBAR_HEIGHT + 6, display.workArea.y + display.workArea.height - 150);
-  if (downloadToastWindow && !downloadToastWindow.isDestroyed()) {
-    downloadToastWindow.setBounds({ x, y, width, height: 142 });
-    if (!downloadToastWindow.webContents.isLoading()) downloadToastWindow.webContents.send('bagini:event:download-progress', latestDownloadToast);
-    downloadToastWindow.showInactive();
-    return;
-  }
-  const opened = new BrowserWindow({
-    x, y, width, height: 142, parent: mainWindow, frame: false, resizable: false, movable: false,
-    show: false, skipTaskbar: true, autoHideMenuBar: true, alwaysOnTop: true, backgroundColor: '#20232a',
-    webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
-  });
-  downloadToastWindow = opened;
-  opened.setAlwaysOnTop(true, 'floating');
-  opened.on('closed', () => { if (downloadToastWindow === opened) downloadToastWindow = null; });
-  opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  opened.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
-  opened.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
-  void opened.loadFile(path.join(here, '../electron/download-toast.html')).then(() => {
-    if (!opened.isDestroyed()) {
-      if (latestDownloadToast) opened.webContents.send('bagini:event:download-progress', latestDownloadToast);
-      opened.showInactive();
-    }
-  }).catch(() => opened.close());
 }
 
 function showAddressSuggestions(items: { title: string; url: string; source: 'bookmark' | 'history' }[], anchor: { left: number; bottom: number; width: number }, selected = -1) {
@@ -1055,16 +1088,16 @@ async function showCertificateWindow(value: string) {
 }
 
 function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
+  const launcherTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://newtab' && tab.view.webContents === event.sender);
   const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => browser.window.webContents === event.sender);
   const suggestions = addressSuggestionsWindow?.webContents === event.sender;
-  const downloadToast = downloadToastWindow?.webContents === event.sender;
   const senderKind = event.sender === mainWindow?.webContents ? 'main'
     : event.sender === historyWindow?.webContents ? 'history'
       : event.sender === selectionWindow?.webContents ? 'selection'
         : event.sender === panelWindow?.webContents ? 'panel'
           : auxiliary ? 'auxiliary'
             : suggestions ? 'suggestions'
-              : downloadToast ? 'downloadToast' : null;
+              : launcherTab ? 'launcher' : null;
   if (!senderKind || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
     throw new Error('IPC çağrısı uygulamanın tanınan ana penceresinden gelmelidir.');
   }
@@ -1072,18 +1105,26 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const frameUrl = new URL(event.senderFrame.url);
   const trustedFrame = isTrustedAppUiUrl(frameUrl.toString());
   if (!trustedFrame) throw new Error('IPC yalnızca imzalı yerel uygulama arayüzünden kullanılabilir.');
+  if (senderKind === 'launcher') {
+    const expectedLauncher = path.resolve(here, '../electron/newtab.html');
+    let launcherPath = '';
+    try { launcherPath = path.resolve(fileURLToPath(frameUrl)); } catch { /* invalid launcher frame */ }
+    if (launcherPath !== expectedLauncher || event.sender.getURL() !== frameUrl.toString()) {
+      throw new Error('Başlatıcı kısayollarına yalnızca yerel başlatıcı sayfasından erişilebilir.');
+    }
+  }
 
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
       'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab',
       'open_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
-      'print_tab', 'open_new_window', 'open_default_browser_settings', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
+      'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
       'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'list_bookmark_folders',
       'add_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download',
-      'dismiss_download_notification', 'move_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
+      'move_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
       'import_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_passwords', 'import_passwords', 'get_password', 'fill_password',
       'delete_password', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_session',
     ]),
@@ -1099,9 +1140,39 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     ]),
     auxiliary: new Set(['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload']),
     suggestions: new Set(['choose_address_suggestion', 'dismiss_address_suggestions']),
-    downloadToast: new Set(['reveal_download', 'dismiss_download_notification']),
+    launcher: new Set(['list_launcher_shortcuts', 'add_launcher_shortcut', 'remove_launcher_shortcut']),
   };
   if (!capabilities[senderKind].has(command)) throw new Error('Bu pencere bu uygulama komutuna yetkili değil.');
+}
+
+async function isDefaultBrowser(): Promise<boolean> {
+  if (process.platform === 'linux') {
+    try {
+      const [browser, httpHandler, httpsHandler] = await Promise.all([
+        execFileAsync('xdg-settings', ['get', 'default-web-browser']),
+        execFileAsync('xdg-mime', ['query', 'default', 'x-scheme-handler/http']),
+        execFileAsync('xdg-mime', ['query', 'default', 'x-scheme-handler/https']),
+      ]);
+      return [browser.stdout, httpHandler.stdout, httpsHandler.stdout].every((value) => value.trim() === 'bagin.desktop');
+    } catch { return false; }
+  }
+  return app.isDefaultProtocolClient('http') && app.isDefaultProtocolClient('https');
+}
+
+async function setDefaultBrowser(): Promise<boolean> {
+  app.setAsDefaultProtocolClient('http');
+  app.setAsDefaultProtocolClient('https');
+  if (process.platform === 'linux') {
+    await execFileAsync('xdg-settings', ['set', 'default-web-browser', 'bagin.desktop']);
+    await execFileAsync('xdg-mime', ['default', 'bagin.desktop', 'x-scheme-handler/http']);
+    await execFileAsync('xdg-mime', ['default', 'bagin.desktop', 'x-scheme-handler/https']);
+    await execFileAsync('xdg-mime', ['default', 'bagin.desktop', 'text/html']);
+  } else if (process.platform === 'win32') {
+    await shell.openExternal('ms-settings:defaultapps');
+  } else {
+    await shell.openExternal('x-apple.systempreferences:com.apple.preference.general');
+  }
+  return isDefaultBrowser();
 }
 
 function openHistoryWindow() {
@@ -1202,18 +1273,12 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const input = String(args.input ?? 'bagini://newtab');
       return createAuxiliaryWindow(resolveInput(input === 'bagini://newtab' ? '' : input))?.id ?? null;
     }
-    case 'open_default_browser_settings': {
-      if (process.platform === 'linux') {
-        await execFileAsync('xdg-settings', ['set', 'default-web-browser', 'bagin.desktop']);
-        await execFileAsync('xdg-mime', ['default', 'bagin.desktop', 'x-scheme-handler/http']);
-        await execFileAsync('xdg-mime', ['default', 'bagin.desktop', 'x-scheme-handler/https']);
-        await execFileAsync('xdg-mime', ['default', 'bagin.desktop', 'text/html']);
-        return;
-      }
-      if (process.platform === 'win32') { await shell.openExternal('ms-settings:defaultapps'); return; }
-      await shell.openExternal('x-apple.systempreferences:com.apple.preference.general');
-      return;
-    }
+    case 'open_default_browser_settings': return setDefaultBrowser();
+    case 'is_default_browser': return isDefaultBrowser();
+    case 'set_default_browser': return setDefaultBrowser();
+    case 'list_launcher_shortcuts': return database.launcherShortcuts();
+    case 'add_launcher_shortcut': return database.addLauncherShortcut(String(args.title ?? ''), String(args.url ?? ''));
+    case 'remove_launcher_shortcut': return database.removeLauncherShortcut(Number(args.id));
     case 'aux_state': {
       const browser = [...auxiliaryBrowsers.values()].find((item) => item.window.webContents === event.sender);
       if (!browser) return null;
@@ -1370,11 +1435,6 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (item) shell.showItemInFolder(item.path);
       return;
     }
-    case 'dismiss_download_notification': {
-      if (latestDownloadToast) dismissedDownloadNotifications.add(latestDownloadToast.id);
-      downloadToastWindow?.close();
-      return;
-    }
     case 'move_bookmark': database.moveBookmark(Number(args.id), args.folder == null ? null : String(args.folder)); return;
     case 'add_active_bookmark': {
       const active = activeTabId ? tabs.get(activeTabId)?.info : undefined;
@@ -1458,6 +1518,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'close_session': {
       for (const id of [...tabs.keys()]) closeTab(id);
+      database.clearSavedTabs();
       if (database.settings().clearDataOnClose) {
         await getBrowserSession().clearStorageData();
         await getBrowserSession().clearCache();
@@ -1525,6 +1586,7 @@ function createMainWindow() {
     if (direction === 'left' && contents?.canGoForward()) contents.goForward();
   });
   mainWindow.on('close', (event) => {
+    persistOpenTabs();
     if (clearingForWindowClose || !database.settings().clearDataOnClose) return;
     event.preventDefault();
     const activeSession = getBrowserSession();
@@ -1542,7 +1604,6 @@ function createMainWindow() {
   });
   if (!app.isPackaged) void mainWindow.loadURL('http://127.0.0.1:1420');
   else void mainWindow.loadFile(path.join(here, '../dist/index.html'));
-  if (tabs.size === 0) createTab('bagini://newtab');
 }
 
 app.whenReady().then(() => {
@@ -1590,20 +1651,24 @@ app.whenReady().then(() => {
     if (contents) pendingDownloadPaths.delete(contents.id);
     item.setSavePath(target);
     const downloadId = database.insertDownload(item.getURL(), target, fileName);
-    const sendProgress = (state: 'downloading' | 'completed' | 'failed') => showDownloadToast({
-      id: downloadId, fileName, path: target,
-      received: item.getReceivedBytes(), total: item.getTotalBytes(), state, language: browserLanguage(),
-    });
-    item.on('updated', () => sendProgress('downloading'));
+    ensureDownloadsPanel();
+    let lastProgressUpdate = 0;
+    const updateProgress = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastProgressUpdate < 250) return;
+      lastProgressUpdate = now;
+      database.updateDownloadProgress(downloadId, item.getReceivedBytes(), item.getTotalBytes());
+      emit('downloads-changed', database.downloads());
+    };
+    item.on('updated', () => updateProgress());
     item.once('done', (_downloadEvent, state) => {
       database.finishDownload(target, state === 'completed');
-      sendProgress(state === 'completed' ? 'completed' : 'failed');
-      emit('downloads-changed', database.downloads());
+      updateProgress(true);
     });
-    sendProgress('downloading');
-    emit('downloads-changed', database.downloads());
+    updateProgress(true);
   });
   createMainWindow();
+  restoreStartupTabs();
   if (database.settings().checkUpdatesOnStartup) setTimeout(() => {
     if (app.isPackaged) void autoUpdater.checkForUpdates().catch((error) => emit('update-status', { state: 'error', message: String(error) }));
   }, 4500);
@@ -1612,10 +1677,15 @@ app.whenReady().then(() => {
     pendingExternalUrl = null;
     setTimeout(() => openExternalUrl(target), 1200);
   }
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length !== 0) return;
+    createMainWindow();
+    restoreStartupTabs();
+  });
 });
 
 app.on('before-quit', (event) => {
+  if (tabs.size > 0) persistOpenTabs();
   if (quitting) return;
   quitting = true;
   const shouldClear = database?.settings().clearDataOnClose ?? true;

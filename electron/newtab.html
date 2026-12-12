@@ -2,15 +2,60 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: https:; style-src 'unsafe-inline'; script-src 'self' file:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Yeni sekme — Bagin</title>
+  <title>Başlatıcı — Bagin</title>
   <style>
     * { box-sizing: border-box; }
-    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
-    body { background: #18232b url('./newtab-background.jpg') center center / cover no-repeat; }
-    .credit { position: fixed; right: 16px; bottom: 12px; padding: 6px 9px; border: 1px solid #ffffff3b; border-radius: 6px; background: #10182077; color: #fff; font: 11px system-ui, sans-serif; text-shadow: 0 1px 3px #000; }
+    html, body { width: 100%; min-height: 100%; margin: 0; }
+    body { min-height: 100vh; overflow: auto; color: #fff; background: #10151b url('./newtab-background.jpg') center / cover fixed no-repeat; font: 15px system-ui, sans-serif; }
+    body::before { content: ''; position: fixed; inset: -10px; z-index: 0; pointer-events: none; background: linear-gradient(130deg, #080b10b8, #090c11a6 55%, #090d12c7), url('./newtab-background.jpg') center / cover no-repeat; filter: blur(5px); transform: scale(1.02); }
+    .launcher { position: relative; z-index: 1; width: min(100% - 40px, 940px); margin: clamp(48px, 12vh, 120px) auto 56px; padding: clamp(24px, 5vw, 48px); border: 1px solid #ffffff29; border-radius: 22px; background: #11171dc9; box-shadow: 0 24px 80px #0007; backdrop-filter: blur(16px); }
+    header { margin-bottom: 30px; }
+    h1 { margin: 0; font-size: clamp(30px, 5vw, 44px); letter-spacing: -.04em; }
+    header p { margin: 8px 0 0; color: #c2cbd5; }
+    .shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 12px; }
+    .shortcut { position: relative; min-width: 0; }
+    .shortcut-link, .add-shortcut { min-height: 86px; width: 100%; display: flex; align-items: center; gap: 13px; padding: 15px; border: 1px solid #ffffff24; border-radius: 14px; color: #fff; text-align: left; text-decoration: none; background: #ffffff0b; transition: background .15s, border-color .15s, transform .15s; }
+    .shortcut-link:hover, .add-shortcut:hover { background: #ffffff17; border-color: #79d4d0a6; transform: translateY(-1px); }
+    .favicon, .favicon-fallback { width: 36px; height: 36px; flex: 0 0 36px; border-radius: 10px; background: #ffffff17; object-fit: contain; padding: 5px; }
+    .favicon-fallback { display: grid; place-items: center; color: #8be0db; font-weight: 700; }
+    .site-info { min-width: 0; display: grid; gap: 4px; }
+    .site-title { overflow: hidden; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+    .site-url { overflow: hidden; color: #aab6c2; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+    .remove-shortcut { position: absolute; z-index: 2; top: 6px; right: 6px; width: 26px; height: 26px; display: grid; place-items: center; border: 1px solid #ffffff30; border-radius: 50%; color: #fff; background: #090c11d9; font: inherit; opacity: .64; cursor: pointer; }
+    .remove-shortcut:hover, .remove-shortcut:focus-visible { opacity: 1; background: #9b3d43; }
+    .add-shortcut { justify-content: center; border-style: dashed; color: #dbe8ec; cursor: pointer; font: inherit; }
+    .add-shortcut span { font-size: 26px; color: #83d9d4; }
+    dialog { width: min(420px, calc(100% - 32px)); padding: 24px; border: 1px solid #ffffff2d; border-radius: 18px; color: #fff; background: #1c242d; box-shadow: 0 24px 90px #000b; }
+    dialog::backdrop { background: #05070bbd; backdrop-filter: blur(5px); }
+    dialog h2 { margin: 0 0 20px; }
+    .field { display: grid; gap: 7px; margin: 14px 0; color: #d6e0e6; font-size: 13px; }
+    .field input { height: 42px; padding: 0 12px; border: 1px solid #ffffff30; border-radius: 9px; outline: none; color: #fff; background: #0d1218; font: inherit; }
+    .field input:focus { border-color: #72d6d1; box-shadow: 0 0 0 2px #72d6d133; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 22px; }
+    .dialog-actions button { min-height: 38px; padding: 0 14px; border: 1px solid #ffffff30; border-radius: 9px; color: #fff; background: #ffffff0d; font: inherit; cursor: pointer; }
+    .dialog-actions .save { border-color: transparent; color: #082324; background: #7bd7d1; font-weight: 700; }
+    .status { min-height: 20px; margin-top: 12px; color: #ffb8b8; font-size: 13px; }
+    .credit { position: fixed; z-index: 1; right: 16px; bottom: 12px; padding: 6px 9px; border: 1px solid #ffffff30; border-radius: 7px; color: #fff; background: #10182099; font-size: 11px; text-shadow: 0 1px 3px #000; backdrop-filter: blur(8px); }
+    @media (max-width: 520px) { .launcher { width: calc(100% - 24px); margin: 24px auto 48px; padding: 20px; border-radius: 17px; } .shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .shortcut-link, .add-shortcut { min-height: 78px; gap: 9px; padding: 11px; } .favicon, .favicon-fallback { width: 30px; height: 30px; flex-basis: 30px; } }
   </style>
 </head>
-<body><div class="credit">Fotoğraf: Stéphane Christiaens · Pexels</div></body>
+<body>
+  <main class="launcher">
+    <header><h1>Bagin</h1><p id="launcher-subtitle">Sık kullandığınız siteler</p></header>
+    <section id="shortcuts" class="shortcuts" aria-label="Site kısayolları"></section>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+  </main>
+  <dialog id="add-dialog">
+    <form id="add-form">
+      <h2 id="dialog-title">Kart ekle</h2>
+      <label class="field"><span id="title-label">Başlık</span><input id="shortcut-title" maxlength="60" required autocomplete="off" /></label>
+      <label class="field">URL<input id="shortcut-url" maxlength="2048" required inputmode="url" placeholder="ornek.com" autocomplete="url" /></label>
+      <div class="dialog-actions"><button type="button" id="cancel-add">Vazgeç</button><button class="save" id="submit-add" type="submit">Ekle</button></div>
+    </form>
+  </dialog>
+  <div class="credit">Fotoğraf: Stéphane Christiaens · Pexels</div>
+  <script src="./newtab.js"></script>
+</body>
 </html>

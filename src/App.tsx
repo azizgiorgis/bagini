@@ -10,6 +10,7 @@ type Settings = {
   clearDataOnClose: boolean;
   adBlockEnabled: boolean;
   checkUpdatesOnStartup: boolean;
+  restoreLastTabs: boolean;
   setupComplete: boolean;
   language: 'tr' | 'en';
 };
@@ -29,6 +30,7 @@ const defaults: Settings = {
   clearDataOnClose: true,
   adBlockEnabled: true,
   checkUpdatesOnStartup: false,
+  restoreLastTabs: false,
   setupComplete: false,
   language: 'tr',
 };
@@ -46,7 +48,7 @@ const translations = {
     clearLocal: 'Yerel verileri ve yer imlerini sil', clearAll: 'Tüm Verileri Temizle', customEngine: 'Arama motoru ekle', engineName: 'Ad', engineTemplate: 'HTTPS adresi ({query})', add: 'Ekle', remove: 'Sil',
     importPasswords: 'Parola CSV içe aktar', savedPasswords: 'Kayıtlı parolalar', noPasswords: 'Henüz parola aktarılmadı.', reveal: 'Göster', hide: 'Gizle', fillPassword: 'Etkin sayfada doldur', passwordFilled: 'Parola etkin sayfaya dolduruldu.', passwordNotFilled: 'Etkin sayfada uygun parola alanı bulunamadı.', passwordLocal: 'Parolalar işletim sistemi kasasında saklanır.',
     downloadTitle: 'İndirilenler', clearFinished: 'Tamamlananları temizle', downloading: 'İndiriliyor', completed: 'Tamamlandı', failed: 'Başarısız', noDownloads: 'Henüz indirme yok.',
-    welcome: 'Bir adres yazın veya arayın.', focusAddress: 'Adres çubuğuna git', saved: 'Yer imi kaydedildi', importedBookmarks: 'yer imi içe aktarıldı', importedPasswords: 'parola güvenli kasaya aktarıldı', downloadEmpty: 'İndirilenler temizlendi',
+    welcome: 'Bir adres yazın veya arayın.', focusAddress: 'Adres çubuğuna git', saved: 'Yer imi kaydedildi', importedBookmarks: 'yer imi içe aktarıldı', importedPasswords: 'parola güvenli kasaya aktarıldı', downloadEmpty: 'İndirilenler temizlendi', startupMode: 'Başlangıçta açılacak sayfa', startWithLauncher: 'Başlatıcı sayfası ile başla', restoreLastTabs: 'Son sekmeler ile başla', restoreLastTabsHint: 'Açık sekmeler ve sıraları kapanışta bu cihazda saklanır', defaultBrowserReady: 'Bagin varsayılan tarayıcınız', makeDefaultBrowser: 'Varsayılan tarayıcı yap',
     bookmarkPageTitle: 'Yer imleri', allBookmarks: 'Tüm yer imleri', newFolder: 'Yeni klasör', uncategorized: 'Sınıflandırılmamış', open: 'Aç', folder: 'Klasör', removeBookmark: 'Yer imini sil', backToPage: 'Sayfaya dön', noSuggestions: 'Eşleşme bulunamadı', fromBookmark: 'Yer imi', fromHistory: 'Geçmiş', sslInfo: 'Bağlantı güvenliği', secureConnection: 'Güvenli bağlantı', certificateSubject: 'Sertifika sahibi', certificateIssuer: 'Veren kuruluş', certificateValid: 'Geçerlilik', certificateFingerprint: 'SHA-256 parmak izi', certificateNames: 'Alan adları', certificateProtocol: 'Bağlantı protokolü', certificateCipher: 'Şifreleme', certificateTrusted: 'Sertifika geçerli ve güvenilir', certificateUntrusted: 'Sertifika doğrulaması başarısız', clipboardCut: 'Kes', clipboardCopy: 'Kopyala', clipboardPaste: 'Yapıştır', selectAll: 'Tümünü seç',
     setupTitle: 'Bagin’i kişiselleştirin', setupIntro: 'Tercihleriniz yalnızca bu cihazda saklanır. İstediğiniz zaman ayarlardan değiştirebilirsiniz.', defaultBrowserChoice: 'Bagin’ı varsayılan tarayıcı yap', defaultBrowserHint: 'İşletim sisteminin varsayılan uygulama ekranı açılır; son onayı siz verirsiniz.', checkUpdatesChoice: 'Başlangıçta güncellemeleri denetle', checkUpdatesHint: 'Güncelleme denetimi yalnızca bu seçenek açıksa yapılır.', startUsing: 'Bagin’ı kullanmaya başla',
   },
@@ -62,7 +64,7 @@ const translations = {
     clearLocal: 'Clear local data and bookmarks', clearAll: 'Clear all data', customEngine: 'Add search engine', engineName: 'Name', engineTemplate: 'HTTPS URL ({query})', add: 'Add', remove: 'Remove',
     importPasswords: 'Import password CSV', savedPasswords: 'Saved passwords', noPasswords: 'No passwords imported yet.', reveal: 'Show', hide: 'Hide', fillPassword: 'Fill active page', passwordFilled: 'Password filled into the active page.', passwordNotFilled: 'No suitable password field found on the active page.', passwordLocal: 'Passwords are stored in the operating system keychain.',
     downloadTitle: 'Downloads', clearFinished: 'Clear completed', downloading: 'Downloading', completed: 'Completed', failed: 'Failed', noDownloads: 'No downloads yet.',
-    welcome: 'Enter an address or search.', focusAddress: 'Go to address bar', saved: 'Bookmark saved', importedBookmarks: 'bookmarks imported', importedPasswords: 'passwords imported into secure storage', downloadEmpty: 'Downloads cleared',
+    welcome: 'Enter an address or search.', focusAddress: 'Go to address bar', saved: 'Bookmark saved', importedBookmarks: 'bookmarks imported', importedPasswords: 'passwords imported into secure storage', downloadEmpty: 'Downloads cleared', startupMode: 'Page to open at startup', startWithLauncher: 'Start with launcher page', restoreLastTabs: 'Start with previous tabs', restoreLastTabsHint: 'Open tabs and their order are saved on this device when you close Bagin', defaultBrowserReady: 'Bagin is your default browser', makeDefaultBrowser: 'Make default browser',
     bookmarkPageTitle: 'Bookmarks', allBookmarks: 'All bookmarks', newFolder: 'New folder', uncategorized: 'Unfiled', open: 'Open', folder: 'Folder', removeBookmark: 'Remove bookmark', backToPage: 'Return to page', noSuggestions: 'No matches found', fromBookmark: 'Bookmark', fromHistory: 'History', sslInfo: 'Connection security', secureConnection: 'Secure connection', certificateSubject: 'Certificate subject', certificateIssuer: 'Issued by', certificateValid: 'Validity', certificateFingerprint: 'SHA-256 fingerprint', certificateNames: 'Names', certificateProtocol: 'Connection protocol', certificateCipher: 'Encryption', certificateTrusted: 'Certificate is valid and trusted', certificateUntrusted: 'Certificate validation failed', clipboardCut: 'Cut', clipboardCopy: 'Copy', clipboardPaste: 'Paste', selectAll: 'Select all',
     setupTitle: 'Set up Bagin', setupIntro: 'Your choices stay on this device. You can change them later in Settings.', defaultBrowserChoice: 'Make Bagin the default browser', defaultBrowserHint: 'Your operating system settings will open so you can confirm the default app.', checkUpdatesChoice: 'Check for updates on startup', checkUpdatesHint: 'Updates are checked only when this option is enabled.', startUsing: 'Start using Bagin',
   },
@@ -70,6 +72,7 @@ const translations = {
 
 type TextKey = keyof typeof translations.tr;
 const tr = (language: Settings['language'], key: TextKey) => translations[language][key];
+const addressDisplay = (value: string) => value.startsWith('bagini://') || value.startsWith('file:') ? '' : value;
 
 function parseBookmarkHtml(content: string) {
   const doc = new DOMParser().parseFromString(content, 'text/html');
@@ -133,6 +136,7 @@ function App() {
   const [url, setUrl] = useState('');
   const [settings, setSettings] = useState<Settings>(defaults);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [defaultBrowserStatus, setDefaultBrowserStatus] = useState(false);
   const [setupLanguage, setSetupLanguage] = useState<Settings['language']>('tr');
   const [setupClearData, setSetupClearData] = useState(true);
   const [setupAdBlock, setSetupAdBlock] = useState(true);
@@ -175,7 +179,7 @@ function App() {
     setTabs(snapshot.tabs);
     setActiveId(snapshot.activeId);
     const active = snapshot.tabs.find((tab) => tab.id === snapshot.activeId);
-    if (active) setUrl(active.url === 'bagini://newtab' ? '' : active.url);
+    if (active) setUrl(addressDisplay(active.url));
     else if (!snapshot.tabs.length) setUrl('');
   }, []);
 
@@ -214,6 +218,7 @@ function App() {
     let unlistenNewTab: UnlistenFn | undefined;
     let unlistenDownloads: UnlistenFn | undefined;
     let unlistenOpenHistory: UnlistenFn | undefined;
+    let unlistenAddressFocus: UnlistenFn | undefined;
     void Promise.all([
       invoke<TabSnapshot>('list_tabs'),
       invoke<Settings>('get_settings'),
@@ -227,18 +232,26 @@ function App() {
       }),
       listen<DownloadEntry[]>('downloads-changed', (event) => setDownloads(event.payload)),
       listen<null>('open-history', () => { void invoke('open_history'); }),
-    ]).then(([snapshot, loadedSettings, loadedEngines, loadedDownloads, stop, stopNewTab, stopDownloads, stopOpenHistory]) => {
+      listen<{ select: boolean }>('focus-address-bar', (event) => {
+        requestAnimationFrame(() => {
+          inputRef.current?.focus();
+          if (event.payload.select) inputRef.current?.select();
+        });
+      }),
+    ]).then(([snapshot, loadedSettings, loadedEngines, loadedDownloads, stop, stopNewTab, stopDownloads, stopOpenHistory, stopAddressFocus]) => {
       if (disposed) {
         stop();
         stopNewTab();
         stopDownloads();
         stopOpenHistory();
+        stopAddressFocus();
         return;
       }
       unlisten = stop;
       unlistenNewTab = stopNewTab;
       unlistenDownloads = stopDownloads;
       unlistenOpenHistory = stopOpenHistory;
+      unlistenAddressFocus = stopAddressFocus;
       applySnapshot(snapshot);
       setSettings(loadedSettings);
       setSettingsLoaded(true);
@@ -252,6 +265,7 @@ function App() {
       unlistenNewTab?.();
       unlistenDownloads?.();
       unlistenOpenHistory?.();
+      unlistenAddressFocus?.();
     };
   }, [applySnapshot, refreshTabs]);
 
@@ -325,8 +339,18 @@ function App() {
     if (bookmarkPage) {
       setUrl('bagini://bookmarks');
       void Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]).catch((error) => setNotice(String(error)));
-    } else if (activeTab) setUrl(activeTab.url);
+    } else if (activeTab) setUrl(addressDisplay(activeTab.url));
   }, [bookmarkPage, activeId, settingsLoaded, settings.setupComplete]);
+
+  useEffect(() => {
+    if (!settingsLoaded || !settings.setupComplete || bookmarkPage || !activeTab?.url.startsWith('bagini://')) return;
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [settingsLoaded, settings.setupComplete, bookmarkPage, activeId, activeTab?.url]);
+
+  useEffect(() => {
+    if (popover !== 'settings') return;
+    void invoke<boolean>('is_default_browser').then(setDefaultBrowserStatus).catch(() => setDefaultBrowserStatus(false));
+  }, [popover]);
 
   useEffect(() => {
     if (!settingsLoaded) return;
@@ -345,7 +369,11 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 't') {
+        event.preventDefault();
+        void invoke<Tab>('create_tab', { input: 'bagini://newtab' }).then(() => refreshTabs()).then(() => requestAnimationFrame(() => inputRef.current?.focus())).catch((error) => setNotice(String(error)));
+      }
+      if (((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') || (event.altKey && event.key.toLowerCase() === 'd')) {
         event.preventDefault();
         inputRef.current?.focus();
         inputRef.current?.select();
@@ -368,7 +396,7 @@ function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [popover, activeId, capturePreview, closeCapturePreview]);
+  }, [popover, activeId, capturePreview, closeCapturePreview, refreshTabs]);
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -401,7 +429,7 @@ function App() {
     setBookmarkPage(false);
     await invoke<Tab>('create_tab', { input: 'bagini://newtab' });
     await refreshTabs();
-    inputRef.current?.focus();
+    requestAnimationFrame(() => inputRef.current?.focus());
   });
 
   const openHistory = () => void run(async () => {
@@ -533,7 +561,7 @@ function App() {
     });
     setSettings(next);
     setSettingsLoaded(true);
-    if (setupDefaultBrowser) await invoke('open_default_browser_settings');
+    if (setupDefaultBrowser) setDefaultBrowserStatus(await invoke<boolean>('set_default_browser'));
   });
 
   const filteredPageBookmarks = bookmarks.filter((item) =>
@@ -566,11 +594,17 @@ function App() {
               ? { adBlockEnabled: value }
               : key === 'checkUpdatesOnStartup'
                 ? { checkUpdatesOnStartup: value }
-                : { language: value };
+                : key === 'restoreLastTabs'
+                  ? { restoreLastTabs: value }
+                  : { language: value };
       const next = await invoke<Settings>('update_settings', payload);
       setSettings(next);
     });
   };
+
+  const makeDefaultBrowser = () => void run(async () => {
+    setDefaultBrowserStatus(await invoke<boolean>('set_default_browser'));
+  });
 
   const clearAll = () => void run(async () => {
     await invoke('clear_all_data');
@@ -692,11 +726,18 @@ function App() {
               onFocus={(event) => { event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
               onBlur={() => window.setTimeout(() => setAddressSuggestionsOpen(false), 320)}
               onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setUrl(addressDisplay(activeTab?.url ?? ''));
+                  setAddressSuggestionsOpen(false);
+                  setSelectedSuggestion(-1);
+                  void invoke('close_address_suggestions').catch(() => undefined);
+                  return;
+                }
                 if (!addressSuggestions.length) return;
                 if (event.key === 'ArrowDown') { event.preventDefault(); setSelectedSuggestion((value) => Math.min(value + 1, addressSuggestions.length - 1)); }
                 else if (event.key === 'ArrowUp') { event.preventDefault(); setSelectedSuggestion((value) => Math.max(value - 1, 0)); }
                 else if (event.key === 'Enter' && selectedSuggestion >= 0) { event.preventDefault(); chooseSuggestion(addressSuggestions[selectedSuggestion]); }
-                else if (event.key === 'Escape') { setAddressSuggestionsOpen(false); }
               }}
               placeholder={tr(settings.language, 'address')}
             />
@@ -776,6 +817,13 @@ function App() {
                   <span><strong>{tr(settings.language, 'clearClose')}</strong><small>{tr(settings.language, 'clearCloseHint')}</small></span>
                   <input type="checkbox" checked={settings.clearDataOnClose} onChange={(event) => updateSetting('clearDataOnClose', event.target.checked)} />
                 </label>
+                <div className="startup-setting">
+                  <div className="startup-heading"><strong>{tr(settings.language, 'startupMode')}</strong><small>{tr(settings.language, 'restoreLastTabsHint')}</small></div>
+                  <div className="startup-options">
+                    <label><input type="radio" name="startup-mode" checked={!settings.restoreLastTabs} onChange={() => updateSetting('restoreLastTabs', false)} /><span>{tr(settings.language, 'startWithLauncher')}</span></label>
+                    <label><input type="radio" name="startup-mode" checked={settings.restoreLastTabs} onChange={() => updateSetting('restoreLastTabs', true)} /><span>{tr(settings.language, 'restoreLastTabs')}</span></label>
+                  </div>
+                </div>
                 <label className="setting-row">
                   <span><strong>{tr(settings.language, 'history')}</strong><small>{tr(settings.language, 'historyHint')}</small></span>
                   <input type="checkbox" checked={settings.historyEnabled} onChange={(event) => updateSetting('historyEnabled', event.target.checked)} />
@@ -786,7 +834,9 @@ function App() {
                 </label>
                 <div className="default-browser-row">
                   <span><strong>{tr(settings.language, 'defaultBrowserChoice')}</strong><small>{tr(settings.language, 'defaultBrowserHint')}</small></span>
-                  <button className="subtle-button" type="button" onClick={() => void invoke('open_default_browser_settings')}>{settings.language === 'tr' ? 'Varsayılan yap' : 'Make default'}</button>
+                  {defaultBrowserStatus
+                    ? <small className="default-browser-status">{tr(settings.language, 'defaultBrowserReady')}</small>
+                    : <button className="subtle-button" type="button" onClick={makeDefaultBrowser}>{tr(settings.language, 'makeDefaultBrowser')}</button>}
                 </div>
                 <label className="engine-row">
                   <span><strong>{tr(settings.language, 'searchEngine')}</strong><small>{tr(settings.language, 'searchEngineHint')}</small></span>

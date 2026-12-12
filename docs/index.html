@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f5f4f0" />
-    <meta name="description" content="Bagin, yerel verilerinize ve gizliliğinize öncelik veren Chromium tabanlı masaüstü tarayıcısı." />
+    <meta name="theme-color" content="#f3f4f1" />
+    <meta name="description" content="Bagin, Chromium tabanlı bir masaüstü tarayıcısıdır. Yer imleri, tercihler ve isteğe bağlı geçmiş bilgisayarınızda saklanır." />
     <meta property="og:title" content="Bagin — Masaüstü tarayıcısı" />
-    <meta property="og:description" content="Yer imleri, tercihler ve isteğe bağlı geçmiş bilgisayarınızda saklanır." />
+    <meta property="og:description" content="Bagin hakkında, kullandığı teknoloji ve indirme seçenekleri." />
     <meta property="og:image" content="./assets/bagin-logo.png" />
     <title>Bagin — Masaüstü tarayıcısı</title>
     <link rel="icon" type="image/png" href="./assets/bagin-logo.png" />
@@ -26,72 +26,73 @@
     </header>
 
     <main id="top">
-      <section class="hero wrap">
-        <div class="hero-copy">
-          <p class="version">Masaüstü tarayıcısı · 0.1.17</p>
-          <h1>Bagin, bilgisayarınız için bir tarayıcı.</h1>
-          <p class="lead">Chromium tabanlıdır. Yer imleri, ayarlar ve isteğe bağlı geçmiş bilgisayarınızda saklanır. Hesap, senkronizasyon ve telemetri yoktur.</p>
-          <div class="hero-actions">
-            <a class="button button-primary" href="#indir">İndir</a>
-            <a class="button button-secondary" href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub deposu</a>
+      <section class="intro wrap">
+        <div class="intro-copy">
+          <p class="version">Sürüm 0.1.18</p>
+          <h1>Bagin</h1>
+          <p class="lead">Bagin’i kendi bilgisayarımda kullanmak için geliştirmeye başladım. Chromium tabanlı bu masaüstü tarayıcısında sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları bir arada.</p>
+          <p class="intro-detail">Yer imleri ve tercihler bilgisayarınızda saklanır. Geçmiş kaydı isteğe bağlıdır. Bagin hesabı ya da bulut eşitlemesi yoktur.</p>
+          <div class="intro-actions">
+            <a class="button button-primary" href="#indir">İndirme seçenekleri</a>
+            <a class="text-link" href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">Kaynak kodu GitHub’da</a>
           </div>
-          <p class="platforms">Linux · macOS · Windows</p>
         </div>
-        <figure class="hero-image">
-          <img src="./assets/newtab-landscape.jpg" alt="Dağlar, orman ve nehir manzarası; Stéphane Christiaens, Pexels." />
-          <figcaption>Yeni sekme fotoğrafı: Stéphane Christiaens / Pexels</figcaption>
+        <figure class="landscape">
+          <img src="./assets/newtab-landscape.jpg" alt="Artvin’de sislerin arasındaki dağlar ve ormanlar. Fotoğraf: Hatice Kesnik, Pexels." />
+          <figcaption>Artvin fotoğrafı: Hatice Kesnik / Pexels</figcaption>
         </figure>
       </section>
 
-      <section class="about-section" id="hakkinda">
-        <div class="wrap about-grid">
-          <div>
-            <h2>Nasıl çalışır?</h2>
-            <p>Bagin, web sitelerini görüntülemek için Electron içindeki Chromium motorunu kullanır. Uygulama tercihleri ve tarayıcı verileri yerel profilinizde tutulur; Bagin hesabı veya bulut eşitlemesi bulunmaz.</p>
+      <section class="details-section" id="hakkinda">
+        <div class="wrap details-grid">
+          <div class="section-intro">
+            <p class="eyebrow">Hakkında</p>
+            <h2>Günlük kullanım için, masaüstünde.</h2>
           </div>
-          <ul class="facts">
-            <li><strong>Yerel depolama</strong><span>Yer imleri, ayarlar ve isteğe bağlı geçmiş SQLite veritabanında saklanır.</span></li>
-            <li><strong>Gizlilik ayarları</strong><span>Geçmiş, kapanışta veri temizleme ve reklam filtresi seçenekleri kullanıcı kontrolündedir.</span></li>
-            <li><strong>Günlük araçlar</strong><span>Sekmeler, klasörlü yer imleri, parola içe aktarma, indirmeler ve ekran görüntüsü araçları içerir.</span></li>
-          </ul>
+          <div class="details-copy">
+            <p>Bagin, Electron uygulama çatısı içinde Chromium’u kullanır. Bu sayede güncel web siteleri doğrudan uygulama penceresinde açılır. Sekmeleri taşıyabilir, indirmeleri takip edebilir ve yer imlerini klasörlerde düzenleyebilirsiniz.</p>
+            <p>Ayarlar, yer imleri ve isteğe bağlı gezinme geçmişi yerel SQLite veritabanında tutulur. Tarayıcıda hesap veya eşitleme hizmeti bulunmaz. Güncelleme denetimi de ayarlardan açılmadığı sürece çalışmaz.</p>
+            <p>Bagin henüz gelişmeye devam ediyor. Kaynak kodu, yapılan değişiklikler ve bilinen sınırlamalar <a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub deposunda</a>.</p>
+          </div>
         </div>
       </section>
 
       <section class="downloads wrap" id="indir">
         <div class="section-heading">
-          <div><p class="version">Sürüm 0.1.17</p><h2>İndir</h2></div>
-          <a class="plain-link" href="https://github.com/azizgiorgis/bagini/releases/latest" target="_blank" rel="noopener noreferrer">Tüm sürümler ve notlar</a>
+          <div><p class="eyebrow">Bagin 0.1.18</p><h2>İndir</h2></div>
+          <a class="text-link" href="https://github.com/azizgiorgis/bagini/releases/latest" target="_blank" rel="noopener noreferrer">Sürüm notları</a>
         </div>
         <div class="download-list">
           <article class="download-row">
-            <div><h3>Linux</h3><p>64-bit · AppImage veya Debian paketi</p></div>
+            <div><h3>Linux</h3><p>64 bit için AppImage ve Debian paketi</p></div>
             <div class="download-links">
-              <a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.17-linux-x86_64.AppImage">AppImage indir</a>
-              <a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.17-linux-amd64.deb">.deb indir</a>
+              <a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.18-linux-x86_64.AppImage">AppImage</a>
+              <a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.18-linux-amd64.deb">.deb paketi</a>
             </div>
           </article>
           <article class="download-row">
-            <div><h3>Windows</h3><p>Windows 10 veya üzeri · 64-bit</p></div>
-            <div class="download-links"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.17-win-x64.exe">.exe indir</a></div>
+            <div><h3>Windows</h3><p>Windows 10 ve üzeri, 64 bit</p></div>
+            <div class="download-links"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.18-win-x64.exe">Windows yükleyicisi</a></div>
           </article>
           <article class="download-row">
             <div><h3>macOS</h3><p>Intel ve Apple Silicon</p></div>
-            <div class="download-links"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.17-mac-universal.dmg">.dmg indir</a></div>
+            <div class="download-links"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-0.1.18-mac-universal.dmg">Disk görüntüsü</a></div>
           </article>
         </div>
+        <p class="download-note">İndirme bağlantıları GitHub Releases üzerinden açılır. İşletim sisteminiz kurulum sırasında ek onay isteyebilir.</p>
       </section>
 
       <section class="support-section" id="destek">
         <div class="wrap support-content">
-          <div><h2>Bagin’i destekleyin</h2><p>Katkınız bakım ve geliştirme çalışmalarına yardımcı olur. Bağış Payoneer üzerinden yapılır.</p></div>
-          <a class="button button-dark" href="https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&amp;src=pl" target="_blank" rel="noopener noreferrer">Bağış yap</a>
+          <div><p class="eyebrow">Destek</p><h2>Bagin’in gelişmesine katkıda bulunun</h2><p>Projeye destek olmak isterseniz bağış Payoneer üzerinden yapılabiliyor. Bağış sayfası yeni sekmede açılır.</p></div>
+          <a class="button button-dark" href="https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&amp;src=pl" target="_blank" rel="noopener noreferrer">Bağış sayfasına git</a>
         </div>
       </section>
     </main>
 
     <footer class="site-footer wrap">
       <a class="wordmark footer-wordmark" href="#top"><img src="./assets/bagin-logo.png" alt="" /><span>Bagin</span></a>
-      <span>© 2026 Bagin</span>
+      <a href="https://www.instagram.com/aziz.giorgi/" target="_blank" rel="noopener noreferrer">Instagram</a>
       <a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub</a>
     </footer>
   </body>

@@ -9,15 +9,18 @@ export type Settings = {
   clearDataOnClose: boolean;
   adBlockEnabled: boolean;
   checkUpdatesOnStartup: boolean;
+  restoreLastTabs: boolean;
   setupComplete: boolean;
   language: 'tr' | 'en';
 };
 export type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 export type Bookmark = { id: number; title: string; url: string; folder: string | null; createdAt: string };
 export type TabInfo = { id: string; title: string; url: string; favicon?: string };
-export type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
+export type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null; receivedBytes: number; totalBytes: number };
 export type PasswordEntry = { id: number; name: string; url: string; username: string };
 export type HistoryEntry = { id: number; title: string; url: string; visitedAt: string };
+export type LauncherShortcut = { id: number; title: string; url: string };
+export type SavedTab = { url: string; position: number; active: boolean };
 
 const defaultEngines: SearchEngine[] = [
   { id: 'duckduckgo', name: 'DuckDuckGo', template: 'https://duckduckgo.com/?q={query}', builtIn: true },
@@ -25,6 +28,17 @@ const defaultEngines: SearchEngine[] = [
   { id: 'brave', name: 'Brave Search', template: 'https://search.brave.com/search?q={query}', builtIn: true },
   { id: 'google', name: 'Google', template: 'https://www.google.com/search?q={query}', builtIn: true },
   { id: 'yandex', name: 'Yandex', template: 'https://yandex.com/search/?text={query}', builtIn: true },
+];
+
+const defaultShortcuts: Omit<LauncherShortcut, 'id'>[] = [
+  { title: 'Facebook', url: 'https://www.facebook.com' },
+  { title: 'X', url: 'https://x.com' },
+  { title: 'ChatGPT', url: 'https://chatgpt.com' },
+  { title: 'Gemini', url: 'https://gemini.google.com' },
+  { title: 'Amazon', url: 'https://www.amazon.com.tr' },
+  { title: 'Trendyol', url: 'https://www.trendyol.com' },
+  { title: 'Ekşi Sözlük', url: 'https://eksisozluk.com' },
+  { title: 'AI Rehber', url: 'https://airehber.com.tr' },
 ];
 
 export class LocalDatabase {
@@ -49,7 +63,12 @@ export class LocalDatabase {
       CREATE INDEX IF NOT EXISTS history_visited_at_idx ON history(visited_at DESC);
       CREATE TABLE IF NOT EXISTS downloads (id INTEGER PRIMARY KEY, url TEXT NOT NULL, path TEXT NOT NULL, file_name TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TEXT);
       CREATE TABLE IF NOT EXISTS passwords (id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, username TEXT NOT NULL, encrypted_secret BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS launcher_shortcuts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS saved_tabs (position INTEGER PRIMARY KEY, url TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0);
     `);
+    const downloadColumns = new Set((this.db.prepare('PRAGMA table_info(downloads)').all() as { name: string }[]).map((column) => column.name));
+    if (!downloadColumns.has('received_bytes')) this.db.exec('ALTER TABLE downloads ADD COLUMN received_bytes INTEGER NOT NULL DEFAULT 0');
+    if (!downloadColumns.has('total_bytes')) this.db.exec('ALTER TABLE downloads ADD COLUMN total_bytes INTEGER NOT NULL DEFAULT 0');
     const hadPreviousSettings = Number((this.db.prepare('SELECT COUNT(*) AS count FROM settings').get() as { count: number }).count) > 0;
     const setDefault = this.db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)');
     setDefault.run('search_engine', 'duckduckgo');
@@ -58,9 +77,16 @@ export class LocalDatabase {
     setDefault.run('ad_block_enabled', 'true');
     setDefault.run('language', 'tr');
     setDefault.run('check_updates_on_startup', 'false');
+    setDefault.run('restore_last_tabs', 'false');
     setDefault.run('setup_complete', String(hadPreviousSettings));
     const addEngine = this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)');
     for (const engine of defaultEngines) addEngine.run(engine.id, engine.name, engine.template);
+    const shortcutsSeeded = (this.db.prepare("SELECT value FROM settings WHERE key='launcher_shortcuts_seeded'").get() as { value?: string } | undefined)?.value === 'true';
+    if (!shortcutsSeeded) {
+      const addShortcut = this.db.prepare('INSERT INTO launcher_shortcuts(title,url) VALUES (?,?)');
+      for (const shortcut of defaultShortcuts) addShortcut.run(shortcut.title, shortcut.url);
+      setDefault.run('launcher_shortcuts_seeded', 'true');
+    }
     this.db.exec("UPDATE downloads SET status='failed', finished_at=CURRENT_TIMESTAMP WHERE status='downloading'");
   }
 
@@ -74,16 +100,17 @@ export class LocalDatabase {
       clearDataOnClose: values.get('clear_data_on_close') !== 'false',
       adBlockEnabled: values.get('ad_block_enabled') !== 'false',
       checkUpdatesOnStartup: values.get('check_updates_on_startup') === 'true',
+      restoreLastTabs: values.get('restore_last_tabs') === 'true',
       setupComplete: values.get('setup_complete') === 'true',
       language,
     };
   }
 
   updateSettings(values: Partial<Settings>): Settings {
-    const known = new Set(['searchEngine', 'historyEnabled', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'setupComplete', 'language']);
+    const known = new Set(['searchEngine', 'historyEnabled', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language']);
     if (Object.keys(values).some((key) => !known.has(key))) throw new Error('Bilinmeyen ayar alanı.');
     if (values.searchEngine !== undefined && (typeof values.searchEngine !== 'string' || !this.searchEngines().some((engine) => engine.id === values.searchEngine))) throw new Error('Arama motoru seçimi geçersiz.');
-    for (const key of ['historyEnabled', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'setupComplete'] as const) {
+    for (const key of ['historyEnabled', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete'] as const) {
       if (values[key] !== undefined && typeof values[key] !== 'boolean') throw new Error(`${key} ayarı boolean olmalı.`);
     }
     if (values.language !== undefined && values.language !== 'tr' && values.language !== 'en') throw new Error('Dil seçimi geçersiz.');
@@ -93,6 +120,7 @@ export class LocalDatabase {
     if (values.clearDataOnClose !== undefined) set.run('clear_data_on_close', String(values.clearDataOnClose));
     if (values.adBlockEnabled !== undefined) set.run('ad_block_enabled', String(values.adBlockEnabled));
     if (values.checkUpdatesOnStartup !== undefined) set.run('check_updates_on_startup', String(values.checkUpdatesOnStartup));
+    if (values.restoreLastTabs !== undefined) set.run('restore_last_tabs', String(values.restoreLastTabs));
     if (values.setupComplete !== undefined) set.run('setup_complete', String(values.setupComplete));
     if (values.language) set.run('language', values.language);
     return this.settings();
@@ -120,6 +148,49 @@ export class LocalDatabase {
   searchUrl(input: string): string {
     const template = this.searchEngines().find((engine) => engine.id === this.settings().searchEngine)?.template ?? defaultEngines[0].template;
     return template.replace('{query}', encodeURIComponent(input));
+  }
+
+  savedTabs(): SavedTab[] {
+    return this.db.prepare('SELECT url,position,active FROM saved_tabs ORDER BY position').all().map((row) => {
+      const item = row as { url: string; position: number; active: number };
+      return { url: item.url, position: item.position, active: item.active === 1 };
+    });
+  }
+
+  saveOpenTabs(items: { url: string; active: boolean }[]) {
+    const safe = items.slice(0, 100).filter((item) => item.url === 'bagini://newtab' || Boolean(isSafeWebAddress(item.url)));
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.exec('DELETE FROM saved_tabs');
+      const insert = this.db.prepare('INSERT INTO saved_tabs(position,url,active) VALUES (?,?,?)');
+      safe.forEach((item, position) => insert.run(position, item.url, Number(item.active)));
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  clearSavedTabs() { this.db.exec('DELETE FROM saved_tabs'); }
+
+  launcherShortcuts(): LauncherShortcut[] {
+    return this.db.prepare('SELECT id,title,url FROM launcher_shortcuts ORDER BY id LIMIT 10').all() as LauncherShortcut[];
+  }
+
+  addLauncherShortcut(title: string, address: string): LauncherShortcut[] {
+    const cleanedTitle = title.trim();
+    if (!cleanedTitle || cleanedTitle.length > 60 || address.length > 2048) throw new Error('Kısayol başlığı veya adresi geçersiz.');
+    const parsed = isSafeWebAddress(address);
+    if (!parsed) throw new Error('Kısayol yalnızca HTTP veya HTTPS adresi olabilir.');
+    if (this.launcherShortcuts().length >= 10) throw new Error('En fazla 10 kısayol eklenebilir.');
+    this.db.prepare('INSERT INTO launcher_shortcuts(title,url) VALUES (?,?)').run(cleanedTitle, parsed.toString());
+    return this.launcherShortcuts();
+  }
+
+  removeLauncherShortcut(id: number): LauncherShortcut[] {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Kısayol kimliği geçersiz.');
+    this.db.prepare('DELETE FROM launcher_shortcuts WHERE id=?').run(id);
+    return this.launcherShortcuts();
   }
 
   bookmarks(search = ''): Bookmark[] {
@@ -175,7 +246,7 @@ export class LocalDatabase {
     const rows = this.db.prepare('SELECT id,name,url,username FROM passwords ORDER BY id DESC').all() as PasswordEntry[];
     return rows.filter((row) => { try { return new URL(row.url).origin === origin; } catch { return false; } });
   }
-  downloads(): DownloadEntry[] { return this.db.prepare('SELECT id,url,path,file_name AS fileName,status,started_at AS startedAt,finished_at AS finishedAt FROM downloads ORDER BY id DESC').all() as DownloadEntry[]; }
+  downloads(): DownloadEntry[] { return this.db.prepare('SELECT id,url,path,file_name AS fileName,status,started_at AS startedAt,finished_at AS finishedAt,received_bytes AS receivedBytes,total_bytes AS totalBytes FROM downloads ORDER BY id DESC').all() as DownloadEntry[]; }
   passwords(): PasswordEntry[] { return this.db.prepare('SELECT id,name,url,username FROM passwords ORDER BY id DESC').all() as PasswordEntry[]; }
 
   history(search = ''): HistoryEntry[] {
@@ -225,6 +296,9 @@ export class LocalDatabase {
     const result = this.db.prepare("INSERT INTO downloads(url,path,file_name,status) VALUES (?,?,?,'downloading')").run(url, target, fileName);
     return Number(result.lastInsertRowid);
   }
+  updateDownloadProgress(id: number, received: number, total: number) {
+    this.db.prepare('UPDATE downloads SET received_bytes=?,total_bytes=? WHERE id=?').run(Math.max(0, Math.trunc(received)), Math.max(0, Math.trunc(total)), id);
+  }
   finishDownload(target: string, success: boolean) {
     this.db.prepare("UPDATE downloads SET status=?,finished_at=CURRENT_TIMESTAMP WHERE path=?").run(success ? 'completed' : 'failed', target);
   }
@@ -235,10 +309,12 @@ export class LocalDatabase {
   }
 
   clearAll() {
-    this.db.exec('DELETE FROM bookmarks; DELETE FROM bookmark_folders; DELETE FROM history; DELETE FROM downloads; DELETE FROM passwords; DELETE FROM search_engines WHERE built_in=0; DELETE FROM settings;');
+    this.db.exec('DELETE FROM bookmarks; DELETE FROM bookmark_folders; DELETE FROM history; DELETE FROM downloads; DELETE FROM passwords; DELETE FROM saved_tabs; DELETE FROM launcher_shortcuts; DELETE FROM search_engines WHERE built_in=0; DELETE FROM settings;');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
-    set.run('search_engine', 'duckduckgo'); set.run('history_enabled', 'false'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('check_updates_on_startup', 'false'); set.run('setup_complete', 'true');
+    set.run('search_engine', 'duckduckgo'); set.run('history_enabled', 'false'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('check_updates_on_startup', 'false'); set.run('restore_last_tabs', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
     for (const engine of defaultEngines) this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)').run(engine.id, engine.name, engine.template);
+    const addShortcut = this.db.prepare('INSERT INTO launcher_shortcuts(title,url) VALUES (?,?)');
+    for (const shortcut of defaultShortcuts) addShortcut.run(shortcut.title, shortcut.url);
     this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   }
 
@@ -253,4 +329,11 @@ export class LocalDatabase {
     this.db.prepare('UPDATE history SET title=? WHERE id=?').run(title, id);
   }
   close() { this.db.close(); }
+}
+
+function isSafeWebAddress(value: string): URL | null {
+  try {
+    const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url : null;
+  } catch { return null; }
 }
