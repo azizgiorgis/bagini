@@ -1,15 +1,20 @@
 import { app, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'node:path';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { connect as tlsConnect } from 'node:tls';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type HistoryEntry, type TabInfo } from './database.js';
 
 const here = __dirname;
 const execFileAsync = promisify(execFile);
+const trustedUiFiles = new Set([
+  path.resolve(here, '../dist/index.html'),
+  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'download-toast.html', 'about.html', 'support.html', 'certificate.html']
+    .map((file) => path.resolve(here, `../electron/${file}`)),
+]);
 const TOOLBAR_HEIGHT = 86;
 const sharedSessionPartition = 'persist:bagini';
 const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
@@ -45,6 +50,7 @@ let visibleAddressSuggestions: { title: string; url: string; source: 'bookmark' 
 let panelDialogOpen = false;
 let browserSession: Electron.Session | null = null;
 let activeTabId: string | null = null;
+let htmlFullscreenTabId: string | null = null;
 let panelHeight = TOOLBAR_HEIGHT;
 let nextTabId = 0;
 let quitting = false;
@@ -55,6 +61,7 @@ let rendererContentOverlayVisible = false;
 let selectionWindow: BrowserWindow | null = null;
 let selectionImage: Electron.NativeImage | null = null;
 let selectionImagePath: string | null = null;
+let selectionTempDirectory: string | null = null;
 let resolveAreaCapture: ((image: string | null) => void) | null = null;
 
 app.setName('Bagin');
@@ -110,8 +117,51 @@ function isWebUrl(value: string): URL | null {
   }
 }
 
+function isTrustedAppUiUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (!app.isPackaged && url.origin === 'http://127.0.0.1:1420') return true;
+    return url.protocol === 'file:' && trustedUiFiles.has(path.resolve(fileURLToPath(url)));
+  } catch { return false; }
+}
+
+function safeDownloadFileName(value: string): string {
+  const leaf = path.basename(String(value).replace(/[\\/]+/g, '/'))
+    .replace(/[\0-\x1f<>:"/\\|?*]/g, '_')
+    .replace(/[. ]+$/g, '')
+    .slice(0, 180);
+  if (!leaf || leaf === '.' || leaf === '..') return 'download';
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(leaf) ? `_${leaf}` : leaf;
+}
+
+function cleanupLegacyCaptureFiles() {
+  const tempDirectory = app.getPath('temp');
+  const currentUid = typeof process.getuid === 'function' ? process.getuid() : null;
+  for (const name of readdirSync(tempDirectory)) {
+    if (!/^bagin-area-\d+\.png$/.test(name)) continue;
+    const target = path.join(tempDirectory, name);
+    try {
+      const info = lstatSync(target);
+      if (!info.isFile() || (currentUid !== null && info.uid !== currentUid)) continue;
+      unlinkSync(target);
+    } catch { /* Ignore stale files that disappeared or are not accessible. */ }
+  }
+}
+
+function uniqueDownloadPath(directory: string, fileName: string): string {
+  const parsed = path.parse(safeDownloadFileName(fileName));
+  let candidate = path.resolve(directory, `${parsed.name}${parsed.ext}`);
+  let suffix = 1;
+  while (existsSync(candidate)) {
+    candidate = path.resolve(directory, `${parsed.name} (${suffix++})${parsed.ext}`);
+  }
+  if (path.dirname(candidate) !== path.resolve(directory)) throw new Error('İndirme yolu geçersiz.');
+  return candidate;
+}
+
 function resolveInput(input: string): string {
   const value = input.trim();
+  if (value.length > 8192) throw new Error('Adres çok uzun.');
   if (value === 'bagini://newtab') return value;
   if (!value) {
     const template = database.searchEngines().find((engine) => engine.id === database.settings().searchEngine)?.template;
@@ -178,8 +228,9 @@ async function captureSelectedArea(): Promise<string | null> {
   const image = await captureDesktopSource('screen');
   const display = screen.getDisplayMatching(mainWindow.getBounds());
   const size = image.getSize();
-  const filePath = path.join(app.getPath('temp'), `bagin-area-${Date.now()}.png`);
-  writeFileSync(filePath, image.toPNG());
+  selectionTempDirectory = mkdtempSync(path.join(app.getPath('temp'), 'bagin-capture-'));
+  const filePath = path.join(selectionTempDirectory, 'capture.png');
+  writeFileSync(filePath, image.toPNG(), { flag: 'wx', mode: 0o600 });
   selectionImage = image;
   selectionImagePath = filePath;
 
@@ -210,10 +261,8 @@ async function captureSelectedArea(): Promise<string | null> {
     selectionWindow.once('closed', () => {
       selectionWindow = null;
       selectionImage = null;
-      if (selectionImagePath) {
-        try { unlinkSync(selectionImagePath); } catch { /* temporary capture may already be removed */ }
-        selectionImagePath = null;
-      }
+      if (selectionImagePath) { try { unlinkSync(selectionImagePath); } catch { /* temporary capture may already be removed */ } selectionImagePath = null; }
+      if (selectionTempDirectory) { try { rmSync(selectionTempDirectory, { recursive: true, force: true }); } catch { /* best-effort cleanup */ } selectionTempDirectory = null; }
       const pending = resolveAreaCapture;
       resolveAreaCapture = null;
       pending?.(null);
@@ -225,7 +274,12 @@ async function captureSelectedArea(): Promise<string | null> {
       selectionWindow?.show();
     }).catch((error) => {
       resolveAreaCapture = null;
-      selectionWindow?.close();
+      if (selectionWindow && !selectionWindow.isDestroyed()) selectionWindow.close();
+      else {
+        selectionImage = null;
+        if (selectionImagePath) { try { unlinkSync(selectionImagePath); } catch { /* best-effort cleanup */ } selectionImagePath = null; }
+        if (selectionTempDirectory) { try { rmSync(selectionTempDirectory, { recursive: true, force: true }); } catch { /* best-effort cleanup */ } selectionTempDirectory = null; }
+      }
       reject(error);
     });
   });
@@ -294,7 +348,8 @@ function layoutTabs() {
   const active = tabs.get(activeTabId);
   if (!active) return;
   const { width, height } = mainWindow.getContentBounds();
-  active.view.setBounds({ x: 0, y: panelHeight, width: Math.max(1, width), height: Math.max(1, height - panelHeight) });
+  const fullscreen = htmlFullscreenTabId === activeTabId;
+  active.view.setBounds({ x: 0, y: fullscreen ? 0 : panelHeight, width: Math.max(1, width), height: Math.max(1, height - (fullscreen ? 0 : panelHeight)) });
   active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible);
 }
 
@@ -360,22 +415,40 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'passwords' | 'screenshots' 
   void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, language: browserLanguage() } }).then(() => opened.show()).catch(() => opened.close());
 }
 
-async function autofillMatchingPasswords(tabId: string) {
-  const tab = tabs.get(tabId);
-  if (!tab || !browserSession || !await safeStorage.isAsyncEncryptionAvailable()) return;
-  const entries = database.passwordsForUrl(tab.info.url);
-  if (!entries.length) return;
-  const credentials: { username: string; password: string }[] = [];
-  for (const entry of entries) {
-    const secret = database.passwordSecret(entry.id);
-    if (!secret) continue;
-    try { credentials.push({ username: entry.username, password: (await safeStorage.decryptStringAsync(Buffer.from(secret))).result }); }
-    catch { /* Skip credentials that cannot be opened with this device key. */ }
-  }
-  if (!credentials.length) return;
-  const payload = JSON.stringify(credentials);
-  const script = `(() => { const saved=${payload}; const fillForm=()=>{const userInputs=[...document.querySelectorAll('input:not([type]),input[type="text"],input[type="email"],input[autocomplete="username"]')].filter(x=>x.getClientRects().length); const passInputs=[...document.querySelectorAll('input[type="password"]')].filter(x=>x.getClientRects().length); const p=passInputs.find(x=>!x.value);if(!p)return false;const entry=saved[0];const u=userInputs.find(x=>!x.value);const fill=(el,value)=>{const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};if(u)fill(u,entry.username);fill(p,entry.password);return true;};if(!fillForm()){let tries=0;const timer=setInterval(()=>{if(fillForm()||++tries>24)clearInterval(timer)},350);} })()`;
-  void tab.view.webContents.executeJavaScript(script, true).catch(() => undefined);
+async function fillPasswordIntoActiveTab(passwordId: number): Promise<boolean> {
+  const tab = activeTabId ? tabs.get(activeTabId) : null;
+  if (!tab || !Number.isSafeInteger(passwordId) || passwordId <= 0 || !await safeStorage.isAsyncEncryptionAvailable()) return false;
+  const contents = tab.view.webContents;
+  const pageUrl = isWebUrl(contents.getURL());
+  if (!pageUrl || pageUrl.protocol !== 'https:') return false;
+  const entry = database.passwordsForUrl(pageUrl.toString()).find((password) => password.id === passwordId);
+  if (!entry) return false;
+  const secret = database.passwordSecret(entry.id);
+  if (!secret) return false;
+  const password = (await safeStorage.decryptStringAsync(Buffer.from(secret))).result;
+  // This command is only reachable from the app's password UI. Never run it on
+  // page load: filling is an explicit user action because page JS can read DOM values.
+  const payload = JSON.stringify({ username: entry.username, password });
+  const script = `(() => {
+    const credential = ${payload};
+    const visible = (field) => field.getClientRects().length > 0 && !field.disabled && !field.readOnly;
+    const passwords = [...document.querySelectorAll('input[type="password"]')].filter(visible);
+    if (passwords.length !== 1 || passwords[0].value) return false;
+    const passwordField = passwords[0];
+    const form = passwordField.form || document;
+    const users = [...form.querySelectorAll('input:not([type]),input[type="text"],input[type="email"],input[autocomplete="username"]')].filter(visible);
+    const usernameField = users.find((field) => field.autocomplete === 'username' && !field.value) || users.find((field) => !field.value);
+    const fill = (field, value) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    if (usernameField) fill(usernameField, credential.username);
+    fill(passwordField, credential.password);
+    return true;
+  })()`;
+  return Boolean(await contents.executeJavaScript(script, true));
 }
 
 function authPopupAllowed(value: string, openerHost: string): boolean {
@@ -383,9 +456,23 @@ function authPopupAllowed(value: string, openerHost: string): boolean {
   const url = isWebUrl(value);
   if (!url || url.protocol !== 'https:') return false;
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
-  if (host === 'accounts.google.com') return true;
+  if (host === 'accounts.google.com' || host === 'google.com' || host.endsWith('.google.com')) return true;
   return url.pathname.startsWith('/__/auth/handler') &&
     (host === openerHost || host === 'firebaseapp.com' || host.endsWith('.firebaseapp.com') || host === 'web.app' || host.endsWith('.web.app'));
+}
+
+function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
+  popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const allowed = (target: string) => {
+    let host = '';
+    try { host = new URL(opener.getURL()).hostname.toLowerCase().replace(/\.$/, ''); } catch { /* opener may be closing */ }
+    if (!host) host = 'invalid.local';
+    return authPopupAllowed(target, host);
+  };
+  popup.webContents.on('will-navigate', (event, target) => { if (!allowed(target)) event.preventDefault(); });
+  popup.webContents.on('will-redirect', (event, target, _inPlace, isMainFrame) => {
+    if (isMainFrame && !allowed(target)) event.preventDefault();
+  });
 }
 
 function createAuxiliaryWindow(value: string): BrowserWindow | null {
@@ -422,9 +509,8 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
     if (!view.webContents.isDestroyed()) view.webContents.close();
   });
   child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  child.webContents.on('will-navigate', (event, target) => {
-    if (!target.startsWith('file://')) event.preventDefault();
-  });
+  child.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  child.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   const sendState = () => {
     if (child.webContents.isDestroyed() || view.webContents.isDestroyed()) return;
     record.url = view.webContents.getURL() || record.url;
@@ -433,12 +519,32 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
     child.webContents.send('bagini:event:aux-state', { url: record.url, title: record.title, canGoBack: view.webContents.canGoBack(), canGoForward: view.webContents.canGoForward() });
   };
   view.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (authPopupAllowed(target, url.hostname)) return { action: 'allow' };
+    let openerHost = url.hostname;
+    try { openerHost = new URL(view.webContents.getURL()).hostname; } catch { /* retain initial host */ }
+    if (authPopupAllowed(target, openerHost)) return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        width: 520,
+        height: 700,
+        title: 'Kimlik doğrulama',
+        parent: child,
+        webPreferences: {
+          session: getBrowserSession(),
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          webSecurity: true,
+          allowRunningInsecureContent: false,
+        },
+      },
+    };
     const destination = isWebUrl(target);
     if (destination) createAuxiliaryWindow(destination.toString());
     return { action: 'deny' };
   });
+  view.webContents.on('did-create-window', (popup) => guardAuthPopup(popup, view.webContents));
   view.webContents.on('will-navigate', (event, target) => { if (!isWebUrl(target)) event.preventDefault(); });
+  view.webContents.on('will-redirect', (event, target) => { if (!isWebUrl(target)) event.preventDefault(); });
   view.webContents.on('did-navigate', sendState);
   view.webContents.on('did-navigate-in-page', sendState);
   view.webContents.on('page-title-updated', (_event, title) => { record.title = title; sendState(); });
@@ -611,6 +717,19 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
   tabs.set(id, { info, view });
   const contents = view.webContents;
 
+  contents.on('enter-html-full-screen', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    htmlFullscreenTabId = id;
+    mainWindow.setFullScreen(true);
+    layoutTabs();
+  });
+  contents.on('leave-html-full-screen', () => {
+    if (htmlFullscreenTabId !== id) return;
+    htmlFullscreenTabId = null;
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()) mainWindow.setFullScreen(false);
+    layoutTabs();
+  });
+
   contents.on('context-menu', (_event, params) => showPageContextMenu(contents, id, url, params));
   contents.on('before-input-event', (event, inputEvent) => {
     if ((inputEvent.control || inputEvent.meta) && inputEvent.key.toLowerCase() === 'h') {
@@ -655,7 +774,8 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
       createTab('bagini://support');
       return { action: 'deny' };
     }
-    const currentHost = new URL(tabs.get(id)?.info.url ?? url).hostname;
+    let currentHost = new URL(url).hostname;
+    try { currentHost = new URL(contents.getURL()).hostname; } catch { /* retain initial host */ }
     if (authPopupAllowed(details.url, currentHost)) {
       return {
         action: 'allow',
@@ -691,25 +811,15 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
     // Chromium's opener relationship. Keep it alive until Firebase's own
     // handler posts its result and closes it; closing on did-navigate races
     // the handler's page load and breaks signInWithPopup.
-    popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    popup.webContents.on('will-navigate', (event, target) => {
-      const destination = isWebUrl(target);
-      if (!destination || destination.protocol !== 'https:') {
-        event.preventDefault();
-        return;
-      }
-      const host = destination.hostname.toLowerCase();
-      const openerHost = new URL(url).hostname.toLowerCase();
-      const allowed = host === 'accounts.google.com' || host === 'google.com' || host.endsWith('.google.com') ||
-        host === openerHost || host === 'firebaseapp.com' || host.endsWith('.firebaseapp.com') ||
-        host === 'web.app' || host.endsWith('.web.app');
-      if (!allowed) event.preventDefault();
-    });
+    guardAuthPopup(popup, contents);
   });
   contents.on('will-navigate', (event, target) => {
     if (isNewTabPage && target.startsWith('file://')) return;
     if (options.viewSource && target.startsWith('view-source:https://')) return;
     if (!isWebUrl(target)) event.preventDefault();
+  });
+  contents.on('will-redirect', (event, target, _inPlace, isMainFrame) => {
+    if (isMainFrame && !isWebUrl(target)) event.preventDefault();
   });
   contents.on('did-start-navigation', (_event, target, isInPlace, isMainFrame) => {
     if (!isMainFrame || isInPlace) return;
@@ -740,9 +850,6 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
     database.updateVisitTitle(historyVisitByTab.get(id) ?? null, tab.info.title);
     emit('history-changed', null);
     emitTabs();
-  });
-  contents.on('did-finish-load', () => {
-    if (!options.viewSource && !isInternalPage) setTimeout(() => { void autofillMatchingPasswords(id); }, 350);
   });
   contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
     if (isMainFrame && code !== -3) emit('browser-error', { tabId: id, code, description, url: failedUrl });
@@ -790,6 +897,10 @@ function closeTab(id: string) {
   const item = tabs.get(id);
   if (!item) return null;
   const wasActive = activeTabId === id;
+  if (htmlFullscreenTabId === id) {
+    htmlFullscreenTabId = null;
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()) mainWindow.setFullScreen(false);
+  }
   tabs.delete(id);
   historyVisitByTab.delete(id);
   if (wasActive && mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(item.view);
@@ -863,7 +974,8 @@ function showDownloadToast(payload: DownloadToastPayload) {
   opened.setAlwaysOnTop(true, 'floating');
   opened.on('closed', () => { if (downloadToastWindow === opened) downloadToastWindow = null; });
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  opened.webContents.on('will-navigate', (event, target) => { if (!target.startsWith('file://')) event.preventDefault(); });
+  opened.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  opened.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   void opened.loadFile(path.join(here, '../electron/download-toast.html')).then(() => {
     if (!opened.isDestroyed()) {
       if (latestDownloadToast) opened.webContents.send('bagini:event:download-progress', latestDownloadToast);
@@ -914,7 +1026,8 @@ function showAddressSuggestions(items: { title: string; url: string; source: 'bo
     ]);
     menu.popup({ window: opened });
   });
-  opened.webContents.on('will-navigate', (event, target) => { if (!target.startsWith('file://')) event.preventDefault(); });
+  opened.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  opened.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   void opened.loadFile(path.join(here, '../electron/suggestions.html')).then(() => {
     if (!opened.isDestroyed()) {
       opened.webContents.send('bagini:event:address-suggestions', payload);
@@ -947,19 +1060,50 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => browser.window.webContents === event.sender);
   const suggestions = addressSuggestionsWindow?.webContents === event.sender;
   const downloadToast = downloadToastWindow?.webContents === event.sender;
-  if ((!mainWindow || event.sender !== mainWindow.webContents) &&
-      (!historyWindow || event.sender !== historyWindow.webContents) &&
-      (!selectionWindow || event.sender !== selectionWindow.webContents) &&
-      (!panelWindow || event.sender !== panelWindow.webContents) && !auxiliary && !suggestions && !downloadToast) {
-    throw new Error('Bu işlem yalnızca yerel uygulama arayüzünden çağrılabilir.');
+  const senderKind = event.sender === mainWindow?.webContents ? 'main'
+    : event.sender === historyWindow?.webContents ? 'history'
+      : event.sender === selectionWindow?.webContents ? 'selection'
+        : event.sender === panelWindow?.webContents ? 'panel'
+          : auxiliary ? 'auxiliary'
+            : suggestions ? 'suggestions'
+              : downloadToast ? 'downloadToast' : null;
+  if (!senderKind || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+    throw new Error('IPC çağrısı uygulamanın tanınan ana penceresinden gelmelidir.');
   }
-  if (auxiliary && !['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload'].includes(command)) {
-    // Auxiliary chrome receives only its own navigation commands; remote pages
-    // are separate WebContentsViews and never receive this preload.
-    throw new Error('Yeni pencere bu uygulama komutuna erişemez.');
-  }
-  if (suggestions && !['choose_address_suggestion', 'dismiss_address_suggestions'].includes(command)) throw new Error('Adres önerileri bu komuta erişemez.');
-  if (downloadToast && !['reveal_download', 'dismiss_download_notification'].includes(command)) throw new Error('İndirme bildirimi bu komuta erişemez.');
+
+  const frameUrl = new URL(event.senderFrame.url);
+  const trustedFrame = isTrustedAppUiUrl(frameUrl.toString());
+  if (!trustedFrame) throw new Error('IPC yalnızca imzalı yerel uygulama arayüzünden kullanılabilir.');
+
+  const capabilities: Record<string, ReadonlySet<string>> = {
+    main: new Set([
+      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab',
+      'open_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
+      'print_tab', 'open_new_window', 'open_default_browser_settings', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
+      'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
+      'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
+      'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
+      'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'list_bookmark_folders',
+      'add_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download',
+      'dismiss_download_notification', 'move_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
+      'import_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_passwords', 'import_passwords', 'get_password', 'fill_password',
+      'delete_password', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_session',
+    ]),
+    history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
+    selection: new Set(['finish_area_capture', 'cancel_area_capture']),
+    panel: new Set([
+      'get_settings', 'update_settings', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks',
+      'list_bookmark_folders', 'add_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark',
+      'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'select_import_file', 'list_passwords',
+      'import_passwords', 'get_password', 'fill_password', 'delete_password', 'list_downloads', 'open_download', 'reveal_download',
+      'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
+      'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel',
+    ]),
+    auxiliary: new Set(['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload']),
+    suggestions: new Set(['choose_address_suggestion', 'dismiss_address_suggestions']),
+    downloadToast: new Set(['reveal_download', 'dismiss_download_notification']),
+  };
+  if (!capabilities[senderKind].has(command)) throw new Error('Bu pencere bu uygulama komutuna yetkili değil.');
 }
 
 function openHistoryWindow() {
@@ -985,9 +1129,8 @@ function openHistoryWindow() {
   });
   historyWindow.on('closed', () => { historyWindow = null; });
   historyWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  historyWindow.webContents.on('will-navigate', (event, target) => {
-    if (!target.startsWith('file://')) event.preventDefault();
-  });
+  historyWindow.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  historyWindow.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   void historyWindow.loadFile(path.join(here, '../electron/history.html'));
 }
 
@@ -1005,12 +1148,15 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'close_tab': return closeTab(String(args.id));
     case 'reorder_tab': reorderTab(String(args.fromId), String(args.toId)); return;
     case 'open_panel': {
+      if (!['bookmarks', 'settings', 'passwords', 'screenshots', 'downloads'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
+      const anchor = args.anchor;
+      if (anchor && ['left', 'bottom', 'width'].some((key) => !Number.isFinite(Number(anchor[key])) || Math.abs(Number(anchor[key])) > 10000)) throw new Error('Panel konumu geçersiz.');
       if (event.sender === panelWindow?.webContents && panelWindow) {
         const bounds = panelWindow.getBounds();
         const old = panelWindow;
         old.once('closed', () => openPanel(args.mode, { left: bounds.x - (mainWindow?.getBounds().x ?? 0), bottom: bounds.y - (mainWindow?.getBounds().y ?? 0) - 4, width: bounds.width }));
         old.close();
-      } else openPanel(args.mode, args.anchor);
+      } else openPanel(args.mode, anchor ?? { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 });
       return;
     }
     case 'select_import_file': {
@@ -1104,8 +1250,14 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'reload_tab': tabs.get(String(args.id))?.view.webContents.reload(); return;
     case 'clipboard_read': return clipboard.readText();
     case 'clipboard_write': clipboard.writeText(String(args.text ?? '')); return;
-    case 'get_certificate_info': return inspectTlsCertificate(String(args.url ?? ''));
-    case 'open_certificate_info': return showCertificateWindow(String(args.url ?? ''));
+    case 'get_certificate_info':
+    case 'open_certificate_info': {
+      const activeUrl = activeTabId ? tabs.get(activeTabId)?.view.webContents.getURL() : '';
+      const requested = isWebUrl(String(args.url ?? ''));
+      const active = isWebUrl(activeUrl ?? '');
+      if (!requested || !active || requested.protocol !== 'https:' || requested.origin !== active.origin) throw new Error('Sertifika bilgisi yalnızca etkin HTTPS sitesinden açılabilir.');
+      return command === 'get_certificate_info' ? inspectTlsCertificate(requested.toString()) : showCertificateWindow(requested.toString());
+    }
     case 'show_address_suggestions': {
       if (event.sender !== mainWindow?.webContents) throw new Error('Adres önerileri yalnızca ana araç çubuğundan açılabilir.');
       showAddressSuggestions(args.items ?? [], args.anchor ?? { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 }, Number(args.selected ?? -1));
@@ -1238,7 +1390,17 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'add_bookmark': database.addBookmark(String(args.title), resolveInput(String(args.input)), args.folder ?? null); return;
     case 'remove_bookmark': database.removeBookmark(Number(args.id)); return;
-    case 'import_bookmarks': return database.importBookmarks(args.items ?? []);
+    case 'import_bookmarks': {
+      if (!Array.isArray(args.items) || args.items.length > 10000) throw new Error('Yer imi içe aktarma sınırı aşıldı.');
+      const items = args.items.map((item: any) => {
+        if (!item || typeof item !== 'object' || typeof item.url !== 'string' || typeof item.title !== 'string' ||
+            item.url.length > 8192 || item.title.length > 500 || (item.folder != null && (typeof item.folder !== 'string' || item.folder.length > 80))) {
+          throw new Error('Yer imi içe aktarma kaydı geçersiz.');
+        }
+        return { title: item.title, url: item.url, folder: item.folder ?? null };
+      });
+      return database.importBookmarks(items);
+    }
     case 'list_downloads': return database.downloads();
     case 'clear_finished_downloads': database.clearFinishedDownloads(); emit('downloads-changed', database.downloads()); return;
     case 'list_passwords': return database.passwords();
@@ -1247,13 +1409,31 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         throw new Error('Linux parola kasası kullanılamıyor; parolalar içe aktarılmadı.');
       }
       if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('İşletim sistemi güvenli parola deposu kullanılamıyor.');
-      for (const item of args.items ?? []) database.insertPassword(item.name ?? item.url, item.url, item.username, await safeStorage.encryptStringAsync(item.password));
-      return (args.items ?? []).length;
+      if (!Array.isArray(args.items) || args.items.length > 2000) throw new Error('Parola içe aktarma sınırı aşıldı.');
+      let totalChars = 0;
+      const entries = args.items.map((item: any) => {
+        if (!item || typeof item !== 'object' || typeof item.url !== 'string' || typeof item.username !== 'string' || typeof item.password !== 'string' ||
+            item.url.length > 2048 || item.username.length > 1024 || item.password.length > 4096 || (item.name != null && (typeof item.name !== 'string' || item.name.length > 200))) {
+          throw new Error('Parola içe aktarma kaydı geçersiz.');
+        }
+        totalChars += item.url.length + item.username.length + item.password.length + (item.name?.length ?? 0);
+        if (totalChars > 8_000_000) throw new Error('Parola içe aktarma dosyası çok büyük.');
+        return { name: item.name || item.url, url: item.url, username: item.username, password: item.password };
+      });
+      const encrypted = [];
+      for (const item of entries) encrypted.push({ name: item.name, url: item.url, username: item.username, encrypted: await safeStorage.encryptStringAsync(item.password) });
+      database.insertPasswords(encrypted);
+      return entries.length;
     }
     case 'get_password': {
+      if (event.sender !== panelWindow?.webContents && event.sender !== mainWindow?.webContents) throw new Error('Parolalar yalnızca uygulamanın parola arayüzünden açılabilir.');
       const secret = database.passwordSecret(Number(args.id));
       if (!secret || !await safeStorage.isAsyncEncryptionAvailable()) throw new Error('Parola açılamadı.');
       return (await safeStorage.decryptStringAsync(Buffer.from(secret))).result;
+    }
+    case 'fill_password': {
+      if (event.sender !== panelWindow?.webContents && event.sender !== mainWindow?.webContents) throw new Error('Parola doldurma yalnızca uygulamanın parola arayüzünden başlatılabilir.');
+      return fillPasswordIntoActiveTab(Number(args.id));
     }
     case 'delete_password': database.deletePassword(Number(args.id)); return database.passwords();
     case 'check_updates': {
@@ -1320,6 +1500,9 @@ function createMainWindow() {
     ]);
     menu.popup({ window: mainWindow ?? undefined });
   });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  mainWindow.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   mainWindow.on('resize', () => { panelWindow?.close(); layoutTabs(); });
   mainWindow.on('app-command', (_event, command) => {
     const contents = activeTabId ? tabs.get(activeTabId)?.view.webContents : undefined;
@@ -1353,11 +1536,23 @@ function createMainWindow() {
 }
 
 app.whenReady().then(() => {
+  cleanupLegacyCaptureFiles();
   database = new LocalDatabase(app.getPath('userData'));
   adBlockEnabled = database.settings().adBlockEnabled;
-  ipcMain.handle('bagini:invoke', (event, message: { command: string; args?: Record<string, any> }) =>
-    invokeCommand(event, message.command, message.args));
+  ipcMain.handle('bagini:invoke', (event, message: unknown) => {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) throw new Error('IPC iletisi geçersiz.');
+    const request = message as { command?: unknown; args?: unknown };
+    if (typeof request.command !== 'string' || request.command.length > 80) throw new Error('IPC komut adı geçersiz.');
+    if (request.args !== undefined && (!request.args || typeof request.args !== 'object' || Array.isArray(request.args))) throw new Error('IPC argümanları geçersiz.');
+    const args = (request.args ?? {}) as Record<string, any>;
+    if (Object.keys(args).length > 64) throw new Error('IPC argüman sayısı sınırı aşıldı.');
+    return invokeCommand(event, request.command, args);
+  });
   browserSession = session.fromPartition(sharedSessionPartition);
+  // No site gets camera, microphone, geolocation, notifications, or other
+  // Chromium permissions until Bagin has a user-facing permission manager.
+  browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  browserSession.setPermissionCheckHandler(() => false);
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.on('checking-for-update', () => emit('update-status', { state: 'checking' }));
@@ -1368,12 +1563,13 @@ app.whenReady().then(() => {
   autoUpdater.on('error', (error) => emit('update-status', { state: 'error', message: error.message }));
   installAdBlocker();
   browserSession.on('will-download', (_event, item, contents) => {
-    const target = (contents && pendingDownloadPaths.get(contents.id)) || item.getSavePath() || path.join(app.getPath('downloads'), item.getFilename());
+    const fileName = safeDownloadFileName(item.getFilename());
+    const target = (contents && pendingDownloadPaths.get(contents.id)) || uniqueDownloadPath(app.getPath('downloads'), fileName);
     if (contents) pendingDownloadPaths.delete(contents.id);
     item.setSavePath(target);
-    const downloadId = database.insertDownload(item.getURL(), target, item.getFilename());
+    const downloadId = database.insertDownload(item.getURL(), target, fileName);
     const sendProgress = (state: 'downloading' | 'completed' | 'failed') => showDownloadToast({
-      id: downloadId, fileName: item.getFilename(), path: target,
+      id: downloadId, fileName, path: target,
       received: item.getReceivedBytes(), total: item.getTotalBytes(), state, language: browserLanguage(),
     });
     item.on('updated', () => sendProgress('downloading'));

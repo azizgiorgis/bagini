@@ -44,7 +44,7 @@ const translations = {
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
     privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', history: 'Yerel geçmişi kaydet', historyHint: 'Varsayılan olarak kapalıdır', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
     clearLocal: 'Yerel verileri ve yer imlerini sil', clearAll: 'Tüm Verileri Temizle', customEngine: 'Arama motoru ekle', engineName: 'Ad', engineTemplate: 'HTTPS adresi ({query})', add: 'Ekle', remove: 'Sil',
-    importPasswords: 'Parola CSV içe aktar', savedPasswords: 'Kayıtlı parolalar', noPasswords: 'Henüz parola aktarılmadı.', reveal: 'Göster', hide: 'Gizle', passwordLocal: 'Parolalar işletim sistemi kasasında saklanır.',
+    importPasswords: 'Parola CSV içe aktar', savedPasswords: 'Kayıtlı parolalar', noPasswords: 'Henüz parola aktarılmadı.', reveal: 'Göster', hide: 'Gizle', fillPassword: 'Etkin sayfada doldur', passwordFilled: 'Parola etkin sayfaya dolduruldu.', passwordNotFilled: 'Etkin sayfada uygun parola alanı bulunamadı.', passwordLocal: 'Parolalar işletim sistemi kasasında saklanır.',
     downloadTitle: 'İndirilenler', clearFinished: 'Tamamlananları temizle', downloading: 'İndiriliyor', completed: 'Tamamlandı', failed: 'Başarısız', noDownloads: 'Henüz indirme yok.',
     welcome: 'Bir adres yazın veya arayın.', focusAddress: 'Adres çubuğuna git', saved: 'Yer imi kaydedildi', importedBookmarks: 'yer imi içe aktarıldı', importedPasswords: 'parola güvenli kasaya aktarıldı', downloadEmpty: 'İndirilenler temizlendi',
     bookmarkPageTitle: 'Yer imleri', allBookmarks: 'Tüm yer imleri', newFolder: 'Yeni klasör', uncategorized: 'Sınıflandırılmamış', open: 'Aç', folder: 'Klasör', removeBookmark: 'Yer imini sil', backToPage: 'Sayfaya dön', noSuggestions: 'Eşleşme bulunamadı', fromBookmark: 'Yer imi', fromHistory: 'Geçmiş', sslInfo: 'Bağlantı güvenliği', secureConnection: 'Güvenli bağlantı', certificateSubject: 'Sertifika sahibi', certificateIssuer: 'Veren kuruluş', certificateValid: 'Geçerlilik', certificateFingerprint: 'SHA-256 parmak izi', certificateNames: 'Alan adları', certificateProtocol: 'Bağlantı protokolü', certificateCipher: 'Şifreleme', certificateTrusted: 'Sertifika geçerli ve güvenilir', certificateUntrusted: 'Sertifika doğrulaması başarısız', clipboardCut: 'Kes', clipboardCopy: 'Kopyala', clipboardPaste: 'Yapıştır', selectAll: 'Tümünü seç',
@@ -60,7 +60,7 @@ const translations = {
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
     privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', history: 'Save local history', historyHint: 'Off by default', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
     clearLocal: 'Clear local data and bookmarks', clearAll: 'Clear all data', customEngine: 'Add search engine', engineName: 'Name', engineTemplate: 'HTTPS URL ({query})', add: 'Add', remove: 'Remove',
-    importPasswords: 'Import password CSV', savedPasswords: 'Saved passwords', noPasswords: 'No passwords imported yet.', reveal: 'Show', hide: 'Hide', passwordLocal: 'Passwords are stored in the operating system keychain.',
+    importPasswords: 'Import password CSV', savedPasswords: 'Saved passwords', noPasswords: 'No passwords imported yet.', reveal: 'Show', hide: 'Hide', fillPassword: 'Fill active page', passwordFilled: 'Password filled into the active page.', passwordNotFilled: 'No suitable password field found on the active page.', passwordLocal: 'Passwords are stored in the operating system keychain.',
     downloadTitle: 'Downloads', clearFinished: 'Clear completed', downloading: 'Downloading', completed: 'Completed', failed: 'Failed', noDownloads: 'No downloads yet.',
     welcome: 'Enter an address or search.', focusAddress: 'Go to address bar', saved: 'Bookmark saved', importedBookmarks: 'bookmarks imported', importedPasswords: 'passwords imported into secure storage', downloadEmpty: 'Downloads cleared',
     bookmarkPageTitle: 'Bookmarks', allBookmarks: 'All bookmarks', newFolder: 'New folder', uncategorized: 'Unfiled', open: 'Open', folder: 'Folder', removeBookmark: 'Remove bookmark', backToPage: 'Return to page', noSuggestions: 'No matches found', fromBookmark: 'Bookmark', fromHistory: 'History', sslInfo: 'Connection security', secureConnection: 'Secure connection', certificateSubject: 'Certificate subject', certificateIssuer: 'Issued by', certificateValid: 'Validity', certificateFingerprint: 'SHA-256 fingerprint', certificateNames: 'Names', certificateProtocol: 'Connection protocol', certificateCipher: 'Encryption', certificateTrusted: 'Certificate is valid and trusted', certificateUntrusted: 'Certificate validation failed', clipboardCut: 'Cut', clipboardCopy: 'Copy', clipboardPaste: 'Paste', selectAll: 'Select all',
@@ -632,6 +632,11 @@ function App() {
     setVisiblePassword({ id, value: await invoke<string>('get_password', { id }) });
   });
 
+  const fillPassword = (id: number) => void run(async () => {
+    const filled = await invoke<boolean>('fill_password', { id });
+    setNotice(tr(settings.language, filled ? 'passwordFilled' : 'passwordNotFilled'));
+  });
+
   const clearFinishedDownloads = () => void run(async () => {
     await invoke('clear_finished_downloads');
     await refreshDownloads();
@@ -807,6 +812,7 @@ function App() {
                   <button className="subtle-button" type="button" onClick={() => passwordImportRef.current?.click()}>{tr(settings.language, 'importPasswords')}</button>
                   <div className="password-list">{passwords.length ? passwords.map((entry) => <div className="password-row" key={entry.id}>
                     <span><strong>{entry.name}</strong><small>{entry.username} · {entry.url}</small></span>
+                    <button className="subtle-button" type="button" onClick={() => fillPassword(entry.id)}>{tr(settings.language, 'fillPassword')}</button>
                     <button className="subtle-button" type="button" onClick={() => revealPassword(entry.id)}>{visiblePassword?.id === entry.id ? tr(settings.language, 'hide') : tr(settings.language, 'reveal')}</button>
                     {visiblePassword?.id === entry.id && <input className="revealed-secret" readOnly value={visiblePassword.value} aria-label={entry.name} />}
                   </div>) : <p className="empty-state">{tr(settings.language, 'noPasswords')}</p>}</div>

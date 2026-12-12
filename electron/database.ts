@@ -31,9 +31,12 @@ export class LocalDatabase {
   private readonly db: DatabaseSync;
 
   constructor(directory: string) {
-    fs.mkdirSync(directory, { recursive: true });
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    if (process.platform === 'linux') fs.chmodSync(directory, 0o700);
     // Keep the Tauri database intact until the explicit SQLite/keyring migration is implemented.
-    this.db = new DatabaseSync(path.join(directory, 'bagini-electron.sqlite3'));
+    const databasePath = path.join(directory, 'bagini-electron.sqlite3');
+    this.db = new DatabaseSync(databasePath);
+    if (process.platform === 'linux') fs.chmodSync(databasePath, 0o600);
     this.db.exec(`
       PRAGMA journal_mode=WAL;
       PRAGMA foreign_keys=ON;
@@ -77,6 +80,13 @@ export class LocalDatabase {
   }
 
   updateSettings(values: Partial<Settings>): Settings {
+    const known = new Set(['searchEngine', 'historyEnabled', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'setupComplete', 'language']);
+    if (Object.keys(values).some((key) => !known.has(key))) throw new Error('Bilinmeyen ayar alanı.');
+    if (values.searchEngine !== undefined && (typeof values.searchEngine !== 'string' || !this.searchEngines().some((engine) => engine.id === values.searchEngine))) throw new Error('Arama motoru seçimi geçersiz.');
+    for (const key of ['historyEnabled', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'setupComplete'] as const) {
+      if (values[key] !== undefined && typeof values[key] !== 'boolean') throw new Error(`${key} ayarı boolean olmalı.`);
+    }
+    if (values.language !== undefined && values.language !== 'tr' && values.language !== 'en') throw new Error('Dil seçimi geçersiz.');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     if (values.searchEngine) set.run('search_engine', values.searchEngine);
     if (values.historyEnabled !== undefined) set.run('history_enabled', String(values.historyEnabled));
@@ -93,8 +103,11 @@ export class LocalDatabase {
   }
 
   addSearchEngine(name: string, template: string): SearchEngine {
-    if (!template.includes('{query}') || !template.startsWith('https://')) throw new Error('HTTPS arama şablonu {query} içermeli.');
-    const engine = { id: `custom-${randomUUID()}`, name: name.trim(), template, builtIn: false };
+    const cleanedName = name.trim();
+    if (!cleanedName || cleanedName.length > 60 || template.length > 1024 || !template.includes('{query}') || !template.startsWith('https://')) throw new Error('HTTPS arama şablonu {query} içermeli.');
+    const parsed = new URL(template.replace('{query}', 'bagin'));
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new Error('Güvenli HTTPS arama adresi gerekli.');
+    const engine = { id: `custom-${randomUUID()}`, name: cleanedName, template, builtIn: false };
     this.db.prepare('INSERT INTO search_engines(id,name,template,built_in) VALUES (?,?,?,0)').run(engine.id, engine.name, template);
     return engine;
   }
@@ -125,7 +138,10 @@ export class LocalDatabase {
   }
 
   addBookmark(title: string, url: string, folder: string | null = null) {
-    this.db.prepare('INSERT INTO bookmarks(title,url,folder) VALUES (?,?,?) ON CONFLICT(url) DO UPDATE SET title=excluded.title,folder=excluded.folder').run(title, url, folder);
+    if (title.length > 500 || url.length > 8192 || (folder !== null && folder.length > 80)) throw new Error('Yer imi alanı izin verilen uzunluğu aşıyor.');
+    const parsed = new URL(url);
+    if (!['https:', 'http:'].includes(parsed.protocol)) throw new Error('Yer imi yalnızca HTTP veya HTTPS adresi olabilir.');
+    this.db.prepare('INSERT INTO bookmarks(title,url,folder) VALUES (?,?,?) ON CONFLICT(url) DO UPDATE SET title=excluded.title,folder=excluded.folder').run(title, parsed.toString(), folder);
   }
 
   removeBookmark(id: number) { this.db.prepare('DELETE FROM bookmarks WHERE id=?').run(id); }
@@ -149,6 +165,7 @@ export class LocalDatabase {
     this.db.prepare('DELETE FROM bookmark_folders WHERE name=?').run(name);
   }
   moveBookmark(id: number, folder: string | null) {
+    if (!Number.isSafeInteger(id) || id <= 0 || (folder !== null && folder.length > 80)) throw new Error('Yer imi taşıma bilgisi geçersiz.');
     this.db.prepare('UPDATE bookmarks SET folder=? WHERE id=?').run(folder, id);
   }
   deletePassword(id: number) { this.db.prepare('DELETE FROM passwords WHERE id=?').run(id); }
@@ -176,7 +193,11 @@ export class LocalDatabase {
     const insert = this.db.prepare('INSERT OR IGNORE INTO bookmarks(title,url,folder) VALUES (?,?,?)');
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      for (const row of items) insert.run(row.title, row.url, row.folder ?? null);
+      for (const row of items) {
+        const url = new URL(row.url);
+        if (!['https:', 'http:'].includes(url.protocol) || row.title.length > 500 || (row.folder && row.folder.length > 80)) throw new Error('Yer imi içe aktarma satırı geçersiz.');
+        insert.run(row.title, url.toString(), row.folder ?? null);
+      }
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -189,6 +210,16 @@ export class LocalDatabase {
     let origin = url;
     try { const parsed = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`); if (parsed.protocol !== 'https:') throw new Error(); origin = parsed.origin; } catch { throw new Error(`Parolalar yalnızca HTTPS siteleri için içe aktarılabilir: ${url}`); }
     this.db.prepare('INSERT INTO passwords(name,url,username,encrypted_secret) VALUES (?,?,?,?)').run(name, origin, username, encrypted);
+  }
+  insertPasswords(items: { name: string; url: string; username: string; encrypted: Uint8Array }[]) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const item of items) this.insertPassword(item.name, item.url, item.username, item.encrypted);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
   insertDownload(url: string, target: string, fileName: string) {
     const result = this.db.prepare("INSERT INTO downloads(url,path,file_name,status) VALUES (?,?,?,'downloading')").run(url, target, fileName);
@@ -208,6 +239,7 @@ export class LocalDatabase {
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
     set.run('search_engine', 'duckduckgo'); set.run('history_enabled', 'false'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('check_updates_on_startup', 'false'); set.run('setup_complete', 'true');
     for (const engine of defaultEngines) this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)').run(engine.id, engine.name, engine.template);
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   }
 
   clearFinishedDownloads() { this.db.prepare("DELETE FROM downloads WHERE status != 'downloading'").run(); }
