@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.19",
+  "version": "0.1.20",
   "license": "UNLICENSED",
   "author": "Bagin Maintainers <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",

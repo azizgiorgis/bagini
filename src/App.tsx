@@ -510,12 +510,13 @@ function App() {
     void run(() => invoke(command, { id: activeId }).then(() => undefined));
   };
 
-  const openPopover = (target: Exclude<Popover, null>, button: HTMLButtonElement) => {
+  const openPopover = (target: Exclude<Popover, null>) => {
     setPopover((current) => current === target ? null : target);
+    // Settings, screenshots and bookmark controls are rendered by this React
+    // window. Close any legacy BrowserWindow panel before showing the popover.
+    void invoke('close_panel').catch(() => undefined);
     if (target === 'bookmarks') void refreshBookmarks(bookmarkSearch).catch((error) => setNotice(String(error)));
     if (target === 'settings') void Promise.all([refreshEngines(), refreshPasswords(), refreshDownloads()]).catch((error) => setNotice(String(error)));
-    const rect = button.getBoundingClientRect();
-    void invoke('open_panel', { mode: target, anchor: { left: rect.left, bottom: rect.bottom, width: rect.width } }).catch((error) => setNotice(String(error)));
   };
 
   const openBookmarksPage = () => {
@@ -761,13 +762,13 @@ function App() {
         </div>
 
         <div className="right-actions">
-          <button className={`icon-button ${popover === 'screenshots' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-expanded={popover === 'screenshots'} onClick={(event) => openPopover('screenshots', event.currentTarget)}><Icon name="camera" /></button>
+          <button className={`icon-button ${popover === 'screenshots' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-expanded={popover === 'screenshots'} onClick={() => openPopover('screenshots')}><Icon name="camera" /></button>
           <button className="icon-button" type="button" title={tr(settings.language, 'copyAddress')} aria-label={tr(settings.language, 'copyAddress')} disabled={!activeTab || !/^https?:\/\//i.test(activeTab.url)} onClick={copyActiveAddress}><Icon name="copy" /></button>
           <button className="icon-button donate-button" type="button" title={tr(settings.language, 'donate')} aria-label={tr(settings.language, 'donate')} onClick={openDonate}><Icon name="heart" /></button>
           <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
             <Icon name="bookmark" />
           </button>
-          <button className={`icon-button ${popover === 'settings' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} aria-expanded={popover === 'settings'} onClick={(event) => openPopover('settings', event.currentTarget)}>
+          <button className={`icon-button ${popover === 'settings' ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} aria-expanded={popover === 'settings'} onClick={() => openPopover('settings')}>
             <img className="brand-mark" src={logo} alt="Bagin" />
           </button>
         </div>
