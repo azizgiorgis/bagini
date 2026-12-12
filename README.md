@@ -2,12 +2,16 @@
 
 Bagin, Chromium tabanlı bir masaüstü tarayıcısıdır. Hesap veya bulut eşitlemesi kullanmaz. Uygulamanın ayarları, yer imleri, indirme kayıtları, parolaları ve tarayıcı profili kullanıcının bilgisayarında saklanır. Parolalar, işletim sisteminin sunduğu korumayla `safeStorage` üzerinden şifrelenir. Geçmiş kaydı ayarlardan duraklatılabilir.
 
+Geliştirici: Aziz Atilla Yılmaz.
+
 Web sitelerini açmak için internet bağlantısı gerekir. Bagin, yerel tarama verilerini bir Bagin sunucusuna göndermez. Güncelleme denetimi ayarlardan açılabilir.
 
 ## İndirme
 
 - Tanıtım ve indirme sayfası: <https://azizgiorgis.github.io/bagini/>
 - GitHub sürümleri: <https://github.com/azizgiorgis/bagini/releases>
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), a certificate by [SignPath Foundation](https://signpath.org/).
 
 ## Kaynak koddan derleme
 
