@@ -1611,17 +1611,17 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'set_recording_paused', 'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'list_bookmark_folders',
-      'add_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download',
-      'move_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
-      'import_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_passwords', 'import_passwords', 'get_password', 'fill_password',
+      'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download',
+      'move_bookmark', 'update_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
+      'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_passwords', 'import_passwords', 'get_password', 'fill_password',
       'delete_password', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_session',
     ]),
     history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
     selection: new Set(['finish_area_capture', 'cancel_area_capture']),
     panel: new Set([
       'get_settings', 'update_settings', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks',
-      'list_bookmark_folders', 'add_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark',
-      'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'select_import_file', 'list_passwords',
+      'list_bookmark_folders', 'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark', 'update_bookmark',
+      'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'export_bookmarks', 'select_import_file', 'list_passwords',
       'import_passwords', 'get_password', 'fill_password', 'delete_password', 'list_downloads', 'open_download', 'reveal_download',
       'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
       'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
@@ -1994,7 +1994,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'suggest_addresses': return addressSuggestions(String(args.query ?? ''));
     case 'search_suggestions': return searchSuggestions(String(args.query ?? ''));
     case 'list_bookmark_folders': return database.bookmarkFolders();
-    case 'add_bookmark_folder': database.addBookmarkFolder(String(args.name), args.parentId == null ? null : Number(args.parentId)); return database.bookmarkFolders();
+    case 'add_bookmark_folder': return database.addBookmarkFolder(String(args.name), args.parentId == null ? null : Number(args.parentId));
+    case 'rename_bookmark_folder': database.renameBookmarkFolder(Number(args.id), String(args.name)); return;
     case 'remove_bookmark_folder': database.removeBookmarkFolder(Number(args.id)); return database.bookmarkFolders();
     case 'delete_bookmark_folder': database.removeBookmarkFolderByName(String(args.name)); return database.bookmarkFolders();
     case 'open_download': {
@@ -2007,7 +2008,13 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (item) shell.showItemInFolder(item.path);
       return;
     }
-    case 'move_bookmark': database.moveBookmark(Number(args.id), args.folder == null ? null : String(args.folder)); return;
+    case 'move_bookmark': {
+      const folder = Object.hasOwn(args, 'folderId') ? (args.folderId == null ? null : Number(args.folderId)) : (args.folder == null ? null : String(args.folder));
+      const position = args.position == null ? undefined : Number(args.position);
+      database.moveBookmark(Number(args.id), folder, position);
+      return;
+    }
+    case 'update_bookmark': database.updateBookmark(Number(args.id), String(args.title ?? ''), String(args.url ?? ''), args.folderId == null ? null : Number(args.folderId)); return;
     case 'add_active_bookmark': {
       const active = activeTabId ? tabs.get(activeTabId)?.info : undefined;
       if (active) database.addBookmark(active.title, active.url);
@@ -2024,12 +2031,25 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (!Array.isArray(args.items) || args.items.length > 10000) throw new Error('Yer imi içe aktarma sınırı aşıldı.');
       const items = args.items.map((item: any) => {
         if (!item || typeof item !== 'object' || typeof item.url !== 'string' || typeof item.title !== 'string' ||
-            item.url.length > 8192 || item.title.length > 500 || (item.folder != null && (typeof item.folder !== 'string' || item.folder.length > 80))) {
+            item.url.length > 8192 || item.title.length > 500 || (item.folder != null && (typeof item.folder !== 'string' || item.folder.length > 2048))) {
           throw new Error('Yer imi içe aktarma kaydı geçersiz.');
         }
         return { title: item.title, url: item.url, folder: item.folder ?? null };
       });
       return database.importBookmarks(items);
+    }
+    case 'export_bookmarks': {
+      const saveOptions: Electron.SaveDialogOptions = {
+        title: browserLanguage() === 'tr' ? 'Yer imlerini dışa aktar' : 'Export bookmarks',
+        defaultPath: path.join(app.getPath('downloads'), 'Bagin yer imleri.html'),
+        filters: [{ name: 'HTML', extensions: ['html'] }],
+      };
+      const result = mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showSaveDialog(mainWindow, saveOptions)
+        : await dialog.showSaveDialog(saveOptions);
+      if (result.canceled || !result.filePath) return null;
+      writeFileSync(result.filePath, database.exportBookmarksHtml(), { encoding: 'utf8', mode: 0o600 });
+      return result.filePath;
     }
     case 'list_downloads': return database.downloads();
     case 'clear_finished_downloads': database.clearFinishedDownloads(); emit('downloads-changed', database.downloads()); return;

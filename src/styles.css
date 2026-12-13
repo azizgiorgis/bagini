@@ -207,6 +207,64 @@ button { color: inherit; }
 .bookmark-page-empty svg { width: 24px; height: 24px; }
 .bookmark-page-empty strong { color: #dce0e6; font-size: 13px; }
 .bookmark-page-empty span { font-size: 10px; }
+.bookmarks-page { padding: 20px clamp(18px, 3vw, 40px) 16px; }
+.bookmarks-page-header { min-height: 68px; padding-bottom: 14px; }
+.bookmarks-page-header h1 { margin: 4px 0 2px; font-size: 23px; letter-spacing: -.025em; }
+.bookmarks-eyebrow { color: #9aaba0; letter-spacing: .08em; }
+.bookmarks-page-actions { gap: 6px; flex-wrap: wrap; }
+.bookmarks-page-actions .subtle-button, .bookmarks-page-actions .primary-button { min-height: 32px; padding: 0 10px; font-size: 10px; }
+.bookmarks-page-tools { padding: 12px 0; }
+.bookmark-page-search { height: 34px; border-radius: 7px; }
+.bookmarks-page-layout { grid-template-columns: minmax(210px, 260px) minmax(0, 1fr); gap: 18px; }
+.bookmark-folder-nav { gap: 3px; min-height: 0; padding: 3px 10px 6px 0; }
+.bookmark-folder-nav .bookmark-tree-root, .bookmark-folder-nav .bookmark-tree-select { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 31px; padding: 0 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #c3c6cf; font-size: 11px; text-align: left; cursor: pointer; }
+.bookmark-folder-nav .bookmark-tree-root { width: 100%; }
+.bookmark-folder-nav .bookmark-tree-root:hover, .bookmark-folder-nav .bookmark-tree-root.folder-active, .bookmark-tree-row.tree-selected { border-color: #343741; background: #252831; color: #f0f1f4; }
+.bookmark-tree-root svg, .bookmark-tree-select svg { width: 14px !important; height: 14px !important; flex: 0 0 14px !important; color: #a8b2a3 !important; }
+.bookmark-tree-root span, .bookmark-tree-select small { margin-left: auto; color: #89909b; font-size: 9px; }
+.bookmark-tree-folders { display: flex; flex-direction: column; gap: 1px; }
+.bookmark-tree-row { position: relative; display: flex; align-items: center; min-width: 0; min-height: 30px; padding-left: calc(var(--tree-depth, 0) * 14px); border: 1px solid transparent; border-radius: 6px; }
+.bookmark-tree-row:hover { background: #20232a; }
+.bookmark-folder-nav .bookmark-tree-row .tree-expander { display: grid; place-items: center; width: 18px; height: 24px; flex: 0 0 18px; min-height: 24px; padding: 0; border: 0; background: transparent; color: #9298a3; font-size: 13px; cursor: pointer; }
+.tree-expander:disabled { cursor: default; }
+.bookmark-folder-nav .bookmark-tree-select { flex: 1; justify-content: flex-start; min-width: 0; padding: 0 4px; }
+.bookmark-tree-select span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bookmark-tree-more { display: none; width: 24px; height: 24px; min-height: 24px !important; flex: 0 0 24px; padding: 0 !important; border: 0 !important; border-radius: 5px; background: transparent !important; color: #aeb3bf !important; cursor: pointer; }
+.bookmark-tree-row:hover .bookmark-tree-more, .bookmark-tree-more:focus-visible { display: block; }
+.bookmark-folder-menu { position: absolute; z-index: 20; top: 25px; right: 2px; display: flex; width: 160px; flex-direction: column; padding: 4px; border: 1px solid #3b3f49; border-radius: 7px; background: #252831; box-shadow: 0 8px 24px #0009; }
+.bookmark-folder-menu button { min-height: 0 !important; padding: 7px 8px !important; border: 0 !important; border-radius: 4px !important; background: transparent !important; color: #e2e4e9 !important; text-align: left; font-size: 10px !important; cursor: pointer; }
+.bookmark-folder-menu button:hover { background: #343842 !important; }
+.bookmark-table-wrap { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; }
+.bookmark-table-head, .bookmark-table-row { display: grid; grid-template-columns: minmax(180px, .9fr) minmax(150px, 1.15fr) minmax(190px, auto); align-items: center; column-gap: 10px; }
+.bookmark-table-head { min-height: 32px; padding: 0 12px; border-bottom: 1px solid #30333b; color: #969ca8; font-size: 9px; letter-spacing: .025em; }
+.bookmark-page-list { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: auto; padding: 2px 3px 18px 0; }
+.bookmark-table-row { position: relative; min-height: 42px; padding: 3px 8px 3px 12px; border-bottom: 1px solid #292c33; color: #dfe2e8; cursor: default; }
+.bookmark-table-row:hover { background: #20232a; }
+.bookmark-table-row.bookmark-row-selected { background: #252b30; }
+.bookmark-table-folder { cursor: pointer; }
+.bookmark-table-name { display: flex; align-items: center; min-width: 0; gap: 9px; }
+.bookmark-table-favicon { display: grid; place-items: center; width: 24px; height: 24px; flex: 0 0 24px; overflow: hidden; border: 1px solid #3a3e47; border-radius: 5px; background: #252831; color: #aeb4c0; }
+.bookmark-table-favicon svg { width: 14px; height: 14px; }
+.bookmark-table-favicon img { width: 17px; height: 17px; object-fit: contain; }
+.bookmark-table-copy { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.bookmark-table-copy strong, .bookmark-table-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bookmark-table-copy strong { color: #e7e9ee; font-size: 11px; font-weight: 550; }
+.bookmark-table-copy small { color: #898f9a; font-size: 9px; }
+.bookmark-table-url { overflow: hidden; color: #a7adb8; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.bookmark-table-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
+.bookmark-table-actions .icon-button { width: 25px; height: 25px; flex-basis: 25px; }
+.bookmark-table-actions .icon-button svg { width: 13px; height: 13px; }
+.bookmark-table-actions select { width: min(180px, 48%); min-width: 74px; height: 25px; padding: 0 5px; border: 1px solid #353943; border-radius: 5px; background: #20232a; color: #bfc4ce; font-size: 9px; }
+.bookmark-page-empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; min-height: 180px; color: #9ba0aa; }
+.bookmark-page-empty svg { width: 22px; height: 22px; }
+.bookmark-page-empty strong { color: #dce0e6; font-size: 12px; }
+.bookmark-page-empty span { font-size: 10px; }
+.bookmark-editor-backdrop { position: fixed; z-index: 10000; inset: 86px 0 0; display: grid; place-items: center; padding: 20px; background: #0b0c0fbb; }
+.bookmark-editor { display: flex; width: min(460px, 100%); flex-direction: column; gap: 14px; padding: 22px; border: 1px solid #3b3f49; border-radius: 11px; background: #20232a; box-shadow: 0 18px 50px #0009; }
+.bookmark-editor h2 { margin: 0 0 2px; font-size: 17px; }
+.bookmark-editor label { display: flex; flex-direction: column; gap: 6px; color: #aeb3bd; font-size: 10px; }
+.bookmark-editor input, .bookmark-editor select { height: 35px; padding: 0 9px; border: 1px solid #3b3f49; border-radius: 6px; background: #181a20; color: #e7e9ee; font-size: 11px; }
+.bookmark-editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 3px; }
 .certificate-backdrop { position: fixed; z-index: 12000; inset: 0; display: grid; place-items: center; padding: 18px; background: #06070ac7; -webkit-app-region: no-drag; }
 .certificate-dialog { width: min(620px, 100%); max-height: calc(100vh - 36px); overflow-y: auto; padding: 20px; border: 1px solid #3a3e48; border-radius: 14px; background: #20232a; box-shadow: 0 24px 80px #000b; }
 .certificate-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }

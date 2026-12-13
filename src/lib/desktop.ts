@@ -7,6 +7,13 @@ export function invoke<T = unknown>(command: string, args?: Record<string, unkno
   return Promise.reject(new Error('Bagin masaüstü köprüsü kullanılamıyor.'));
 }
 
+export function bookmarkInvoke<T = unknown>(method: keyof NonNullable<Window['bagini']>['bookmarks'], ...args: unknown[]): Promise<T> {
+  const api = window.bagini?.bookmarks;
+  if (!api) return Promise.reject(new Error('Yer imleri köprüsü kullanılamıyor.'));
+  const operation = api[method] as (...values: unknown[]) => Promise<unknown>;
+  return operation(...args) as Promise<T>;
+}
+
 export async function listen<T>(channel: string, callback: (event: Event<T>) => void): Promise<UnlistenFn> {
   if (!window.bagini) throw new Error('Bagin masaüstü köprüsü kullanılamıyor.');
   return window.bagini.listen(channel, (payload) => callback({ payload: payload as T }));

@@ -1,10 +1,24 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const allowedEvents = new Set(['tabs-changed', 'open-link-new-tab', 'new-tab-request', 'focus-address-bar', 'downloads-changed', 'open-history', 'history-changed', 'panel-closed', 'settings-changed', 'screenshot-preview', 'update-status', 'aux-state', 'address-suggestions', 'address-suggestions-closed', 'credential-saved']);
+const invokeMain = (command: string, args?: Record<string, unknown>) =>
+  ipcRenderer.invoke('bagini:invoke', { command, args });
 
 contextBridge.exposeInMainWorld('bagini', {
-  invoke: (command: string, args?: Record<string, unknown>) =>
-    ipcRenderer.invoke('bagini:invoke', { command, args }),
+  invoke: invokeMain,
+  bookmarks: {
+    list: (search = '') => invokeMain('list_bookmarks', { search }),
+    folders: () => invokeMain('list_bookmark_folders'),
+    createFolder: (name: string, parentId: number | null) => invokeMain('add_bookmark_folder', { name, parentId }),
+    renameFolder: (id: number, name: string) => invokeMain('rename_bookmark_folder', { id, name }),
+    deleteFolder: (id: number) => invokeMain('remove_bookmark_folder', { id }),
+    add: (title: string, url: string, folderId: number | null) => invokeMain('add_bookmark', { title, input: url, folder: folderId }),
+    update: (id: number, title: string, url: string, folderId: number | null) => invokeMain('update_bookmark', { id, title, url, folderId }),
+    move: (id: number, folderId: number | null, position?: number) => invokeMain('move_bookmark', { id, folderId, position }),
+    remove: (id: number) => invokeMain('remove_bookmark', { id }),
+    importHtml: (items: { title: string; url: string; folder: string | null }[]) => invokeMain('import_bookmarks', { items }),
+    exportHtml: () => invokeMain('export_bookmarks'),
+  },
   listen: (channel: string, callback: (payload: unknown) => void) => {
     if (!allowedEvents.has(channel)) throw new Error('Unsupported app event');
     const eventName = `bagini:event:${channel}`;

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { copyTextToClipboard, invoke, listen, type UnlistenFn } from './lib/desktop';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { bookmarkInvoke, copyTextToClipboard, invoke, listen, type UnlistenFn } from './lib/desktop';
 import logo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 
@@ -15,8 +15,9 @@ type Settings = {
   setupComplete: boolean;
   language: 'tr' | 'en';
 };
-type Bookmark = { id: number; title: string; url: string; folder: string | null; createdAt: string };
-type BookmarkFolder = { id: number; name: string; parentId: number | null };
+type Bookmark = { id: number; title: string; url: string; folder: string | null; folderId: number | null; sortOrder: number; createdAt: string };
+type BookmarkFolder = { id: number; name: string; parentId: number | null; sortOrder: number; count: number };
+type BookmarkEditor = { id: number | null; title: string; url: string; folderId: number | null };
 type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
 type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 type PasswordEntry = { id: number; name: string; url: string; username: string };
@@ -50,6 +51,7 @@ const translations = {
     downloadTitle: 'İndirilenler', clearFinished: 'Tamamlananları temizle', downloading: 'İndiriliyor', completed: 'Tamamlandı', failed: 'Başarısız', noDownloads: 'Henüz indirme yok.',
     welcome: 'Bir adres yazın veya arayın.', focusAddress: 'Adres çubuğuna git', saved: 'Yer imi kaydedildi', importedBookmarks: 'yer imi içe aktarıldı', importedPasswords: 'parola güvenli kasaya aktarıldı', downloadEmpty: 'İndirilenler temizlendi', startupMode: 'Başlangıçta açılacak sayfa', startWithLauncher: 'Başlatıcı sayfası ile başla', restoreLastTabs: 'Son sekmeler ile başla', restoreLastTabsHint: 'Açık sekmeler ve sıraları kapanışta bu cihazda saklanır', defaultBrowserReady: 'Bagin varsayılan tarayıcınız', makeDefaultBrowser: 'Varsayılan tarayıcı yap',
     bookmarkPageTitle: 'Yer imleri', allBookmarks: 'Tüm yer imleri', newFolder: 'Yeni klasör', uncategorized: 'Sınıflandırılmamış', open: 'Aç', folder: 'Klasör', removeBookmark: 'Yer imini sil', backToPage: 'Sayfaya dön', noSuggestions: 'Eşleşme bulunamadı', fromBookmark: 'Yer imi', fromHistory: 'Geçmiş', sslInfo: 'Bağlantı güvenliği', secureConnection: 'Güvenli bağlantı', certificateSubject: 'Sertifika sahibi', certificateIssuer: 'Veren kuruluş', certificateValid: 'Geçerlilik', certificateFingerprint: 'SHA-256 parmak izi', certificateNames: 'Alan adları', certificateProtocol: 'Bağlantı protokolü', certificateCipher: 'Şifreleme', certificateTrusted: 'Sertifika geçerli ve güvenilir', certificateUntrusted: 'Sertifika doğrulaması başarısız', clipboardCut: 'Kes', clipboardCopy: 'Kopyala', clipboardPaste: 'Yapıştır', selectAll: 'Tümünü seç',
+    bookmarkWebsite: 'Ad / Web sitesi', bookmarkAddress: 'Adres', addBookmark: 'Yeni yer imi ekle', exportHtml: 'HTML dışa aktar', addSubfolder: 'Alt klasör ekle', renameFolder: 'Adını değiştir', deleteFolder: 'Klasörü sil', editBookmark: 'Düzenle', moveToFolder: 'Klasöre taşı', bookmarkFolderDeleteHint: 'İçindeki yer imleri ve alt klasörler üst klasöre taşınır.', saveChanges: 'Değişiklikleri kaydet', cancel: 'İptal', folderName: 'Klasör adı', selectFolder: 'Klasör seç', noBookmarksInFolder: 'Bu klasörde yer imi yok.', noSearchResults: 'Eşleşen yer imi bulunamadı.',
     securityWarningTitle: 'Bağlantınız güvenli değil', securityWarningBody: 'Sunucu bağlantıyı kesmiş veya güvenli bağlantı doğrulanamamış olabilir. Bu sayfaya devam ederseniz verileriniz şifrelenmeden gönderilebilir.', securityWarningReason: 'Bağlantı sorunu', certificateWarningTitle: 'Bağlantınız güvenli değil', certificateWarningBody: 'Bu sitenin güvenlik sertifikası doğrulanamadı. Devam ederseniz gönderdiğiniz bilgiler veya oturumunuz başkaları tarafından görülebilir.', retryConnection: 'Yeniden dene', insecureHttpFallback: 'Güvenli olmayan HTTP ile devam et', goBackSafe: 'Geri dön', continueUnsafe: 'Yine de devam et', insecureLabel: 'Güvenli değil', httpRiskBody: 'Bu sayfa HTTPS kullanmıyor. Gönderdiğiniz bilgiler şifrelenmeden iletilebilir ve aynı ağdaki kişilerce görülebilir.', certificateRiskBody: 'Bu site için sertifika doğrulamasını bu sekmede geçtiniz. Bağlantı şifreli olsa da karşı tarafın kimliği doğrulanmış değildir.', closeRiskInfo: 'Kapat',
     setupTitle: 'Bagin’i kişiselleştirin', setupIntro: 'Tercihleriniz yalnızca bu cihazda saklanır. İstediğiniz zaman ayarlardan değiştirebilirsiniz.', defaultBrowserChoice: 'Bagin’ı varsayılan tarayıcı yap', defaultBrowserHint: 'İşletim sisteminin varsayılan uygulama ekranı açılır; son onayı siz verirsiniz.', checkUpdatesChoice: 'Başlangıçta güncellemeleri denetle', checkUpdatesHint: 'Güncelleme denetimi yalnızca bu seçenek açıksa yapılır.', startUsing: 'Bagin’ı kullanmaya başla',
   },
@@ -67,6 +69,7 @@ const translations = {
     downloadTitle: 'Downloads', clearFinished: 'Clear completed', downloading: 'Downloading', completed: 'Completed', failed: 'Failed', noDownloads: 'No downloads yet.',
     welcome: 'Enter an address or search.', focusAddress: 'Go to address bar', saved: 'Bookmark saved', importedBookmarks: 'bookmarks imported', importedPasswords: 'passwords imported into secure storage', downloadEmpty: 'Downloads cleared', startupMode: 'Page to open at startup', startWithLauncher: 'Start with launcher page', restoreLastTabs: 'Start with previous tabs', restoreLastTabsHint: 'Open tabs and their order are saved on this device when you close Bagin', defaultBrowserReady: 'Bagin is your default browser', makeDefaultBrowser: 'Make default browser',
     bookmarkPageTitle: 'Bookmarks', allBookmarks: 'All bookmarks', newFolder: 'New folder', uncategorized: 'Unfiled', open: 'Open', folder: 'Folder', removeBookmark: 'Remove bookmark', backToPage: 'Return to page', noSuggestions: 'No matches found', fromBookmark: 'Bookmark', fromHistory: 'History', sslInfo: 'Connection security', secureConnection: 'Secure connection', certificateSubject: 'Certificate subject', certificateIssuer: 'Issued by', certificateValid: 'Validity', certificateFingerprint: 'SHA-256 fingerprint', certificateNames: 'Names', certificateProtocol: 'Connection protocol', certificateCipher: 'Encryption', certificateTrusted: 'Certificate is valid and trusted', certificateUntrusted: 'Certificate validation failed', clipboardCut: 'Cut', clipboardCopy: 'Copy', clipboardPaste: 'Paste', selectAll: 'Select all',
+    bookmarkWebsite: 'Name / Website', bookmarkAddress: 'Address', addBookmark: 'Add bookmark', exportHtml: 'Export HTML', addSubfolder: 'Add subfolder', renameFolder: 'Rename', deleteFolder: 'Delete folder', editBookmark: 'Edit', moveToFolder: 'Move to folder', bookmarkFolderDeleteHint: 'Bookmarks and subfolders inside it will move to its parent folder.', saveChanges: 'Save changes', cancel: 'Cancel', folderName: 'Folder name', selectFolder: 'Choose folder', noBookmarksInFolder: 'No bookmarks in this folder.', noSearchResults: 'No matching bookmarks.',
     securityWarningTitle: 'Your connection is not secure', securityWarningBody: 'The server may have closed the connection or the secure connection could not be verified. Continuing may send your data without encryption.', securityWarningReason: 'Connection problem', certificateWarningTitle: 'Your connection is not secure', certificateWarningBody: 'This site’s security certificate could not be verified. If you continue, information you send or your session may be visible to others.', retryConnection: 'Try again', insecureHttpFallback: 'Continue over HTTP (not secure)', goBackSafe: 'Go back', continueUnsafe: 'Continue anyway', insecureLabel: 'Not secure', httpRiskBody: 'This page does not use HTTPS. Information you send may be transmitted without encryption and could be seen by people on the same network.', certificateRiskBody: 'You bypassed certificate verification for this site in this tab. The connection may be encrypted, but the site identity is not verified.', closeRiskInfo: 'Close',
     setupTitle: 'Set up Bagin', setupIntro: 'Your choices stay on this device. You can change them later in Settings.', defaultBrowserChoice: 'Make Bagin the default browser', defaultBrowserHint: 'Your operating system settings will open so you can confirm the default app.', checkUpdatesChoice: 'Check for updates on startup', checkUpdatesHint: 'Updates are checked only when this option is enabled.', startUsing: 'Start using Bagin',
   },
@@ -149,7 +152,11 @@ function App() {
   const [bookmarkFolders, setBookmarkFolders] = useState<BookmarkFolder[]>([]);
   const [bookmarkPage, setBookmarkPage] = useState(false);
   const [bookmarkPageSearch, setBookmarkPageSearch] = useState('');
-  const [selectedBookmarkFolder, setSelectedBookmarkFolder] = useState<string | null>(null);
+  const [selectedBookmarkFolder, setSelectedBookmarkFolder] = useState<number | null | 'unfiled'>(null);
+  const [expandedBookmarkFolders, setExpandedBookmarkFolders] = useState<Set<number>>(new Set());
+  const [bookmarkFolderActionsId, setBookmarkFolderActionsId] = useState<number | null>(null);
+  const [selectedBookmarkId, setSelectedBookmarkId] = useState<number | null>(null);
+  const [bookmarkEditor, setBookmarkEditor] = useState<BookmarkEditor | null>(null);
   const [addressSuggestions, setAddressSuggestions] = useState<AddressSuggestion[]>([]);
   const [addressSuggestionsOpen, setAddressSuggestionsOpen] = useState(false);
   const [selectedSuggestion, setSelectedSuggestion] = useState(-1);
@@ -195,11 +202,11 @@ function App() {
   }, [applySnapshot]);
 
   const refreshBookmarks = useCallback(async (search = '') => {
-    const result = await invoke<Bookmark[]>('list_bookmarks', { search: search || null });
+    const result = await bookmarkInvoke<Bookmark[]>('list', search);
     setBookmarks(result);
   }, []);
   const refreshBookmarkFolders = useCallback(async () => {
-    setBookmarkFolders(await invoke<BookmarkFolder[]>('list_bookmark_folders'));
+    setBookmarkFolders(await bookmarkInvoke<BookmarkFolder[]>('folders'));
   }, []);
 
   const refreshEngines = useCallback(async () => {
@@ -584,14 +591,67 @@ function App() {
     await refreshTabs();
   });
 
-  const createBookmarkFolder = () => {
-    const name = window.prompt(settings.language === 'tr' ? 'Yeni klasör adı' : 'New folder name');
+  const createBookmarkFolder = (parentId: number | null = typeof selectedBookmarkFolder === 'number' ? selectedBookmarkFolder : null) => {
+    const name = window.prompt(tr(settings.language, 'folderName'));
     if (!name?.trim()) return;
     void run(async () => {
-      await invoke('add_bookmark_folder', { name: name.trim(), parentId: null });
+      const id = await bookmarkInvoke<number | null>('createFolder', name.trim(), parentId);
       await refreshBookmarkFolders();
+      if (id !== null) {
+        setSelectedBookmarkFolder(id);
+        setExpandedBookmarkFolders((current) => {
+          const next = new Set(current);
+          if (parentId !== null) next.add(parentId);
+          next.add(id);
+          return next;
+        });
+      }
     });
   };
+
+  const renameBookmarkFolder = (folder: BookmarkFolder) => {
+    const name = window.prompt(tr(settings.language, 'renameFolder'), folder.name);
+    if (!name?.trim() || name.trim() === folder.name) return;
+    void run(async () => {
+      await bookmarkInvoke('renameFolder', folder.id, name.trim());
+      await Promise.all([refreshBookmarkFolders(), refreshBookmarks(bookmarkPageSearch)]);
+      setBookmarkFolderActionsId(null);
+    });
+  };
+
+  const deleteBookmarkFolder = (folder: BookmarkFolder) => {
+    const accepted = window.confirm(`${tr(settings.language, 'deleteFolder')} “${folder.name}”?\n\n${tr(settings.language, 'bookmarkFolderDeleteHint')}`);
+    if (!accepted) return;
+    void run(async () => {
+      await bookmarkInvoke('deleteFolder', folder.id);
+      if (selectedBookmarkFolder === folder.id) setSelectedBookmarkFolder(folder.parentId ?? null);
+      await Promise.all([refreshBookmarkFolders(), refreshBookmarks(bookmarkPageSearch)]);
+      setBookmarkFolderActionsId(null);
+    });
+  };
+
+  const openBookmarkEditor = (bookmark?: Bookmark) => {
+    const currentUrl = activeTab && /^https?:\/\//i.test(activeTab.url) ? activeTab.url : '';
+    setBookmarkEditor(bookmark
+      ? { id: bookmark.id, title: bookmark.title, url: bookmark.url, folderId: bookmark.folderId }
+      : { id: null, title: currentUrl ? displayTitle(activeTab!) : '', url: currentUrl, folderId: typeof selectedBookmarkFolder === 'number' ? selectedBookmarkFolder : null });
+  };
+
+  const saveBookmarkEditor = () => void run(async () => {
+    if (!bookmarkEditor || !bookmarkEditor.title.trim() || !bookmarkEditor.url.trim()) return;
+    const targetUrl = /^https?:\/\//i.test(bookmarkEditor.url.trim()) ? bookmarkEditor.url.trim() : `https://${bookmarkEditor.url.trim()}`;
+    if (bookmarkEditor.id === null) await bookmarkInvoke('add', bookmarkEditor.title.trim(), targetUrl, bookmarkEditor.folderId);
+    else await bookmarkInvoke('update', bookmarkEditor.id, bookmarkEditor.title.trim(), targetUrl, bookmarkEditor.folderId);
+    setBookmarkEditor(null);
+    await Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]);
+  });
+
+  const openBookmarkInNewTab = (target: string) => void run(async () => {
+    await invoke('create_tab', { input: target });
+    setBookmarkPage(false);
+    setPopover(null);
+    await refreshTabs();
+  });
 
   const inspectCertificate = () => void run(async () => {
     if (!activeTab?.url.startsWith('https://')) return;
@@ -621,20 +681,85 @@ function App() {
   });
 
   const filteredPageBookmarks = bookmarks.filter((item) =>
-    (selectedBookmarkFolder === null || (selectedBookmarkFolder === '' ? !item.folder : item.folder === selectedBookmarkFolder)) &&
+    (selectedBookmarkFolder === null || (selectedBookmarkFolder === 'unfiled' ? item.folderId === null : item.folderId === selectedBookmarkFolder)) &&
     (!bookmarkPageSearch || `${item.title} ${item.url} ${item.folder ?? ''}`.toLowerCase().includes(bookmarkPageSearch.toLowerCase())));
+  const bookmarkFoldersByParent = new Map<number | null, BookmarkFolder[]>();
+  for (const folder of bookmarkFolders) bookmarkFoldersByParent.set(folder.parentId, [...(bookmarkFoldersByParent.get(folder.parentId) ?? []), folder]);
+  const folderPathLabel = (folderId: number | null) => {
+    if (folderId === null) return tr(settings.language, 'uncategorized');
+    const names: string[] = [];
+    let current = bookmarkFolders.find((folder) => folder.id === folderId);
+    while (current) {
+      names.unshift(current.name);
+      current = current.parentId === null ? undefined : bookmarkFolders.find((folder) => folder.id === current?.parentId);
+    }
+    return names.join(' / ');
+  };
+  const directFolders = bookmarkPageSearch.trim() ? [] : selectedBookmarkFolder === null
+    ? bookmarkFoldersByParent.get(null) ?? []
+    : typeof selectedBookmarkFolder === 'number' ? bookmarkFoldersByParent.get(selectedBookmarkFolder) ?? [] : [];
+  const directPageBookmarks = bookmarkPageSearch.trim() || selectedBookmarkFolder === null
+    ? filteredPageBookmarks
+    : selectedBookmarkFolder === 'unfiled' ? filteredPageBookmarks : filteredPageBookmarks.filter((bookmark) => bookmark.folderId === selectedBookmarkFolder);
+
+  const toggleBookmarkFolder = (id: number) => setExpandedBookmarkFolders((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  const moveBookmarkToFolder = (id: number, folderId: number | null, position?: number) => void run(async () => {
+    await bookmarkInvoke('move', id, folderId, position);
+    await Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]);
+  });
+
+  const exportBookmarksHtml = () => void run(async () => {
+    await bookmarkInvoke('exportHtml');
+  });
+
+  const bookmarkFavicon = (url: string) => {
+    try {
+      const origin = new URL(url).origin;
+      return tabs.find((tab) => {
+        try { return new URL(tab.url).origin === origin && tab.favicon; } catch { return false; }
+      })?.favicon;
+    } catch { return undefined; }
+  };
+
+  const renderBookmarkFolder = (folder: BookmarkFolder, depth = 0): ReactNode => {
+    const children = bookmarkFoldersByParent.get(folder.id) ?? [];
+    const expanded = expandedBookmarkFolders.has(folder.id);
+    const selected = selectedBookmarkFolder === folder.id;
+    return <div className="bookmark-tree-group" key={folder.id}>
+      <div className={`bookmark-tree-row ${selected ? 'tree-selected' : ''}`} style={{ '--tree-depth': depth } as CSSProperties}
+        onDragOver={(event) => { if (event.dataTransfer.types.includes('text/plain')) event.preventDefault(); }}
+        onDrop={(event) => { event.preventDefault(); const id = Number(event.dataTransfer.getData('text/plain')); if (id > 0) moveBookmarkToFolder(id, folder.id); }}>
+        <button className="tree-expander" type="button" aria-label={expanded ? 'Daralt' : 'Genişlet'} aria-expanded={expanded} disabled={!children.length} onClick={() => toggleBookmarkFolder(folder.id)}>{children.length ? expanded ? '▾' : '▸' : ''}</button>
+        <button className="bookmark-tree-select" type="button" aria-current={selected ? 'page' : undefined} onClick={() => setSelectedBookmarkFolder(folder.id)} onDoubleClick={() => toggleBookmarkFolder(folder.id)} onKeyDown={(event) => { if (event.key === 'F2') { event.preventDefault(); renameBookmarkFolder(folder); } }} onContextMenu={(event) => { event.preventDefault(); setBookmarkFolderActionsId(bookmarkFolderActionsId === folder.id ? null : folder.id); }}>
+          <Icon name="folder" /><span>{folder.name}</span><small>{folder.count}</small>
+        </button>
+        <button className="bookmark-tree-more" type="button" title={tr(settings.language, 'folder')} aria-label={`${folder.name} ${tr(settings.language, 'folder')}`} onClick={() => setBookmarkFolderActionsId(bookmarkFolderActionsId === folder.id ? null : folder.id)}>···</button>
+        {bookmarkFolderActionsId === folder.id && <div className="bookmark-folder-menu">
+          <button type="button" onClick={() => { setBookmarkFolderActionsId(null); createBookmarkFolder(folder.id); }}>{tr(settings.language, 'addSubfolder')}</button>
+          <button type="button" onClick={() => renameBookmarkFolder(folder)}>{tr(settings.language, 'renameFolder')}</button>
+          <button type="button" onClick={() => deleteBookmarkFolder(folder)}>{tr(settings.language, 'deleteFolder')}</button>
+        </div>}
+      </div>
+      {expanded && children.map((child) => renderBookmarkFolder(child, depth + 1))}
+    </div>;
+  };
 
   const addBookmark = () => {
     if (!activeTab) return;
     void run(async () => {
-      await invoke('add_bookmark', { title: displayTitle(activeTab), input: activeTab.url, folder: null });
+      await bookmarkInvoke('add', displayTitle(activeTab), activeTab.url, typeof selectedBookmarkFolder === 'number' ? selectedBookmarkFolder : null);
       await refreshBookmarks(bookmarkSearch);
       setNotice(tr(settings.language, 'saved'));
     });
   };
 
   const removeBookmark = (id: number) => void run(async () => {
-    await invoke('remove_bookmark', { id });
+    await bookmarkInvoke('remove', id);
     await refreshBookmarks(bookmarkSearch);
   });
 
@@ -689,9 +814,9 @@ function App() {
     if (!file) return;
     void run(async () => {
       const items = parseBookmarkHtml(await file.text());
-      const count = await invoke<number>('import_bookmarks', { items });
+      const count = await bookmarkInvoke<number>('importHtml', items);
       await refreshBookmarks(bookmarkPage ? bookmarkPageSearch : bookmarkSearch);
-      if (bookmarkPage) await refreshBookmarkFolders();
+      await refreshBookmarkFolders();
       setNotice(`${count} ${tr(settings.language, 'importedBookmarks')}`);
     });
   };
@@ -878,12 +1003,13 @@ function App() {
       </div>}
       {bookmarkPage && <section className="bookmarks-page" aria-label={tr(settings.language, 'bookmarkPageTitle')}>
         <header className="bookmarks-page-header">
-          <div><span className="bookmarks-eyebrow">BAGIN · {tr(settings.language, 'localOnly')}</span><h1>{tr(settings.language, 'bookmarkPageTitle')}</h1><p>{bookmarks.length} {tr(settings.language, 'bookmarkCount')}</p></div>
+          <div><span className="bookmarks-eyebrow">BAGIN · {tr(settings.language, 'localOnly')}</span><h1>{tr(settings.language, 'bookmarkPageTitle')}</h1><p>{selectedBookmarkFolder === null ? `${bookmarks.length} ${tr(settings.language, 'bookmarkCount')}` : selectedBookmarkFolder === 'unfiled' ? tr(settings.language, 'uncategorized') : folderPathLabel(selectedBookmarkFolder)}</p></div>
           <div className="bookmarks-page-actions">
             <input ref={bookmarkImportRef} className="file-input" type="file" accept=".html,.htm,text/html" onChange={importBookmarks} />
             <button type="button" className="subtle-button" onClick={() => bookmarkImportRef.current?.click()}>{tr(settings.language, 'importHtml')}</button>
-            <button type="button" className="subtle-button" onClick={createBookmarkFolder}>{tr(settings.language, 'newFolder')}</button>
-            <button type="button" className="primary-button" disabled={!activeTab} onClick={() => void addBookmark()}><Icon name="star" />{tr(settings.language, 'save')}</button>
+            <button type="button" className="subtle-button" onClick={exportBookmarksHtml}>{tr(settings.language, 'exportHtml')}</button>
+            <button type="button" className="subtle-button" onClick={() => createBookmarkFolder()}>{tr(settings.language, 'newFolder')}</button>
+            <button type="button" className="primary-button" onClick={() => openBookmarkEditor()}><Icon name="plus" />{tr(settings.language, 'addBookmark')}</button>
             <button type="button" className="icon-button bookmarks-return" title={tr(settings.language, 'backToPage')} aria-label={tr(settings.language, 'backToPage')} onClick={() => setBookmarkPage(false)}><Icon name="close" /></button>
           </div>
         </header>
@@ -892,20 +1018,40 @@ function App() {
           <span>{filteredPageBookmarks.length} / {bookmarks.length}</span>
         </div>
         <div className="bookmarks-page-layout">
-          <nav className="bookmark-folder-nav" aria-label={tr(settings.language, 'folder')}>
-            <button className={!selectedBookmarkFolder ? 'folder-active' : ''} type="button" onClick={() => setSelectedBookmarkFolder(null)}><Icon name="bookmark" />{tr(settings.language, 'allBookmarks')}<span>{bookmarks.length}</span></button>
-            {bookmarkFolders.map((folder) => <button className={selectedBookmarkFolder === folder.name ? 'folder-active' : ''} type="button" key={folder.id} onClick={() => setSelectedBookmarkFolder(folder.name)}><Icon name="folder" />{folder.name}<span>{bookmarks.filter((item) => item.folder === folder.name).length}</span></button>)}
-            <button className={selectedBookmarkFolder === '' ? 'folder-active' : ''} type="button" onClick={() => setSelectedBookmarkFolder('')}><Icon name="globe" />{tr(settings.language, 'uncategorized')}<span>{bookmarks.filter((item) => !item.folder).length}</span></button>
+          <nav className="bookmark-folder-nav" aria-label={tr(settings.language, 'folder')} role="tree">
+            <button className={`bookmark-tree-root ${selectedBookmarkFolder === null ? 'folder-active' : ''}`} type="button" onClick={() => setSelectedBookmarkFolder(null)}><Icon name="bookmark" />{tr(settings.language, 'allBookmarks')}<span>{bookmarks.length}</span></button>
+            <div className="bookmark-tree-folders">{(bookmarkFoldersByParent.get(null) ?? []).map((folder) => renderBookmarkFolder(folder))}</div>
+            <button className={`bookmark-tree-root ${selectedBookmarkFolder === 'unfiled' ? 'folder-active' : ''}`} type="button" onClick={() => setSelectedBookmarkFolder('unfiled')}><Icon name="globe" />{tr(settings.language, 'uncategorized')}<span>{bookmarks.filter((item) => item.folderId === null).length}</span></button>
           </nav>
-          <div className="bookmark-page-list">
-            {filteredPageBookmarks.length ? filteredPageBookmarks.map((bookmark) => <article className="bookmark-card" key={bookmark.id}>
-              <button className="bookmark-card-main" type="button" onClick={() => openBookmarkUrl(bookmark.url)}><span className="bookmark-card-icon"><Icon name="globe" /></span><span className="bookmark-card-copy"><strong>{bookmark.title || bookmark.url}</strong><small>{bookmark.url}</small></span></button>
-              <label className="bookmark-folder-select"><Icon name="folder" /><select aria-label={`${tr(settings.language, 'folder')}: ${bookmark.title}`} value={bookmark.folder ?? ''} onChange={(event) => void run(async () => { await invoke('move_bookmark', { id: bookmark.id, folder: event.target.value || null }); await refreshBookmarks(bookmarkPageSearch); await refreshBookmarkFolders(); })}><option value="">{tr(settings.language, 'uncategorized')}</option>{bookmarkFolders.map((folder) => <option value={folder.name} key={folder.id}>{folder.name}</option>)}</select></label>
-              <button className="icon-button bookmark-delete" type="button" title={tr(settings.language, 'removeBookmark')} aria-label={`${tr(settings.language, 'removeBookmark')}: ${bookmark.title}`} onClick={() => void run(async () => { await invoke('remove_bookmark', { id: bookmark.id }); await refreshBookmarks(bookmarkPageSearch); })}><Icon name="trash" /></button>
-            </article>) : <div className="bookmark-page-empty"><Icon name="bookmark" /><strong>{tr(settings.language, 'emptyBookmarks')}</strong><span>{tr(settings.language, 'localOnly')}</span></div>}
+          <div className="bookmark-table-wrap" onDragOver={(event) => { if (event.dataTransfer.types.includes('text/plain')) event.preventDefault(); }} onDrop={(event) => { if (selectedBookmarkFolder === 'unfiled') { event.preventDefault(); const id = Number(event.dataTransfer.getData('text/plain')); if (id > 0) moveBookmarkToFolder(id, null); } }}>
+            <div className="bookmark-table-head"><span>{tr(settings.language, 'bookmarkWebsite')}</span><span>{tr(settings.language, 'bookmarkAddress')}</span><span aria-hidden="true" /></div>
+            <div className="bookmark-page-list" role="grid" aria-label={tr(settings.language, 'bookmarkPageTitle')}>
+              {directFolders.map((folder) => <div className="bookmark-table-row bookmark-table-folder" role="row" key={`folder-${folder.id}`} onClick={() => setSelectedBookmarkFolder(folder.id)} onDoubleClick={() => { setSelectedBookmarkFolder(folder.id); setExpandedBookmarkFolders((current) => new Set(current).add(folder.id)); }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const id = Number(event.dataTransfer.getData('text/plain')); if (id > 0) moveBookmarkToFolder(id, folder.id); }}>
+                <div className="bookmark-table-name"><span className="bookmark-table-favicon"><Icon name="folder" /></span><span className="bookmark-table-copy"><strong>{folder.name}</strong><small>{tr(settings.language, 'folder')} · {folder.count}</small></span></div>
+                <span className="bookmark-table-url">{folderPathLabel(folder.id)}</span>
+                <div className="bookmark-table-actions"><button className="icon-button" type="button" title={tr(settings.language, 'addSubfolder')} onClick={(event) => { event.stopPropagation(); createBookmarkFolder(folder.id); }}><Icon name="plus" /></button><button className="icon-button" type="button" title={tr(settings.language, 'renameFolder')} onClick={(event) => { event.stopPropagation(); renameBookmarkFolder(folder); }}>Aa</button><button className="icon-button" type="button" title={tr(settings.language, 'deleteFolder')} onClick={(event) => { event.stopPropagation(); deleteBookmarkFolder(folder); }}><Icon name="trash" /></button></div>
+              </div>)}
+              {directPageBookmarks.length ? directPageBookmarks.map((bookmark, index) => {
+                const favicon = bookmarkFavicon(bookmark.url);
+                return <div className={`bookmark-table-row ${selectedBookmarkId === bookmark.id ? 'bookmark-row-selected' : ''}`} role="row" key={bookmark.id} draggable onClick={() => setSelectedBookmarkId(bookmark.id)} onDoubleClick={() => openBookmarkInNewTab(bookmark.url)} onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(bookmark.id)); }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const id = Number(event.dataTransfer.getData('text/plain')); if (id > 0 && id !== bookmark.id) { const siblings = directPageBookmarks.filter((entry) => entry.folderId === bookmark.folderId); moveBookmarkToFolder(id, bookmark.folderId, Math.max(0, siblings.findIndex((entry) => entry.id === bookmark.id))); } }}>
+                  <div className="bookmark-table-name"><span className="bookmark-table-favicon">{favicon ? <img src={favicon} alt="" /> : <Icon name="globe" />}</span><span className="bookmark-table-copy"><strong>{bookmark.title || bookmark.url}</strong><small>{folderPathLabel(bookmark.folderId)}</small></span></div>
+                  <span className="bookmark-table-url" title={bookmark.url}>{bookmark.url}</span>
+                  <div className="bookmark-table-actions"><select aria-label={`${tr(settings.language, 'moveToFolder')}: ${bookmark.title}`} value={bookmark.folderId ?? ''} onClick={(event) => event.stopPropagation()} onChange={(event) => moveBookmarkToFolder(bookmark.id, event.target.value ? Number(event.target.value) : null)}><option value="">{tr(settings.language, 'uncategorized')}</option>{bookmarkFolders.map((folder) => <option key={folder.id} value={folder.id}>{folderPathLabel(folder.id)}</option>)}</select><button className="icon-button" type="button" title={tr(settings.language, 'editBookmark')} onClick={(event) => { event.stopPropagation(); openBookmarkEditor(bookmark); }}>Aa</button><button className="icon-button" type="button" title={tr(settings.language, 'open')} onClick={(event) => { event.stopPropagation(); openBookmarkInNewTab(bookmark.url); }}><Icon name="forward" /></button><button className="icon-button" type="button" title={tr(settings.language, 'removeBookmark')} onClick={(event) => { event.stopPropagation(); void run(async () => { await bookmarkInvoke('remove', bookmark.id); await Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]); }); }}><Icon name="trash" /></button></div>
+                </div>;
+              }) : directFolders.length === 0 ? <div className="bookmark-page-empty"><Icon name="bookmark" /><strong>{bookmarkPageSearch ? tr(settings.language, 'noSearchResults') : tr(settings.language, 'noBookmarksInFolder')}</strong><span>{tr(settings.language, 'localOnly')}</span></div> : null}
+            </div>
           </div>
         </div>
       </section>}
+      {bookmarkEditor && <div className="bookmark-editor-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setBookmarkEditor(null); }}>
+        <form className="bookmark-editor" role="dialog" aria-modal="true" onSubmit={(event) => { event.preventDefault(); saveBookmarkEditor(); }}>
+          <h2>{tr(settings.language, bookmarkEditor.id === null ? 'addBookmark' : 'editBookmark')}</h2>
+          <label>{tr(settings.language, 'bookmarkWebsite')}<input autoFocus value={bookmarkEditor.title} onChange={(event) => setBookmarkEditor({ ...bookmarkEditor, title: event.target.value })} maxLength={500} required /></label>
+          <label>{tr(settings.language, 'bookmarkAddress')}<input value={bookmarkEditor.url} onChange={(event) => setBookmarkEditor({ ...bookmarkEditor, url: event.target.value })} maxLength={8192} required /></label>
+          <label>{tr(settings.language, 'folder')}<select value={bookmarkEditor.folderId ?? ''} onChange={(event) => setBookmarkEditor({ ...bookmarkEditor, folderId: event.target.value ? Number(event.target.value) : null })}><option value="">{tr(settings.language, 'uncategorized')}</option>{bookmarkFolders.map((folder) => <option key={folder.id} value={folder.id}>{folderPathLabel(folder.id)}</option>)}</select></label>
+          <div className="bookmark-editor-actions"><button className="subtle-button" type="button" onClick={() => setBookmarkEditor(null)}>{tr(settings.language, 'cancel')}</button><button className="primary-button" type="submit">{tr(settings.language, 'saveChanges')}</button></div>
+        </form>
+      </div>}
       {capturePreview && (
         <div className="capture-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCapturePreview(); }}>
           <section className="capture-dialog" role="dialog" aria-modal="true" aria-labelledby="capture-title">
