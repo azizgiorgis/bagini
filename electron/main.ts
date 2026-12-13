@@ -1165,7 +1165,14 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const contents = view.webContents;
 
   contents.on('certificate-error', (event, failedUrl, error, certificate, callback, isMainFrame) => {
-    writeCrashDiagnostic('Network', isMainFrame === true ? 'certificate-error-main-frame' : 'certificate-error-subresource', error);
+    // Keep subresource certificate failures on Electron's default rejection
+    // path. Do not preventDefault or inspect any native objects here: this
+    // handler runs synchronously inside Chromium's network certificate flow.
+    if (isMainFrame !== true) {
+      try { callback(false); } catch { /* Request is already canceled. */ }
+      return;
+    }
+    writeCrashDiagnostic('Network', 'certificate-error-main-frame', error);
     let callbackUsed = false;
     const respond = (trusted: boolean) => {
       if (callbackUsed) return;
@@ -1173,14 +1180,6 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       try { callback(trusted); } catch { /* Chromium may already have canceled this request. */ }
     };
     try {
-      // Search boxes and modern sites generate certificate failures for
-      // secondary fetch/XHR/image requests. Reject those requests and return
-      // before reading certificate fields or touching tabs, views, IPC or UI.
-      if (isMainFrame !== true) {
-        event.preventDefault();
-        respond(false);
-        return;
-      }
       let target: URL;
       try { target = new URL(failedUrl); } catch { respond(false); return; }
       if (target.protocol !== 'https:') { respond(false); return; }
@@ -1193,8 +1192,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       // issuerCert or other native certificate objects during TLS teardown.
       const fingerprint = typeof certificate?.fingerprint === 'string' ? certificate.fingerprint.trim() : '';
       const approved = certificateApprovals.get(id)?.get(target.hostname.toLowerCase());
-      event.preventDefault();
       if (approved && fingerprint && approved.fingerprint === fingerprint) {
+        event.preventDefault();
         respond(true);
         return;
       }
