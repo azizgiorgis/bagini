@@ -383,6 +383,22 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const zoomModifier = event.ctrlKey || event.metaKey;
+      if (zoomModifier && event.key === '0') {
+        event.preventDefault();
+        void invoke('reset_page_zoom').catch((error) => setNotice(String(error)));
+        return;
+      }
+      if (zoomModifier && (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd')) {
+        event.preventDefault();
+        void invoke('adjust_page_zoom', { direction: 1 }).catch((error) => setNotice(String(error)));
+        return;
+      }
+      if (zoomModifier && (event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract')) {
+        event.preventDefault();
+        void invoke('adjust_page_zoom', { direction: -1 }).catch((error) => setNotice(String(error)));
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 't') {
         event.preventDefault();
         void invoke<Tab>('create_tab', { input: 'bagini://newtab' }).then(() => refreshTabs()).then(() => requestAnimationFrame(() => inputRef.current?.focus())).catch((error) => setNotice(String(error)));
@@ -406,9 +422,16 @@ function App() {
         if (activeId) void invoke('print_tab', { id: activeId });
       }
     };
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      if (event.deltaY !== 0) void invoke('adjust_page_zoom', { direction: event.deltaY < 0 ? 1 : -1 }).catch((error) => setNotice(String(error)));
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('wheel', onWheel);
     };
   }, [popover, activeId, capturePreview, closeCapturePreview, refreshTabs]);
 

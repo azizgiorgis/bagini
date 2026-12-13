@@ -16,6 +16,7 @@ const trustedUiFiles = new Set([
     .map((file) => path.resolve(here, `../electron/${file}`)),
 ]);
 const TOOLBAR_HEIGHT = 86;
+const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
 const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
 type AuxiliaryBrowser = { window: BrowserWindow; view: WebContentsView; url: string; title: string };
@@ -600,6 +601,47 @@ function activateTab(id: string) {
   emitTabs();
 }
 
+function setActivePageZoom(direction: -1 | 0 | 1): number {
+  const active = activeTabId ? tabs.get(activeTabId) : null;
+  if (!active || active.view.webContents.isDestroyed()) return 100;
+  const contents = active.view.webContents;
+  const current = contents.getZoomFactor();
+  const next = direction === 0
+    ? 1
+    : direction > 0
+      ? PAGE_ZOOM_LEVELS.find((level) => level > current + 0.005) ?? PAGE_ZOOM_LEVELS.at(-1)!
+      : [...PAGE_ZOOM_LEVELS].reverse().find((level) => level < current - 0.005) ?? PAGE_ZOOM_LEVELS[0];
+  contents.setZoomFactor(next);
+  return Math.round(next * 100);
+}
+
+function getActivePageZoom(): number {
+  const active = activeTabId ? tabs.get(activeTabId) : null;
+  if (!active || active.view.webContents.isDestroyed()) return 100;
+  return Math.round(active.view.webContents.getZoomFactor() * 100);
+}
+
+function changePageZoom(contents: Electron.WebContents, direction: -1 | 1) {
+  const current = contents.getZoomFactor();
+  const next = direction > 0
+    ? PAGE_ZOOM_LEVELS.find((level) => level > current + 0.005) ?? PAGE_ZOOM_LEVELS.at(-1)!
+    : [...PAGE_ZOOM_LEVELS].reverse().find((level) => level < current - 0.005) ?? PAGE_ZOOM_LEVELS[0];
+  contents.setZoomFactor(next);
+}
+
+function insertTabAfter(id: string, sourceTabId?: string) {
+  if (!sourceTabId || sourceTabId === id || !tabs.has(sourceTabId)) return;
+  const entries = [...tabs.entries()];
+  const inserted = entries.find(([tabId]) => tabId === id);
+  if (!inserted) return;
+  const withoutInserted = entries.filter(([tabId]) => tabId !== id);
+  const sourceIndex = withoutInserted.findIndex(([tabId]) => tabId === sourceTabId);
+  if (sourceIndex < 0) return;
+  withoutInserted.splice(sourceIndex + 1, 0, inserted);
+  tabs.clear();
+  for (const [tabId, tab] of withoutInserted) tabs.set(tabId, tab);
+}
+
 function reorderTab(fromId: string, toId: string) {
   if (fromId === toId || !tabs.has(fromId) || !tabs.has(toId)) return;
   const ordered = [...tabs.entries()];
@@ -858,19 +900,19 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
   return child;
 }
 
-function createSourceTab(url: string) {
+function createSourceTab(url: string, sourceTabId?: string) {
   const source = isWebUrl(url);
   if (!source) return;
-  createTab(source.toString(), { viewSource: true });
+  createTab(source.toString(), { viewSource: true, insertAfterTabId: sourceTabId });
 }
 
-function openWebTargetAsTab(target: string, disposition: string) {
+function openWebTargetAsTab(target: string, disposition: string, sourceTabId?: string) {
   const destination = isWebUrl(target);
   if (!destination) return;
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) createMainWindow();
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
   const previousActive = activeTabId;
-  const newTab = createTab(destination.toString());
+  const newTab = createTab(destination.toString(), { insertAfterTabId: sourceTabId });
   if (disposition === 'background-tab' && previousActive && tabs.has(previousActive)) {
     activateTab(previousActive);
     return;
@@ -965,7 +1007,7 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
   const items: Electron.MenuItemConstructorOptions[] = [];
   if (linkUrl) {
     items.push(
-      { label: labels.openTab, click: () => { if (tabs.has(tabId)) createTab(linkUrl); } },
+      { label: labels.openTab, click: () => { if (tabs.has(tabId)) createTab(linkUrl, { insertAfterTabId: tabId }); } },
       { label: labels.openWindow, click: () => { createAuxiliaryWindow(linkUrl); } },
       { label: labels.copyLink, click: () => clipboard.writeText(linkUrl) },
       { type: 'separator' },
@@ -973,7 +1015,7 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
   }
   if (imageUrl) {
     items.push(
-      { label: labels.openImageTab, click: () => { if (tabs.has(tabId)) createTab(imageUrl); } },
+      { label: labels.openImageTab, click: () => { if (tabs.has(tabId)) createTab(imageUrl, { insertAfterTabId: tabId }); } },
       { label: labels.saveImage, click: () => { void saveImageAs(contents, imageUrl).catch((error) => console.error('Görsel kaydedilemedi:', error)); } },
       { label: labels.copyImage, click: () => clipboard.writeText(imageUrl) },
       { type: 'separator' },
@@ -1003,13 +1045,13 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
     { label: labels.reload, click: () => contents.reload() },
     { type: 'separator' },
     { label: labels.print, click: () => contents.print() },
-    { label: labels.source, click: () => createSourceTab(location) },
+    { label: labels.source, click: () => createSourceTab(location, tabId) },
     { label: labels.inspect, click: () => { contents.openDevTools({ mode: 'detach' }); contents.inspectElement(params.x, params.y); } },
   );
   Menu.buildFromTemplate(items).popup({ window: mainWindow ?? undefined });
 }
 
-function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean } = {}): TabInfo {
+function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string } = {}): TabInfo {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Ana pencere hazır değil.');
   const isSupportPage = input === 'bagini://support';
   const isAboutPage = input === 'bagini://about';
@@ -1041,6 +1083,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     url: loadUrl,
   };
   tabs.set(id, { info, view });
+  insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
 
   contents.on('enter-html-full-screen', () => {
@@ -1057,9 +1100,19 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.on('context-menu', (_event, params) => showPageContextMenu(contents, id, url, params));
   contents.on('before-input-event', (event, inputEvent) => {
     const key = inputEvent.key.toLowerCase();
+    const zoomKeyEvent = inputEvent.type === 'keyDown' || inputEvent.type === 'rawKeyDown';
     if ((inputEvent.control || inputEvent.meta) && key === 't') {
       event.preventDefault();
       createTab('bagini://newtab', { focusAddressBar: true });
+    } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && key === '0') {
+      event.preventDefault();
+      contents.setZoomFactor(1);
+    } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && (key === '+' || key === '=' || key === 'add')) {
+      event.preventDefault();
+      changePageZoom(contents, 1);
+    } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && (key === '-' || key === '_' || key === 'subtract')) {
+      event.preventDefault();
+      changePageZoom(contents, -1);
     } else if (((inputEvent.control || inputEvent.meta) && key === 'l') || (inputEvent.alt && key === 'd')) {
       event.preventDefault();
       requestAddressBarFocus(true);
@@ -1075,11 +1128,17 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     }
   });
   contents.on('input-event', (event, inputEvent) => {
-    if (process.platform === 'darwin') return;
     if (inputEvent.type !== 'mouseWheel') return;
     const wheel = inputEvent as Electron.MouseWheelInputEvent;
     const deltaX = wheel.deltaX ?? 0;
     const deltaY = wheel.deltaY ?? 0;
+    const modifiers = wheel.modifiers ?? [];
+    if (modifiers.some((modifier) => modifier === 'control' || modifier === 'ctrl' || modifier === 'meta' || modifier === 'command' || modifier === 'cmd')) {
+      event.preventDefault();
+      if (deltaY !== 0) changePageZoom(contents, deltaY < 0 ? 1 : -1);
+      return;
+    }
+    if (process.platform === 'darwin') return;
     if (!wheel.hasPreciseScrollingDeltas || Math.abs(deltaX) < 90 || Math.abs(deltaX) < Math.abs(deltaY) * 1.35) return;
     const now = Date.now();
     const swipeState = contents as Electron.WebContents & { __baginSwipeAt?: number };
@@ -1119,7 +1178,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     // Regular links, including un-sized window.open() calls, belong in browser tabs.
     const target = isWebUrl(details.url);
     if (target && ['foreground-tab', 'background-tab', 'new-window'].includes(details.disposition)) {
-      openWebTargetAsTab(target.toString(), details.disposition);
+      openWebTargetAsTab(target.toString(), details.disposition, id);
     }
     return { action: 'deny' };
   });
@@ -1414,7 +1473,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
       'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
-      'set_recording_paused',
+      'set_recording_paused', 'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'list_bookmark_folders',
       'add_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download',
       'move_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
@@ -1431,6 +1490,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
       'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
       'set_recording_paused',
+      'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
       'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel',
     ]),
     auxiliary: new Set(['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload']),
@@ -1610,6 +1670,13 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'go_back': tabs.get(String(args.id))?.view.webContents.goBack(); return;
     case 'go_forward': tabs.get(String(args.id))?.view.webContents.goForward(); return;
     case 'reload_tab': tabs.get(String(args.id))?.view.webContents.reload(); return;
+    case 'get_page_zoom': return getActivePageZoom();
+    case 'adjust_page_zoom': {
+      const direction = Number(args.direction);
+      if (direction !== -1 && direction !== 1) throw new Error('Yakınlaştırma yönü geçersiz.');
+      return setActivePageZoom(direction as -1 | 1);
+    }
+    case 'reset_page_zoom': return setActivePageZoom(0);
     case 'clipboard_read': return clipboard.readText();
     case 'clipboard_write': clipboard.writeText(String(args.text ?? '')); return;
     case 'get_certificate_info':
