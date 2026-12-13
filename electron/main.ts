@@ -1594,7 +1594,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
-      'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation',
+      'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation', 'continue_insecure_http',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
       'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'set_recording_paused', 'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
@@ -1835,6 +1835,20 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (!warning || warning.kind !== 'connection' || id !== activeTabId || !item || item.view.webContents.isDestroyed()) return;
       clearCertificateWarning(id);
       void item.view.webContents.loadURL(warning.url).catch(() => undefined);
+      return;
+    }
+    case 'continue_insecure_http': {
+      const id = String(args.id ?? '');
+      const warning = certificateWarnings.get(id);
+      const item = tabs.get(id);
+      if (!warning || warning.kind !== 'connection' || id !== activeTabId || !item || item.view.webContents.isDestroyed()) return;
+      const secureUrl = isWebUrl(warning.url);
+      if (!secureUrl || secureUrl.protocol !== 'https:') throw new Error('HTTP alternatifi yalnızca HTTPS adresi için sunulabilir.');
+      secureUrl.protocol = 'http:';
+      clearCertificateWarning(id);
+      certificateApprovals.delete(id);
+      historyVisitByTab.set(id, null);
+      void item.view.webContents.loadURL(secureUrl.toString()).catch(() => undefined);
       return;
     }
     case 'go_forward': tabs.get(String(args.id))?.view.webContents.goForward(); return;
