@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'node:path';
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { connect as tlsConnect } from 'node:tls';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -76,6 +76,43 @@ const appDataPath = process.platform === 'linux'
   ? path.join(app.getPath('home'), '.local', 'share', 'app.bagini.browser')
   : path.join(app.getPath('appData'), 'app.bagini.browser');
 app.setPath('userData', appDataPath);
+const diagnosticLogPath = path.join(appDataPath, 'crash-diagnostics.log');
+const lastDiagnosticByKind = new Map<string, number>();
+
+function writeCrashDiagnostic(processType: string, reason: string, errorCode?: unknown) {
+  const token = (value: unknown) => typeof value === 'string'
+    ? value.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 80)
+    : undefined;
+  const code = typeof errorCode === 'number' && Number.isFinite(errorCode)
+    ? errorCode
+    : token(errorCode);
+  const key = `${processType}:${reason}:${String(code ?? '')}`;
+  const now = Date.now();
+  if (now - (lastDiagnosticByKind.get(key) ?? 0) < 5000) return;
+  lastDiagnosticByKind.set(key, now);
+  try {
+    mkdirSync(appDataPath, { recursive: true, mode: 0o700 });
+    appendFileSync(diagnosticLogPath, `${JSON.stringify({ at: new Date().toISOString(), processType: token(processType), reason: token(reason), errorCode: code })}\n`, { mode: 0o600 });
+  } catch {
+    // Diagnostics must never change browser startup or crash handling.
+  }
+}
+
+// Monitor without intercepting Node's fatal exception behavior. Logs exclude
+// exception messages, URLs, page contents and user data.
+process.on('uncaughtExceptionMonitor', (error) => {
+  writeCrashDiagnostic('main', 'uncaught-exception', (error as NodeJS.ErrnoException).code ?? error.name);
+});
+app.on('child-process-gone', (_event, details) => {
+  writeCrashDiagnostic(details.type, details.reason, details.exitCode);
+});
+app.on('render-process-gone', (_event, _contents, details) => {
+  writeCrashDiagnostic('Renderer', details.reason, details.exitCode);
+});
+
+// Diagnostic A/B switch: `BAGIN_DISABLE_GPU=1 npm run dev` disables hardware
+// acceleration before Electron becomes ready, without changing normal runs.
+if (process.env.BAGIN_DISABLE_GPU === '1') app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('disable-component-update');
 app.commandLine.appendSwitch('disable-domain-reliability');
@@ -1128,6 +1165,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const contents = view.webContents;
 
   contents.on('certificate-error', (event, failedUrl, error, certificate, callback, isMainFrame) => {
+    writeCrashDiagnostic('Network', isMainFrame === true ? 'certificate-error-main-frame' : 'certificate-error-subresource', error);
     let callbackUsed = false;
     const respond = (trusted: boolean) => {
       if (callbackUsed) return;
@@ -1355,6 +1393,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     emitTabs();
   });
   contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
+    if (code <= -100 && code > -300) writeCrashDiagnostic('Network', isMainFrame ? 'did-fail-load-main-frame' : 'did-fail-load-subresource', code);
     if (!isMainFrame || code === -3 || certificateWarnings.has(id)) return;
     // TLS certificate failures are handled by certificate-error. Keep network
     // diagnostics inside Electron and show a local, human-readable page state.
