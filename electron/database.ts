@@ -14,7 +14,7 @@ export type Settings = {
 };
 export type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 export type Bookmark = { id: number; title: string; url: string; folder: string | null; createdAt: string };
-export type TabInfo = { id: string; title: string; url: string; favicon?: string };
+export type TabInfo = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass' };
 export type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null; receivedBytes: number; totalBytes: number };
 export type EncryptedPasswordEntry = { id: number; name: string; url: string; username: string; encryptedUsername: Uint8Array | null };
 export type HistoryEntry = { id: number; title: string; url: string; visitedAt: string };

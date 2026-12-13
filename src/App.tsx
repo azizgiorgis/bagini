@@ -3,7 +3,8 @@ import { copyTextToClipboard, invoke, listen, type UnlistenFn } from './lib/desk
 import logo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 
-type Tab = { id: string; title: string; url: string; favicon?: string };
+type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass' };
+type SecurityWarning = { tabId: string; url: string; error: string };
 type Settings = {
   searchEngine: string;
   recordingPaused: boolean;
@@ -49,6 +50,7 @@ const translations = {
     downloadTitle: 'İndirilenler', clearFinished: 'Tamamlananları temizle', downloading: 'İndiriliyor', completed: 'Tamamlandı', failed: 'Başarısız', noDownloads: 'Henüz indirme yok.',
     welcome: 'Bir adres yazın veya arayın.', focusAddress: 'Adres çubuğuna git', saved: 'Yer imi kaydedildi', importedBookmarks: 'yer imi içe aktarıldı', importedPasswords: 'parola güvenli kasaya aktarıldı', downloadEmpty: 'İndirilenler temizlendi', startupMode: 'Başlangıçta açılacak sayfa', startWithLauncher: 'Başlatıcı sayfası ile başla', restoreLastTabs: 'Son sekmeler ile başla', restoreLastTabsHint: 'Açık sekmeler ve sıraları kapanışta bu cihazda saklanır', defaultBrowserReady: 'Bagin varsayılan tarayıcınız', makeDefaultBrowser: 'Varsayılan tarayıcı yap',
     bookmarkPageTitle: 'Yer imleri', allBookmarks: 'Tüm yer imleri', newFolder: 'Yeni klasör', uncategorized: 'Sınıflandırılmamış', open: 'Aç', folder: 'Klasör', removeBookmark: 'Yer imini sil', backToPage: 'Sayfaya dön', noSuggestions: 'Eşleşme bulunamadı', fromBookmark: 'Yer imi', fromHistory: 'Geçmiş', sslInfo: 'Bağlantı güvenliği', secureConnection: 'Güvenli bağlantı', certificateSubject: 'Sertifika sahibi', certificateIssuer: 'Veren kuruluş', certificateValid: 'Geçerlilik', certificateFingerprint: 'SHA-256 parmak izi', certificateNames: 'Alan adları', certificateProtocol: 'Bağlantı protokolü', certificateCipher: 'Şifreleme', certificateTrusted: 'Sertifika geçerli ve güvenilir', certificateUntrusted: 'Sertifika doğrulaması başarısız', clipboardCut: 'Kes', clipboardCopy: 'Kopyala', clipboardPaste: 'Yapıştır', selectAll: 'Tümünü seç',
+    securityWarningTitle: 'Bağlantı güvenli değil', securityWarningBody: 'Bu sitenin güvenlik sertifikası doğrulanamadı. Devam ederseniz gönderdiğiniz bilgiler veya oturumunuz başkaları tarafından görülebilir.', securityWarningReason: 'Sertifika hatası', goBackSafe: 'Geri dön', continueUnsafe: 'Yine de devam et', insecureLabel: 'Güvenli değil', httpRiskBody: 'Bu sayfa HTTPS kullanmıyor. Gönderdiğiniz bilgiler şifrelenmeden iletilebilir ve aynı ağdaki kişilerce görülebilir.', certificateRiskBody: 'Bu site için sertifika doğrulamasını bu sekmede geçtiniz. Bağlantı şifreli olsa da karşı tarafın kimliği doğrulanmış değildir.', closeRiskInfo: 'Kapat',
     setupTitle: 'Bagin’i kişiselleştirin', setupIntro: 'Tercihleriniz yalnızca bu cihazda saklanır. İstediğiniz zaman ayarlardan değiştirebilirsiniz.', defaultBrowserChoice: 'Bagin’ı varsayılan tarayıcı yap', defaultBrowserHint: 'İşletim sisteminin varsayılan uygulama ekranı açılır; son onayı siz verirsiniz.', checkUpdatesChoice: 'Başlangıçta güncellemeleri denetle', checkUpdatesHint: 'Güncelleme denetimi yalnızca bu seçenek açıksa yapılır.', startUsing: 'Bagin’ı kullanmaya başla',
   },
   en: {
@@ -65,6 +67,7 @@ const translations = {
     downloadTitle: 'Downloads', clearFinished: 'Clear completed', downloading: 'Downloading', completed: 'Completed', failed: 'Failed', noDownloads: 'No downloads yet.',
     welcome: 'Enter an address or search.', focusAddress: 'Go to address bar', saved: 'Bookmark saved', importedBookmarks: 'bookmarks imported', importedPasswords: 'passwords imported into secure storage', downloadEmpty: 'Downloads cleared', startupMode: 'Page to open at startup', startWithLauncher: 'Start with launcher page', restoreLastTabs: 'Start with previous tabs', restoreLastTabsHint: 'Open tabs and their order are saved on this device when you close Bagin', defaultBrowserReady: 'Bagin is your default browser', makeDefaultBrowser: 'Make default browser',
     bookmarkPageTitle: 'Bookmarks', allBookmarks: 'All bookmarks', newFolder: 'New folder', uncategorized: 'Unfiled', open: 'Open', folder: 'Folder', removeBookmark: 'Remove bookmark', backToPage: 'Return to page', noSuggestions: 'No matches found', fromBookmark: 'Bookmark', fromHistory: 'History', sslInfo: 'Connection security', secureConnection: 'Secure connection', certificateSubject: 'Certificate subject', certificateIssuer: 'Issued by', certificateValid: 'Validity', certificateFingerprint: 'SHA-256 fingerprint', certificateNames: 'Names', certificateProtocol: 'Connection protocol', certificateCipher: 'Encryption', certificateTrusted: 'Certificate is valid and trusted', certificateUntrusted: 'Certificate validation failed', clipboardCut: 'Cut', clipboardCopy: 'Copy', clipboardPaste: 'Paste', selectAll: 'Select all',
+    securityWarningTitle: 'This connection is not private', securityWarningBody: 'The site’s security certificate could not be verified. If you continue, information you send or your session may be visible to others.', securityWarningReason: 'Certificate error', goBackSafe: 'Go back', continueUnsafe: 'Continue anyway', insecureLabel: 'Not secure', httpRiskBody: 'This page does not use HTTPS. Information you send may be transmitted without encryption and could be seen by people on the same network.', certificateRiskBody: 'You bypassed certificate verification for this site in this tab. The connection may be encrypted, but the site identity is not verified.', closeRiskInfo: 'Close',
     setupTitle: 'Set up Bagin', setupIntro: 'Your choices stay on this device. You can change them later in Settings.', defaultBrowserChoice: 'Make Bagin the default browser', defaultBrowserHint: 'Your operating system settings will open so you can confirm the default app.', checkUpdatesChoice: 'Check for updates on startup', checkUpdatesHint: 'Updates are checked only when this option is enabled.', startUsing: 'Start using Bagin',
   },
 } as const;
@@ -161,6 +164,8 @@ function App() {
   const [capturePreview, setCapturePreview] = useState<string | null>(null);
   const [downloadsExpanded, setDownloadsExpanded] = useState(false);
   const [notice, setNotice] = useState('');
+  const [securityWarning, setSecurityWarning] = useState<SecurityWarning | null>(null);
+  const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
   const closeCapturePreview = useCallback(() => {
     setCapturePreview(null);
@@ -178,6 +183,7 @@ function App() {
   const applySnapshot = useCallback((snapshot: TabSnapshot) => {
     setTabs(snapshot.tabs);
     setActiveId(snapshot.activeId);
+    setSecurityWarning((current) => current && snapshot.activeId !== current.tabId ? null : current);
     const active = snapshot.tabs.find((tab) => tab.id === snapshot.activeId);
     if (active) setUrl(addressDisplay(active.url));
     else if (!snapshot.tabs.length) setUrl('');
@@ -284,6 +290,8 @@ function App() {
     void Promise.all([
       listen<Settings>('settings-changed', (event) => setSettings(event.payload)),
       listen<null>('address-suggestions-closed', () => { setAddressSuggestionsOpen(false); setAddressSuggestions([]); }),
+      listen<SecurityWarning>('security-warning', (event) => { setSecurityWarning(event.payload); setSecurityInfoOpen(false); }),
+      listen<{ tabId: string }>('security-warning-cleared', (event) => { setSecurityWarning((current) => current?.tabId === event.payload.tabId ? null : current); }),
       listen<string>('screenshot-preview', (event) => {
         setCapturePreview(event.payload);
       }),
@@ -760,7 +768,11 @@ function App() {
 
         <div className="address-area" data-no-drag ref={addressAreaRef}>
           <form className="address-form" onSubmit={(event) => { setAddressSuggestionsOpen(false); setSelectedSuggestion(-1); navigate(event); }}>
-            {!bookmarkPage && activeTab?.url.startsWith('https:')
+            {!bookmarkPage && activeTab?.security === 'insecure'
+              ? <button className="address-security address-insecure" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'insecureLabel')} onClick={() => setSecurityInfoOpen((open) => !open)}><Icon name="warning" /><span>{tr(settings.language, 'insecureLabel')}</span></button>
+              : !bookmarkPage && activeTab?.security === 'certificate-bypass'
+                ? <button className="address-security address-insecure" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'insecureLabel')} onClick={() => setSecurityInfoOpen((open) => !open)}><Icon name="warning" /></button>
+                : !bookmarkPage && activeTab?.url.startsWith('https:')
               ? <button className="address-security" type="button" title={tr(settings.language, 'sslInfo')} aria-label={tr(settings.language, 'sslInfo')} onClick={inspectCertificate}><Icon name="lock" /></button>
               : <Icon name="search" className="address-state" />}
             <input
@@ -792,6 +804,12 @@ function App() {
             {url && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
           </form>
         </div>
+
+        {securityInfoOpen && activeTab && (activeTab.security === 'insecure' || activeTab.security === 'certificate-bypass') && <section className="security-info-popover" role="status">
+          <strong>{tr(settings.language, 'insecureLabel')}</strong>
+          <p>{activeTab.security === 'certificate-bypass' ? tr(settings.language, 'certificateRiskBody') : tr(settings.language, 'httpRiskBody')}</p>
+          <button type="button" onClick={() => setSecurityInfoOpen(false)}>{tr(settings.language, 'closeRiskInfo')}</button>
+        </section>}
 
         <div className="right-actions">
           <button ref={screenshotButtonRef} className="icon-button" type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-haspopup="dialog" onClick={openScreenshotPanel}><Icon name="camera" /></button>
@@ -894,6 +912,20 @@ function App() {
           </section>
         </div>
       )}
+      {securityWarning?.tabId === activeId && <div className="security-warning-backdrop" role="presentation">
+        <section className="security-warning-card" role="alertdialog" aria-modal="true" aria-labelledby="security-warning-title">
+          <div className="security-warning-icon"><Icon name="warning" /></div>
+          <p className="security-warning-eyebrow">{tr(settings.language, 'securityWarningReason')}</p>
+          <h1 id="security-warning-title">{tr(settings.language, 'securityWarningTitle')}</h1>
+          <p>{tr(settings.language, 'securityWarningBody')}</p>
+          <code>{securityWarning.url}</code>
+          <small>{securityWarning.error}</small>
+          <div className="security-warning-actions">
+            <button type="button" className="subtle-button" onClick={() => void invoke('dismiss_security_warning', { id: securityWarning.tabId }).catch((error) => setNotice(String(error)))}>{tr(settings.language, 'goBackSafe')}</button>
+            <button type="button" className="danger-button" onClick={() => void invoke('continue_certificate_warning', { id: securityWarning.tabId }).catch((error) => setNotice(String(error)))}>{tr(settings.language, 'continueUnsafe')}</button>
+          </div>
+        </section>
+      </div>}
       {!tabs.length && (
         <section className="welcome" aria-label="Bagin başlangıç ekranı">
           <img className="welcome-mark" src={logo} alt="" />
