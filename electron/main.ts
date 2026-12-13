@@ -1078,6 +1078,19 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
   Menu.buildFromTemplate(items).popup({ window: mainWindow ?? undefined });
 }
 
+function isLiveActiveTabView(id: string, view: WebContentsView, contents: Electron.WebContents, owner: BrowserWindow): boolean {
+  try {
+    if (quitting || !owner || owner !== mainWindow || owner.isDestroyed() || owner.webContents.isDestroyed()) return false;
+    const current = tabs.get(id);
+    return activeTabId === id && !!current && current.view === view &&
+      view.webContents === contents && !contents.isDestroyed() && !view.webContents.isDestroyed();
+  } catch {
+    // Electron objects may be invalidated between native callbacks. Treat that
+    // state as stale and leave the failed request rejected without UI work.
+    return false;
+  }
+}
+
 function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string } = {}): TabInfo {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Ana pencere hazır değil.');
   const isSupportPage = input === 'bagini://support';
@@ -1122,9 +1135,22 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       try { callback(trusted); } catch { /* Chromium may already have canceled this request. */ }
     };
     try {
+      // Search boxes and modern sites generate certificate failures for
+      // secondary fetch/XHR/image requests. Reject those requests and return
+      // before reading certificate fields or touching tabs, views, IPC or UI.
+      if (isMainFrame !== true) {
+        event.preventDefault();
+        respond(false);
+        return;
+      }
       let target: URL;
       try { target = new URL(failedUrl); } catch { respond(false); return; }
       if (target.protocol !== 'https:') { respond(false); return; }
+      const current = tabs.get(id);
+      const ownerAtFailure = mainWindow;
+      const isCurrentMainNavigation = !!ownerAtFailure && activeTabId === id && current?.view === view &&
+        view.webContents === contents && !contents.isDestroyed();
+      if (certificateWarnings.has(id)) { respond(false); return; }
       // Only read documented scalar certificate fields. Never traverse
       // issuerCert or other native certificate objects during TLS teardown.
       const fingerprint = typeof certificate?.fingerprint === 'string' ? certificate.fingerprint.trim() : '';
@@ -1135,14 +1161,13 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
         return;
       }
       respond(false);
-      if (!isMainFrame || activeTabId !== id || tabs.get(id)?.view !== view) return;
+      if (!isCurrentMainNavigation || !ownerAtFailure) return;
       // Electron can emit this during navigation teardown. Defer all native
       // view/window work until the current certificate callback has unwound.
       setImmediate(() => {
-        const current = tabs.get(id);
-        const owner = mainWindow;
-        if (quitting || activeTabId !== id || !current || current.view !== view || current.view.webContents !== contents ||
-          view.webContents.isDestroyed() || !owner || owner.isDestroyed() || owner.webContents.isDestroyed()) return;
+        if (!isLiveActiveTabView(id, view, contents, ownerAtFailure) || certificateWarnings.has(id)) return;
+        const liveTab = tabs.get(id);
+        if (!liveTab) return;
         const warning: CertificateWarning = {
           tabId: id,
           url: target.toString(),
@@ -1154,14 +1179,14 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
         };
         certificateWarnings.set(id, warning);
         blockedCertificateTabs.add(id);
-        current.info.url = warning.url;
-        current.info.security = 'insecure';
+        liveTab.info.url = warning.url;
+        liveTab.info.security = 'insecure';
         try {
           // Do not resize/reparent native views while Chromium is unwinding a
           // certificate failure. Hide only the still-active failing view.
-          if (!view.webContents.isDestroyed() && activeTabId === id && tabs.get(id)?.view === view) view.setVisible(false);
+          if (isLiveActiveTabView(id, view, contents, ownerAtFailure)) view.setVisible(false);
           emitTabs();
-          if (activeTabId === id && !owner.isDestroyed() && !owner.webContents.isDestroyed()) {
+          if (isLiveActiveTabView(id, view, contents, ownerAtFailure)) {
             emit('security-warning', { tabId: id, url: warning.url, error: warning.error, kind: warning.kind });
           }
         } catch { /* Ignore native teardown races; the failed request stays denied. */ }
@@ -1334,11 +1359,12 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     // TLS certificate failures are handled by certificate-error. Keep network
     // diagnostics inside Electron and show a local, human-readable page state.
     if (code <= -100 && code > -300) {
+      const ownerAtFailure = mainWindow;
+      if (!ownerAtFailure || activeTabId !== id || tabs.get(id)?.view !== view || view.webContents !== contents || contents.isDestroyed()) return;
       setImmediate(() => {
+        if (!isLiveActiveTabView(id, view, contents, ownerAtFailure) || certificateWarnings.has(id)) return;
         const current = tabs.get(id);
-        const owner = mainWindow;
-        if (quitting || activeTabId !== id || !current || current.view !== view || view.webContents.isDestroyed() ||
-          !owner || owner.isDestroyed() || owner.webContents.isDestroyed()) return;
+        if (!current) return;
         const target = isWebUrl(failedUrl);
         if (!target) return;
         const warning: CertificateWarning = {
@@ -1355,9 +1381,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
         current.info.url = warning.url;
         current.info.security = 'insecure';
         try {
-          if (!view.webContents.isDestroyed() && activeTabId === id && tabs.get(id)?.view === view) view.setVisible(false);
+          if (isLiveActiveTabView(id, view, contents, ownerAtFailure)) view.setVisible(false);
           emitTabs();
-          if (!owner.isDestroyed() && !owner.webContents.isDestroyed()) {
+          if (isLiveActiveTabView(id, view, contents, ownerAtFailure)) {
             emit('security-warning', { tabId: id, url: warning.url, error: warning.error, kind: warning.kind });
           }
         } catch { /* Ignore teardown races; network failures remain contained. */ }
