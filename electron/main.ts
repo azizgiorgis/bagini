@@ -1832,7 +1832,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const id = String(args.id ?? '');
       const warning = certificateWarnings.get(id);
       const item = tabs.get(id);
-      if (!warning || warning.kind !== 'connection' || id !== activeTabId || !item || item.view.webContents.isDestroyed()) return;
+      if (!warning || id !== activeTabId || !item || item.view.webContents.isDestroyed()) return;
       clearCertificateWarning(id);
       void item.view.webContents.loadURL(warning.url).catch(() => undefined);
       return;
