@@ -21,7 +21,7 @@ type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'his
 type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 type PasswordEntry = { id: number; name: string; url: string; username: string };
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
-type TabSnapshot = { tabs: Tab[]; activeId: string | null };
+type TabSnapshot = { tabs: Tab[]; activeId: string | null; securityWarning: SecurityWarning | null };
 type Popover = 'bookmarks' | null;
 
 const defaults: Settings = {
@@ -183,7 +183,7 @@ function App() {
   const applySnapshot = useCallback((snapshot: TabSnapshot) => {
     setTabs(snapshot.tabs);
     setActiveId(snapshot.activeId);
-    setSecurityWarning((current) => current && snapshot.activeId !== current.tabId ? null : current);
+    setSecurityWarning(snapshot.securityWarning?.tabId === snapshot.activeId ? snapshot.securityWarning : null);
     const active = snapshot.tabs.find((tab) => tab.id === snapshot.activeId);
     if (active) setUrl(addressDisplay(active.url));
     else if (!snapshot.tabs.length) setUrl('');
@@ -226,7 +226,6 @@ function App() {
     let unlistenOpenHistory: UnlistenFn | undefined;
     let unlistenAddressFocus: UnlistenFn | undefined;
     void Promise.all([
-      invoke<TabSnapshot>('list_tabs'),
       invoke<Settings>('get_settings'),
       invoke<SearchEngine[]>('list_search_engines'),
       invoke<DownloadEntry[]>('list_downloads'),
@@ -244,7 +243,7 @@ function App() {
           if (event.payload.select) inputRef.current?.select();
         });
       }),
-    ]).then(([snapshot, loadedSettings, loadedEngines, loadedDownloads, stop, stopNewTab, stopDownloads, stopOpenHistory, stopAddressFocus]) => {
+    ]).then(async ([loadedSettings, loadedEngines, loadedDownloads, stop, stopNewTab, stopDownloads, stopOpenHistory, stopAddressFocus]) => {
       if (disposed) {
         stop();
         stopNewTab();
@@ -258,6 +257,11 @@ function App() {
       unlistenDownloads = stopDownloads;
       unlistenOpenHistory = stopOpenHistory;
       unlistenAddressFocus = stopAddressFocus;
+      // Read one atomic tab/active-warning snapshot only after subscriptions
+      // are ready, so a failure during startup cannot be missed between the
+      // initial list request and event listener installation.
+      const snapshot = await invoke<TabSnapshot>('list_tabs');
+      if (disposed) return;
       applySnapshot(snapshot);
       const startupTab = snapshot.tabs.find((tab) => tab.id === snapshot.activeId);
       if (startupTab?.url === 'bagini://newtab') requestAnimationFrame(() => inputRef.current?.focus());
@@ -310,20 +314,6 @@ function App() {
     ]).then((items) => { stops = items; });
     return () => stops.forEach((stop) => stop());
   }, [settings.language]);
-
-  useEffect(() => {
-    if (!activeId) {
-      setSecurityWarning(null);
-      return;
-    }
-    let current = true;
-    void invoke<SecurityWarning | null>('get_security_warning', { tabId: activeId })
-      .then((warning) => {
-        if (current) setSecurityWarning(warning?.tabId === activeId ? warning : null);
-      })
-      .catch(() => undefined);
-    return () => { current = false; };
-  }, [activeId]);
 
   useEffect(() => {
     const query = url.trim();

@@ -451,7 +451,17 @@ function screenshotBuffer(value: unknown): Buffer {
 }
 
 function tabSnapshot() {
-  return { tabs: [...tabs.values()].map(({ info }) => info), activeId: activeTabId };
+  const warning = activeTabId ? certificateWarnings.get(activeTabId) : null;
+  return {
+    tabs: [...tabs.values()].map(({ info }) => info),
+    activeId: activeTabId,
+    securityWarning: warning ? {
+      tabId: warning.tabId,
+      url: warning.url,
+      error: warning.error,
+      kind: warning.kind,
+    } : null,
+  };
 }
 
 function browserLanguage(): 'tr' | 'en' {
@@ -467,7 +477,8 @@ function layoutTabs() {
   const { width, height } = mainWindow.getContentBounds();
   const fullscreen = htmlFullscreenTabId === activeTabId;
   active.view.setBounds({ x: 0, y: fullscreen ? 0 : panelHeight, width: Math.max(1, width), height: Math.max(1, height - (fullscreen ? 0 : panelHeight)) });
-  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !blockedCertificateTabs.has(activeTabId));
+  const warningActive = certificateWarnings.has(activeTabId);
+  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !warningActive && !blockedCertificateTabs.has(activeTabId));
 }
 
 function requestAddressBarFocus(select = true) {
@@ -1289,11 +1300,12 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
   contents.on('did-navigate', (_event, target) => {
     if (!options.viewSource && !(isInternalPage && target.startsWith('file://'))) {
-      const warning = certificateWarnings.get(id);
-      if (warning && isWebUrl(target)?.origin === isWebUrl(warning.url)?.origin) {
-        certificateWarnings.delete(id);
-        blockedCertificateTabs.delete(id);
-        emit('security-warning-cleared', { tabId: id });
+      // A same-origin did-navigate is not proof that the failed navigation
+      // rendered successfully. Keep the failed URL and interstitial until the
+      // user retries, returns, or explicitly proceeds through the warning.
+      if (certificateWarnings.has(id)) {
+        layoutTabs();
+        return;
       }
       updateTabLocation(id, target);
       layoutTabs();
@@ -1595,7 +1607,6 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation', 'continue_insecure_http',
-      'get_security_warning',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
       'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'set_recording_paused', 'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
@@ -1693,16 +1704,6 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     case 'window:close': if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); return;
     case 'list_tabs': return tabSnapshot();
-    case 'get_security_warning': {
-      const id = String(args.tabId ?? '');
-      const warning = certificateWarnings.get(id);
-      return id && id === activeTabId && warning ? {
-        tabId: warning.tabId,
-        url: warning.url,
-        error: warning.error,
-        kind: warning.kind,
-      } : null;
-    }
     case 'create_tab': {
       const input = String(args.input ?? 'bagini://newtab');
       return createTab(input, { focusAddressBar: input === 'bagini://newtab' });
