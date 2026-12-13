@@ -19,7 +19,7 @@ const TOOLBAR_HEIGHT = 86;
 const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
 const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
-type CertificateWarning = { tabId: string; url: string; error: string; host: string; fingerprint: string; previousUrl: string | null };
+type CertificateWarning = { tabId: string; url: string; error: string; host: string; fingerprint: string; previousUrl: string | null; kind: 'certificate' | 'connection' };
 type CertificateApproval = { fingerprint: string };
 const certificateWarnings = new Map<string, CertificateWarning>();
 const certificateApprovals = new Map<string, Map<string, CertificateApproval>>();
@@ -614,7 +614,7 @@ function activateTab(id: string) {
 
 function emitCertificateWarning(id: string) {
   const warning = certificateWarnings.get(id);
-  if (warning && id === activeTabId) emit('security-warning', { tabId: id, url: warning.url, error: warning.error });
+  if (warning && id === activeTabId) emit('security-warning', { tabId: id, url: warning.url, error: warning.error, kind: warning.kind });
 }
 
 function setActivePageZoom(direction: -1 | 0 | 1): number {
@@ -1139,6 +1139,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
           host: target.hostname.toLowerCase(),
           fingerprint,
           previousUrl: lastCommittedUrls.get(id) ?? null,
+          kind: 'certificate',
         };
         certificateWarnings.set(id, warning);
         blockedCertificateTabs.add(id);
@@ -1150,7 +1151,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
           if (!view.webContents.isDestroyed() && activeTabId === id && tabs.get(id)?.view === view) view.setVisible(false);
           emitTabs();
           if (activeTabId === id && !owner.isDestroyed() && !owner.webContents.isDestroyed()) {
-            emit('security-warning', { tabId: id, url: warning.url, error: warning.error });
+            emit('security-warning', { tabId: id, url: warning.url, error: warning.error, kind: warning.kind });
           }
         } catch { /* Ignore native teardown races; the failed request stays denied. */ }
       });
@@ -1317,7 +1318,39 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     emitTabs();
   });
   contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
-    if (isMainFrame && code !== -3 && !certificateWarnings.has(id)) emit('browser-error', { tabId: id, code, description, url: failedUrl });
+    if (!isMainFrame || code === -3 || certificateWarnings.has(id)) return;
+    // TLS certificate failures are handled by certificate-error. Keep network
+    // diagnostics inside Electron and show a local, human-readable page state.
+    if (code <= -100 && code > -200) {
+      setImmediate(() => {
+        const current = tabs.get(id);
+        const owner = mainWindow;
+        if (quitting || activeTabId !== id || !current || current.view !== view || view.webContents.isDestroyed() ||
+          !owner || owner.isDestroyed() || owner.webContents.isDestroyed()) return;
+        const target = isWebUrl(failedUrl);
+        if (!target) return;
+        const warning: CertificateWarning = {
+          tabId: id,
+          url: target.toString(),
+          error: String(description).slice(0, 160),
+          host: target.hostname.toLowerCase(),
+          fingerprint: '',
+          previousUrl: lastCommittedUrls.get(id) ?? null,
+          kind: 'connection',
+        };
+        certificateWarnings.set(id, warning);
+        blockedCertificateTabs.add(id);
+        current.info.url = warning.url;
+        current.info.security = 'insecure';
+        try {
+          if (!view.webContents.isDestroyed() && activeTabId === id && tabs.get(id)?.view === view) view.setVisible(false);
+          emitTabs();
+          if (!owner.isDestroyed() && !owner.webContents.isDestroyed()) {
+            emit('security-warning', { tabId: id, url: warning.url, error: warning.error, kind: warning.kind });
+          }
+        } catch { /* Ignore teardown races; network failures remain contained. */ }
+      });
+    }
   });
   contents.on('destroyed', () => {
     const existing = tabs.get(id);
@@ -1561,7 +1594,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
-      'dismiss_security_warning', 'continue_certificate_warning',
+      'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
       'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'set_recording_paused', 'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
@@ -1698,7 +1731,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       certificateApprovals.delete(tab.info.id);
       const url = resolveInput(String(args.input ?? ''));
       historyVisitByTab.set(tab.info.id, null);
-      await tab.view.webContents.loadURL(url); return url;
+      void tab.view.webContents.loadURL(url).catch(() => undefined);
+      return url;
     }
     case 'open_history': {
       openHistoryWindow();
@@ -1791,6 +1825,15 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       blockedCertificateTabs.delete(id);
       emit('security-warning-cleared', { tabId: id });
       layoutTabs();
+      void item.view.webContents.loadURL(warning.url).catch(() => undefined);
+      return;
+    }
+    case 'retry_failed_navigation': {
+      const id = String(args.id ?? '');
+      const warning = certificateWarnings.get(id);
+      const item = tabs.get(id);
+      if (!warning || warning.kind !== 'connection' || id !== activeTabId || !item || item.view.webContents.isDestroyed()) return;
+      clearCertificateWarning(id);
       void item.view.webContents.loadURL(warning.url).catch(() => undefined);
       return;
     }
