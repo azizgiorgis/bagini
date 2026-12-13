@@ -45,7 +45,8 @@ let historyWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
 let addressSuggestionsWindow: BrowserWindow | null = null;
 let certificateWindow: BrowserWindow | null = null;
-let visibleAddressSuggestions: { title: string; url: string; source: 'bookmark' | 'history' }[] = [];
+type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
+let visibleAddressSuggestions: AddressSuggestion[] = [];
 let panelDialogOpen = false;
 let browserSession: Electron.Session | null = null;
 let activeTabId: string | null = null;
@@ -174,6 +175,107 @@ function resolveInput(input: string): string {
   if (!url || url.username || url.password) return database.searchUrl(value);
   const looksLikeHost = url.hostname === 'localhost' || url.hostname.includes('.') || url.hostname.includes(':');
   return looksLikeHost ? url.toString() : database.searchUrl(value);
+}
+
+function addressSuggestions(queryInput: string): AddressSuggestion[] {
+  const query = queryInput.trim().slice(0, 256);
+  if (query.length < 2) return [];
+  const local = database.addressSuggestions(query).slice(0, 6);
+  const suggestions: AddressSuggestion[] = [];
+  const looksLikeAddress = !/\s/.test(query) && (/^https?:\/\//i.test(query) || /^www\./i.test(query) || /^[\w-]+(?:\.[\w-]+)+(?:[:/]|$)/.test(query));
+  if (looksLikeAddress) {
+    const target = isWebUrl(resolveInput(query));
+    if (target && !target.username && !target.password) suggestions.push({ title: target.hostname, url: target.toString(), source: 'direct' });
+  }
+  for (const item of local) {
+    if (suggestions.some((suggestion) => suggestion.url === item.url)) continue;
+    suggestions.push(item);
+  }
+  suggestions.push({ title: query, url: database.searchUrl(query), source: 'search' });
+  return suggestions.slice(0, 10);
+}
+
+async function searchSuggestions(queryInput: string): Promise<AddressSuggestion[]> {
+  const query = queryInput.trim();
+  if (query.length < 2 || query.length > 120 || /[\u0000-\u001f]/.test(query)) return [];
+  const engineId = database.settings().searchEngine;
+  let endpoint: URL;
+  switch (engineId) {
+    case 'google':
+      endpoint = new URL('https://suggestqueries.google.com/complete/search');
+      endpoint.searchParams.set('client', 'firefox');
+      endpoint.searchParams.set('hl', browserLanguage());
+      endpoint.searchParams.set('q', query);
+      break;
+    case 'duckduckgo':
+      endpoint = new URL('https://duckduckgo.com/ac/');
+      endpoint.searchParams.set('q', query);
+      endpoint.searchParams.set('type', 'list');
+      break;
+    case 'startpage':
+      endpoint = new URL('https://www.startpage.com/suggestions');
+      endpoint.searchParams.set('q', query);
+      break;
+    case 'brave':
+      endpoint = new URL('https://search.brave.com/api/suggest');
+      endpoint.searchParams.set('q', query);
+      break;
+    case 'yandex':
+      endpoint = new URL('https://suggest.yandex.com/suggest-ya.cgi');
+      endpoint.searchParams.set('part', query);
+      endpoint.searchParams.set('v', '4');
+      endpoint.searchParams.set('uil', 'en');
+      break;
+    default:
+      // Custom engines do not define a suggestion endpoint. Keep their local
+      // matches and direct search action without guessing a third-party API.
+      return [];
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1200);
+  try {
+    const response = await fetch(endpoint, {
+      signal: controller.signal,
+      redirect: 'error',
+      headers: { accept: 'application/json, text/plain;q=0.9, */*;q=0.1' },
+    });
+    if (!response.ok) return [];
+    const body = await response.text();
+    if (body.length > 64 * 1024) return [];
+    let payload: unknown;
+    try { payload = JSON.parse(body); }
+    catch {
+      const jsonp = body.match(/^\s*[\w.$]+\s*\((.*)\)\s*;?\s*$/s);
+      if (!jsonp) return [];
+      try { payload = JSON.parse(jsonp[1]); } catch { return []; }
+    }
+
+    let values: unknown[] = [];
+    if (Array.isArray(payload)) {
+      const nested = payload[1];
+      if (Array.isArray(nested)) values = nested;
+      else if (typeof nested === 'string') values = [nested];
+      else values = payload;
+    } else if (payload && typeof payload === 'object') {
+      const record = payload as Record<string, unknown>;
+      values = Array.isArray(record.suggestions) ? record.suggestions : Array.isArray(record.items) ? record.items : [];
+    }
+    const phrases = values.map((value) => {
+      if (typeof value === 'string') return value;
+      if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
+      if (value && typeof value === 'object') {
+        const record = value as Record<string, unknown>;
+        for (const key of ['phrase', 'query', 'text', 'value']) if (typeof record[key] === 'string') return record[key] as string;
+      }
+      return '';
+    }).map((value) => value.trim()).filter((value) => value.length > 1 && value.length <= 200);
+    return [...new Set(phrases)].slice(0, 5).map((phrase) => ({ title: phrase, url: database.searchUrl(phrase), source: 'search-suggestion' as const }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function emit(channel: string, payload: unknown) {
@@ -466,15 +568,15 @@ function restoreStartupTabs() {
   tabsBeforeRecordingPause = null;
   if (!database.settings().restoreLastTabs) {
     database.clearSavedTabs();
-    createTab('bagini://newtab');
+    createTab('bagini://newtab', { focusAddressBar: true });
     return;
   }
   const saved = database.savedTabs();
   if (!saved.length) {
-    createTab('bagini://newtab');
+    createTab('bagini://newtab', { focusAddressBar: true });
     return;
   }
-  const restored = saved.map((item) => createTab(item.url));
+  const restored = saved.map((item) => createTab(item.url, { focusAddressBar: item.active && item.url === 'bagini://newtab' }));
   const activeIndex = saved.findIndex((item) => item.active);
   if (activeIndex >= 0 && restored[activeIndex]) activateTab(restored[activeIndex].id);
 }
@@ -907,7 +1009,7 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
   Menu.buildFromTemplate(items).popup({ window: mainWindow ?? undefined });
 }
 
-function createTab(input: string, options: { viewSource?: boolean } = {}): TabInfo {
+function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean } = {}): TabInfo {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Ana pencere hazır değil.');
   const isSupportPage = input === 'bagini://support';
   const isAboutPage = input === 'bagini://about';
@@ -957,8 +1059,7 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
     const key = inputEvent.key.toLowerCase();
     if ((inputEvent.control || inputEvent.meta) && key === 't') {
       event.preventDefault();
-      createTab('bagini://newtab');
-      requestAddressBarFocus(false);
+      createTab('bagini://newtab', { focusAddressBar: true });
     } else if (((inputEvent.control || inputEvent.meta) && key === 'l') || (inputEvent.alt && key === 'd')) {
       event.preventDefault();
       requestAddressBarFocus(true);
@@ -1110,6 +1211,15 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
         ? contents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage() } })
         : contents.loadURL(loadUrl);
   void load.catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
+  if (options.focusAddressBar && isNewTabPage) {
+    contents.once('did-finish-load', () => {
+      const focusTimer = setTimeout(() => {
+        const current = tabs.get(id);
+        if (current && activeTabId === id && current.info.url === 'bagini://newtab' && mainWindow && !mainWindow.isDestroyed()) requestAddressBarFocus(false);
+      }, 80);
+      contents.once('destroyed', () => clearTimeout(focusTimer));
+    });
+  }
   emitTabs();
   return info;
 }
@@ -1184,9 +1294,11 @@ function closeAddressSuggestions() {
   else if (addressSuggestionsWindow === opened) addressSuggestionsWindow = null;
 }
 
-function showAddressSuggestions(items: { title: string; url: string; source: 'bookmark' | 'history' }[], anchor: { left: number; bottom: number; width: number }, selected = -1) {
+function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: number; bottom: number; width: number }, selected = -1) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  visibleAddressSuggestions = items.filter((item) => Boolean(isWebUrl(item.url))).slice(0, 10);
+  const allowedSources = new Set<AddressSuggestion['source']>(['bookmark', 'history', 'direct', 'search', 'search-suggestion']);
+  visibleAddressSuggestions = items.filter((item) => item && typeof item.title === 'string' && item.title.length <= 500 &&
+    typeof item.url === 'string' && allowedSources.has(item.source) && Boolean(isWebUrl(item.url))).slice(0, 10);
   if (!visibleAddressSuggestions.length) { closeAddressSuggestions(); return; }
   const owner = mainWindow.getContentBounds();
   const display = screen.getDisplayMatching(mainWindow.getBounds());
@@ -1303,7 +1415,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
       'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'set_recording_paused',
-      'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'list_bookmark_folders',
+      'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'list_bookmark_folders',
       'add_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download',
       'move_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
       'import_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_passwords', 'import_passwords', 'get_password', 'fill_password',
@@ -1396,7 +1508,10 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     case 'window:close': if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); return;
     case 'list_tabs': return tabSnapshot();
-    case 'create_tab': return createTab(String(args.input ?? 'bagini://newtab'));
+    case 'create_tab': {
+      const input = String(args.input ?? 'bagini://newtab');
+      return createTab(input, { focusAddressBar: input === 'bagini://newtab' });
+    }
     case 'activate_tab': activateTab(String(args.id)); return;
     case 'close_tab': return closeTab(String(args.id));
     case 'reorder_tab': reorderTab(String(args.fromId), String(args.toId)); return;
@@ -1614,7 +1729,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'add_search_engine': return database.addSearchEngine(String(args.name), String(args.template));
     case 'remove_search_engine': database.removeSearchEngine(String(args.id)); return;
     case 'list_bookmarks': return database.bookmarks(String(args.search ?? ''));
-    case 'suggest_addresses': return database.addressSuggestions(String(args.query ?? ''));
+    case 'suggest_addresses': return addressSuggestions(String(args.query ?? ''));
+    case 'search_suggestions': return searchSuggestions(String(args.query ?? ''));
     case 'list_bookmark_folders': return database.bookmarkFolders();
     case 'add_bookmark_folder': database.addBookmarkFolder(String(args.name), args.parentId == null ? null : Number(args.parentId)); return database.bookmarkFolders();
     case 'remove_bookmark_folder': database.removeBookmarkFolder(Number(args.id)); return database.bookmarkFolders();

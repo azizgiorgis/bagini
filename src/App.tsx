@@ -16,7 +16,7 @@ type Settings = {
 };
 type Bookmark = { id: number; title: string; url: string; folder: string | null; createdAt: string };
 type BookmarkFolder = { id: number; name: string; parentId: number | null };
-type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' };
+type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
 type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 type PasswordEntry = { id: number; name: string; url: string; username: string };
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
@@ -72,6 +72,7 @@ const translations = {
 type TextKey = keyof typeof translations.tr;
 const tr = (language: Settings['language'], key: TextKey) => translations[language][key];
 const addressDisplay = (value: string) => value.startsWith('bagini://') || value.startsWith('file:') ? '' : value;
+const looksLikeAddressInput = (value: string) => !/\s/.test(value) && (/^https?:\/\//i.test(value) || /^www\./i.test(value) || /^[\w-]+(?:\.[\w-]+)+(?:[:/]|$)/.test(value));
 
 function parseBookmarkHtml(content: string) {
   const doc = new DOMParser().parseFromString(content, 'text/html');
@@ -252,6 +253,8 @@ function App() {
       unlistenOpenHistory = stopOpenHistory;
       unlistenAddressFocus = stopAddressFocus;
       applySnapshot(snapshot);
+      const startupTab = snapshot.tabs.find((tab) => tab.id === snapshot.activeId);
+      if (startupTab?.url === 'bagini://newtab') requestAnimationFrame(() => inputRef.current?.focus());
       setSettings(loadedSettings);
       setSettingsLoaded(true);
       setSetupSearchEngine(loadedSettings.searchEngine);
@@ -307,11 +310,27 @@ function App() {
       void invoke('close_address_suggestions').catch(() => undefined);
       return;
     }
-    const timer = window.setTimeout(() => {
-      void invoke<AddressSuggestion[]>('suggest_addresses', { query }).then((items) => setAddressSuggestions(items)).catch(() => setAddressSuggestions([]));
-    }, 100);
-    return () => window.clearTimeout(timer);
-  }, [url, addressSuggestionsOpen]);
+    let cancelled = false;
+    let timer = 0;
+    void invoke<AddressSuggestion[]>('suggest_addresses', { query }).then((items) => {
+      if (cancelled) return;
+      setAddressSuggestions(items);
+      if (looksLikeAddressInput(query)) return;
+      timer = window.setTimeout(() => {
+        void invoke<AddressSuggestion[]>('search_suggestions', { query }).then((remoteItems) => {
+          if (cancelled || !remoteItems.length) return;
+          setAddressSuggestions((current) => {
+            if (url.trim() !== query) return current;
+            const local = current.filter((item) => item.source !== 'search');
+            const searchAction = current.find((item) => item.source === 'search');
+            const uniqueRemote = remoteItems.filter((candidate) => !local.some((item) => item.url === candidate.url));
+            return [...local.slice(0, 5), ...uniqueRemote.slice(0, 4), ...(searchAction ? [searchAction] : [])].slice(0, 10);
+          });
+        }).catch(() => undefined);
+      }, 220);
+    }).catch(() => { if (!cancelled) setAddressSuggestions([]); });
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [url, addressSuggestionsOpen, settings.searchEngine]);
 
   useEffect(() => {
     if (!addressSuggestionsOpen) {
@@ -347,11 +366,6 @@ function App() {
       void Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]).catch((error) => setNotice(String(error)));
     } else if (activeTab) setUrl(addressDisplay(activeTab.url));
   }, [bookmarkPage, activeId, settingsLoaded, settings.setupComplete]);
-
-  useEffect(() => {
-    if (!settingsLoaded || !settings.setupComplete || bookmarkPage || !activeTab?.url.startsWith('bagini://')) return;
-    requestAnimationFrame(() => inputRef.current?.focus());
-  }, [settingsLoaded, settings.setupComplete, bookmarkPage, activeId, activeTab?.url]);
 
   useEffect(() => {
     if (!settingsLoaded) return;
@@ -429,7 +443,7 @@ function App() {
     setBookmarkPage(false);
     await invoke<Tab>('create_tab', { input: 'bagini://newtab' });
     await refreshTabs();
-    requestAnimationFrame(() => inputRef.current?.focus());
+    requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.select(); });
   });
 
   const openHistory = () => void run(async () => {
