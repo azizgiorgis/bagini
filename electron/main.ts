@@ -1104,40 +1104,59 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const contents = view.webContents;
 
   contents.on('certificate-error', (event, failedUrl, error, certificate, callback, isMainFrame) => {
-    let target: URL;
-    try { target = new URL(failedUrl); } catch { callback(false); return; }
-    if (target.protocol !== 'https:') { callback(false); return; }
-    const fingerprint = certificate.fingerprint?.trim() ?? '';
-    const approved = certificateApprovals.get(id)?.get(target.hostname.toLowerCase());
-    if (approved && fingerprint && approved.fingerprint === fingerprint) {
-      event.preventDefault();
-      callback(true);
-      return;
-    }
-
-    // Always fail closed first. A main-frame warning is rendered by the
-    // trusted toolbar renderer, never by the failed remote WebContentsView.
-    event.preventDefault();
-    callback(false);
-    if (!isMainFrame || tabs.get(id)?.view.webContents !== contents || contents.isDestroyed()) return;
-    const warning: CertificateWarning = {
-      tabId: id,
-      url: target.toString(),
-      error: String(error).slice(0, 160),
-      host: target.hostname.toLowerCase(),
-      fingerprint,
-      previousUrl: lastCommittedUrls.get(id) ?? null,
+    let callbackUsed = false;
+    const respond = (trusted: boolean) => {
+      if (callbackUsed) return;
+      callbackUsed = true;
+      try { callback(trusted); } catch { /* Chromium may already have canceled this request. */ }
     };
-    certificateWarnings.set(id, warning);
-    blockedCertificateTabs.add(id);
-    const tab = tabs.get(id);
-    if (tab) {
-      tab.info.url = warning.url;
-      tab.info.security = 'insecure';
+    try {
+      let target: URL;
+      try { target = new URL(failedUrl); } catch { respond(false); return; }
+      if (target.protocol !== 'https:') { respond(false); return; }
+      // Only read documented scalar certificate fields. Never traverse
+      // issuerCert or other native certificate objects during TLS teardown.
+      const fingerprint = typeof certificate?.fingerprint === 'string' ? certificate.fingerprint.trim() : '';
+      const approved = certificateApprovals.get(id)?.get(target.hostname.toLowerCase());
+      event.preventDefault();
+      if (approved && fingerprint && approved.fingerprint === fingerprint) {
+        respond(true);
+        return;
+      }
+      respond(false);
+      if (!isMainFrame || activeTabId !== id || tabs.get(id)?.view !== view) return;
+      // Electron can emit this during navigation teardown. Defer all native
+      // view/window work until the current certificate callback has unwound.
+      setImmediate(() => {
+        const current = tabs.get(id);
+        const owner = mainWindow;
+        if (quitting || activeTabId !== id || !current || current.view !== view || current.view.webContents !== contents ||
+          view.webContents.isDestroyed() || !owner || owner.isDestroyed() || owner.webContents.isDestroyed()) return;
+        const warning: CertificateWarning = {
+          tabId: id,
+          url: target.toString(),
+          error: String(error).slice(0, 160),
+          host: target.hostname.toLowerCase(),
+          fingerprint,
+          previousUrl: lastCommittedUrls.get(id) ?? null,
+        };
+        certificateWarnings.set(id, warning);
+        blockedCertificateTabs.add(id);
+        current.info.url = warning.url;
+        current.info.security = 'insecure';
+        try {
+          // Do not resize/reparent native views while Chromium is unwinding a
+          // certificate failure. Hide only the still-active failing view.
+          if (!view.webContents.isDestroyed() && activeTabId === id && tabs.get(id)?.view === view) view.setVisible(false);
+          emitTabs();
+          if (activeTabId === id && !owner.isDestroyed() && !owner.webContents.isDestroyed()) {
+            emit('security-warning', { tabId: id, url: warning.url, error: warning.error });
+          }
+        } catch { /* Ignore native teardown races; the failed request stays denied. */ }
+      });
+    } catch {
+      respond(false);
     }
-    layoutTabs();
-    emitTabs();
-    if (activeTabId === id) emit('security-warning', { tabId: id, url: warning.url, error: warning.error });
   });
 
   contents.on('enter-html-full-screen', () => {
