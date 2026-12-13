@@ -1321,7 +1321,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     if (!isMainFrame || code === -3 || certificateWarnings.has(id)) return;
     // TLS certificate failures are handled by certificate-error. Keep network
     // diagnostics inside Electron and show a local, human-readable page state.
-    if (code <= -100 && code > -200) {
+    if (code <= -100 && code > -300) {
       setImmediate(() => {
         const current = tabs.get(id);
         const owner = mainWindow;

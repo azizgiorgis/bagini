@@ -368,12 +368,12 @@ function App() {
 
   useEffect(() => {
     const firstRun = settingsLoaded && !settings.setupComplete;
-    void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun }).catch((error) => setNotice(String(error)));
+    void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun && !securityInfoOpen }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')));
     if (bookmarkPage) {
       setUrl('bagini://bookmarks');
       void Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]).catch((error) => setNotice(String(error)));
     } else if (activeTab) setUrl(addressDisplay(activeTab.url));
-  }, [bookmarkPage, activeId, settingsLoaded, settings.setupComplete]);
+  }, [bookmarkPage, activeId, settingsLoaded, settings.setupComplete, securityInfoOpen, settings.language]);
 
   useEffect(() => {
     if (!settingsLoaded) return;
@@ -447,7 +447,9 @@ function App() {
     try {
       await work();
     } catch (error) {
-      setNotice(typeof error === 'string' ? error : String(error));
+      const message = typeof error === 'string' ? error : String(error);
+      const isBrowserTransportError = /ERR_(?:CONNECTION|SSL|CERT)|ERR_TUNNEL_CONNECTION_FAILED|Error invoking remote method ['"]bagini:invoke/i.test(message);
+      setNotice(isBrowserTransportError ? tr(settings.language, 'securityWarningTitle') : message);
     }
   };
 
