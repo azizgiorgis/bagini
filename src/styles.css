@@ -229,7 +229,7 @@ button { color: inherit; }
 .security-info-popover strong { color: #ffc078; font-size: 13px; }
 .security-info-popover p { margin: 8px 0 12px; color: #c4c6cc; font-size: 12px; line-height: 1.55; }
 .security-info-popover button { padding: 6px 10px; border: 1px solid #444852; border-radius: 6px; background: #30333b; cursor: pointer; }
-.security-warning-backdrop { position: fixed; z-index: 100000; inset: 86px 0 0; display: grid; place-items: center; padding: 24px; background: #11141bf2; color: #e8eaf0; -webkit-app-region: no-drag; }
+.security-warning-backdrop { position: fixed; z-index: 100000; inset: 86px 0 0; display: grid; place-items: center; padding: 24px; background: #141518; color: #e8eaf0; -webkit-app-region: no-drag; }
 .security-warning-card { width: min(560px, 100%); padding: 30px; border: 1px solid #4a3533; border-radius: 15px; background: #1c1e24; box-shadow: 0 18px 60px #0008; }
 .security-warning-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; background: #493124; color: #ffc078; }
 .security-warning-icon svg { width: 23px; height: 23px; }
