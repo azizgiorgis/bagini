@@ -18,6 +18,7 @@ type Settings = {
 type Bookmark = { id: number; title: string; url: string; folder: string | null; folderId: number | null; sortOrder: number; createdAt: string };
 type BookmarkFolder = { id: number; name: string; parentId: number | null; sortOrder: number; count: number };
 type BookmarkEditor = { id: number | null; title: string; url: string; folderId: number | null };
+type BookmarkFolderEditor = { mode: 'create'; parentId: number | null; value: string } | { mode: 'rename'; folderId: number; value: string };
 type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
 type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 type PasswordEntry = { id: number; name: string; url: string; username: string };
@@ -155,6 +156,7 @@ function App() {
   const [selectedBookmarkFolder, setSelectedBookmarkFolder] = useState<number | null | 'unfiled'>(null);
   const [expandedBookmarkFolders, setExpandedBookmarkFolders] = useState<Set<number>>(new Set());
   const [bookmarkFolderActionsId, setBookmarkFolderActionsId] = useState<number | null>(null);
+  const [bookmarkFolderEditor, setBookmarkFolderEditor] = useState<BookmarkFolderEditor | null>(null);
   const [selectedBookmarkId, setSelectedBookmarkId] = useState<number | null>(null);
   const [bookmarkEditor, setBookmarkEditor] = useState<BookmarkEditor | null>(null);
   const [addressSuggestions, setAddressSuggestions] = useState<AddressSuggestion[]>([]);
@@ -592,42 +594,63 @@ function App() {
   });
 
   const createBookmarkFolder = (parentId: number | null = typeof selectedBookmarkFolder === 'number' ? selectedBookmarkFolder : null) => {
-    const name = window.prompt(tr(settings.language, 'folderName'));
-    if (!name?.trim()) return;
-    void run(async () => {
-      const id = await bookmarkInvoke<number | null>('createFolder', name.trim(), parentId);
-      await refreshBookmarkFolders();
-      if (id !== null) {
-        setSelectedBookmarkFolder(id);
-        setExpandedBookmarkFolders((current) => {
-          const next = new Set(current);
-          if (parentId !== null) next.add(parentId);
-          next.add(id);
-          return next;
-        });
-      }
-    });
+    setBookmarkFolderEditor({ mode: 'create', parentId, value: '' });
+    setBookmarkFolderActionsId(null);
   };
 
   const renameBookmarkFolder = (folder: BookmarkFolder) => {
-    const name = window.prompt(tr(settings.language, 'renameFolder'), folder.name);
-    if (!name?.trim() || name.trim() === folder.name) return;
+    setBookmarkFolderEditor({ mode: 'rename', folderId: folder.id, value: folder.name });
+    setBookmarkFolderActionsId(null);
+  };
+
+  const saveBookmarkFolderEditor = () => {
+    if (!bookmarkFolderEditor?.value.trim()) return;
+    const editor = bookmarkFolderEditor;
     void run(async () => {
-      await bookmarkInvoke('renameFolder', folder.id, name.trim());
-      await Promise.all([refreshBookmarkFolders(), refreshBookmarks(bookmarkPageSearch)]);
-      setBookmarkFolderActionsId(null);
+      if (editor.mode === 'create') {
+        const id = await bookmarkInvoke<number | null>('createFolder', editor.value.trim(), editor.parentId);
+        await refreshBookmarkFolders();
+        if (id !== null) {
+          setSelectedBookmarkFolder(id);
+          setExpandedBookmarkFolders((current) => {
+            const next = new Set(current);
+            if (editor.parentId !== null) next.add(editor.parentId);
+            next.add(id);
+            return next;
+          });
+        }
+      } else {
+        await bookmarkInvoke('renameFolder', editor.folderId, editor.value.trim());
+        await Promise.all([refreshBookmarkFolders(), refreshBookmarks(bookmarkPageSearch)]);
+      }
+      setBookmarkFolderEditor(null);
     });
   };
 
   const deleteBookmarkFolder = (folder: BookmarkFolder) => {
-    const accepted = window.confirm(`${tr(settings.language, 'deleteFolder')} “${folder.name}”?\n\n${tr(settings.language, 'bookmarkFolderDeleteHint')}`);
-    if (!accepted) return;
     void run(async () => {
       await bookmarkInvoke('deleteFolder', folder.id);
       if (selectedBookmarkFolder === folder.id) setSelectedBookmarkFolder(folder.parentId ?? null);
       await Promise.all([refreshBookmarkFolders(), refreshBookmarks(bookmarkPageSearch)]);
       setBookmarkFolderActionsId(null);
     });
+  };
+
+  const cancelBookmarkFolderEditor = () => setBookmarkFolderEditor(null);
+  const folderBreadcrumbs = (() => {
+    if (typeof selectedBookmarkFolder !== 'number') return [] as BookmarkFolder[];
+    const path: BookmarkFolder[] = [];
+    let current = bookmarkFolders.find((folder) => folder.id === selectedBookmarkFolder);
+    while (current) {
+      path.unshift(current);
+      current = current.parentId === null ? undefined : bookmarkFolders.find((folder) => folder.id === current?.parentId);
+    }
+    return path;
+  })();
+  const goToParentBookmarkFolder = () => {
+    if (typeof selectedBookmarkFolder !== 'number') return;
+    const parentId = bookmarkFolders.find((folder) => folder.id === selectedBookmarkFolder)?.parentId;
+    setSelectedBookmarkFolder(parentId ?? null);
   };
 
   const openBookmarkEditor = (bookmark?: Bookmark) => {
@@ -735,12 +758,14 @@ function App() {
         onDragOver={(event) => { if (event.dataTransfer.types.includes('text/plain')) event.preventDefault(); }}
         onDrop={(event) => { event.preventDefault(); const id = Number(event.dataTransfer.getData('text/plain')); if (id > 0) moveBookmarkToFolder(id, folder.id); }}>
         <button className="tree-expander" type="button" aria-label={expanded ? 'Daralt' : 'Genişlet'} aria-expanded={expanded} disabled={!children.length} onClick={() => toggleBookmarkFolder(folder.id)}>{children.length ? expanded ? '▾' : '▸' : ''}</button>
-        <button className="bookmark-tree-select" type="button" aria-current={selected ? 'page' : undefined} onClick={() => setSelectedBookmarkFolder(folder.id)} onDoubleClick={() => toggleBookmarkFolder(folder.id)} onKeyDown={(event) => { if (event.key === 'F2') { event.preventDefault(); renameBookmarkFolder(folder); } }} onContextMenu={(event) => { event.preventDefault(); setBookmarkFolderActionsId(bookmarkFolderActionsId === folder.id ? null : folder.id); }}>
-          <Icon name="folder" /><span>{folder.name}</span><small>{folder.count}</small>
-        </button>
+        {bookmarkFolderEditor?.mode === 'rename' && bookmarkFolderEditor.folderId === folder.id
+          ? <form className="bookmark-folder-inline-form" onSubmit={(event) => { event.preventDefault(); saveBookmarkFolderEditor(); }}><input autoFocus value={bookmarkFolderEditor.value} onChange={(event) => setBookmarkFolderEditor({ ...bookmarkFolderEditor, value: event.target.value })} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); cancelBookmarkFolderEditor(); } }} aria-label={tr(settings.language, 'renameFolder')} /><button type="submit">✓</button><button type="button" onClick={cancelBookmarkFolderEditor}>×</button></form>
+          : <button className="bookmark-tree-select" type="button" aria-current={selected ? 'page' : undefined} onClick={() => { setSelectedBookmarkFolder(folder.id); if (children.length) setExpandedBookmarkFolders((current) => new Set(current).add(folder.id)); }} onKeyDown={(event) => { if (event.key === 'F2') { event.preventDefault(); renameBookmarkFolder(folder); } }} onContextMenu={(event) => { event.preventDefault(); setBookmarkFolderActionsId(bookmarkFolderActionsId === folder.id ? null : folder.id); }}>
+            <Icon name="folder" /><span>{folder.name}</span><small>{folder.count}</small>
+          </button>}
         <button className="bookmark-tree-more" type="button" title={tr(settings.language, 'folder')} aria-label={`${folder.name} ${tr(settings.language, 'folder')}`} onClick={() => setBookmarkFolderActionsId(bookmarkFolderActionsId === folder.id ? null : folder.id)}>···</button>
         {bookmarkFolderActionsId === folder.id && <div className="bookmark-folder-menu">
-          <button type="button" onClick={() => { setBookmarkFolderActionsId(null); createBookmarkFolder(folder.id); }}>{tr(settings.language, 'addSubfolder')}</button>
+          <button type="button" onClick={() => createBookmarkFolder(folder.id)}>{tr(settings.language, 'addSubfolder')}</button>
           <button type="button" onClick={() => renameBookmarkFolder(folder)}>{tr(settings.language, 'renameFolder')}</button>
           <button type="button" onClick={() => deleteBookmarkFolder(folder)}>{tr(settings.language, 'deleteFolder')}</button>
         </div>}
@@ -1024,12 +1049,28 @@ function App() {
             <button className={`bookmark-tree-root ${selectedBookmarkFolder === 'unfiled' ? 'folder-active' : ''}`} type="button" onClick={() => setSelectedBookmarkFolder('unfiled')}><Icon name="globe" />{tr(settings.language, 'uncategorized')}<span>{bookmarks.filter((item) => item.folderId === null).length}</span></button>
           </nav>
           <div className="bookmark-table-wrap" onDragOver={(event) => { if (event.dataTransfer.types.includes('text/plain')) event.preventDefault(); }} onDrop={(event) => { if (selectedBookmarkFolder === 'unfiled') { event.preventDefault(); const id = Number(event.dataTransfer.getData('text/plain')); if (id > 0) moveBookmarkToFolder(id, null); } }}>
+            <div className="bookmark-folder-navigation">
+              <button type="button" className="subtle-button" disabled={typeof selectedBookmarkFolder !== 'number'} onClick={goToParentBookmarkFolder}>← {tr(settings.language, 'back')}</button>
+              <div className="bookmark-breadcrumbs">
+                <button type="button" onClick={() => setSelectedBookmarkFolder(null)}>{tr(settings.language, 'allBookmarks')}</button>
+                {folderBreadcrumbs.map((folder, index) => <span className="bookmark-breadcrumb-segment" key={folder.id}><span aria-hidden="true">/</span><button type="button" aria-current={index === folderBreadcrumbs.length - 1 ? 'page' : undefined} onClick={() => setSelectedBookmarkFolder(folder.id)}>{folder.name}</button></span>)}
+                {selectedBookmarkFolder === 'unfiled' && <><span aria-hidden="true">/</span><span>{tr(settings.language, 'uncategorized')}</span></>}
+              </div>
+            </div>
+            {bookmarkFolderEditor?.mode === 'create' && <form className="bookmark-create-folder-inline" onSubmit={(event) => { event.preventDefault(); saveBookmarkFolderEditor(); }}>
+              <Icon name="folder" />
+              <input autoFocus value={bookmarkFolderEditor.value} onChange={(event) => setBookmarkFolderEditor({ ...bookmarkFolderEditor, value: event.target.value })} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); cancelBookmarkFolderEditor(); } }} placeholder={tr(settings.language, 'folderName')} aria-label={tr(settings.language, 'folderName')} maxLength={255} />
+              <button type="submit" disabled={!bookmarkFolderEditor.value.trim()}>{tr(settings.language, 'saveChanges')}</button>
+              <button type="button" onClick={cancelBookmarkFolderEditor}>{tr(settings.language, 'cancel')}</button>
+            </form>}
             <div className="bookmark-table-head"><span>{tr(settings.language, 'bookmarkWebsite')}</span><span>{tr(settings.language, 'bookmarkAddress')}</span><span aria-hidden="true" /></div>
             <div className="bookmark-page-list" role="grid" aria-label={tr(settings.language, 'bookmarkPageTitle')}>
-              {directFolders.map((folder) => <div className="bookmark-table-row bookmark-table-folder" role="row" key={`folder-${folder.id}`} onClick={() => setSelectedBookmarkFolder(folder.id)} onDoubleClick={() => { setSelectedBookmarkFolder(folder.id); setExpandedBookmarkFolders((current) => new Set(current).add(folder.id)); }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const id = Number(event.dataTransfer.getData('text/plain')); if (id > 0) moveBookmarkToFolder(id, folder.id); }}>
-                <div className="bookmark-table-name"><span className="bookmark-table-favicon"><Icon name="folder" /></span><span className="bookmark-table-copy"><strong>{folder.name}</strong><small>{tr(settings.language, 'folder')} · {folder.count}</small></span></div>
-                <span className="bookmark-table-url">{folderPathLabel(folder.id)}</span>
-                <div className="bookmark-table-actions"><button className="icon-button" type="button" title={tr(settings.language, 'addSubfolder')} onClick={(event) => { event.stopPropagation(); createBookmarkFolder(folder.id); }}><Icon name="plus" /></button><button className="icon-button" type="button" title={tr(settings.language, 'renameFolder')} onClick={(event) => { event.stopPropagation(); renameBookmarkFolder(folder); }}>Aa</button><button className="icon-button" type="button" title={tr(settings.language, 'deleteFolder')} onClick={(event) => { event.stopPropagation(); deleteBookmarkFolder(folder); }}><Icon name="trash" /></button></div>
+              {directFolders.map((folder) => <div className="bookmark-table-row bookmark-table-folder" role="row" key={`folder-${folder.id}`} onClick={() => { setSelectedBookmarkFolder(folder.id); if ((bookmarkFoldersByParent.get(folder.id) ?? []).length) setExpandedBookmarkFolders((current) => new Set(current).add(folder.id)); }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const id = Number(event.dataTransfer.getData('text/plain')); if (id > 0) moveBookmarkToFolder(id, folder.id); }}>
+                {bookmarkFolderEditor?.mode === 'rename' && bookmarkFolderEditor.folderId === folder.id
+                  ? <form className="bookmark-folder-inline-form bookmark-folder-table-editor" onClick={(event) => event.stopPropagation()} onSubmit={(event) => { event.preventDefault(); saveBookmarkFolderEditor(); }}><Icon name="folder" /><input autoFocus value={bookmarkFolderEditor.value} onChange={(event) => setBookmarkFolderEditor({ ...bookmarkFolderEditor, value: event.target.value })} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); cancelBookmarkFolderEditor(); } }} aria-label={tr(settings.language, 'renameFolder')} /><button type="submit">✓</button><button type="button" onClick={cancelBookmarkFolderEditor}>×</button></form>
+                  : <><div className="bookmark-table-name"><span className="bookmark-table-favicon"><Icon name="folder" /></span><span className="bookmark-table-copy"><strong>{folder.name}</strong><small>{tr(settings.language, 'folder')} · {folder.count}</small></span></div>
+                    <span className="bookmark-table-url">{folderPathLabel(folder.id)}</span>
+                    <div className="bookmark-table-actions"><button className="icon-button" type="button" title={tr(settings.language, 'renameFolder')} onClick={(event) => { event.stopPropagation(); renameBookmarkFolder(folder); }}>Aa</button><button className="icon-button" type="button" title={tr(settings.language, 'deleteFolder')} onClick={(event) => { event.stopPropagation(); deleteBookmarkFolder(folder); }}><Icon name="trash" /></button></div></>}
               </div>)}
               {directPageBookmarks.length ? directPageBookmarks.map((bookmark, index) => {
                 const favicon = bookmarkFavicon(bookmark.url);

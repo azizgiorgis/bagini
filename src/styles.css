@@ -334,6 +334,24 @@ button { color: inherit; }
 .danger-button svg { width: 12px; height: 12px; }
 .notice { position: absolute; z-index: 150; top: 6px; right: 164px; max-width: 40vw; overflow: hidden; padding: 6px 10px; border: 1px solid #474b54; border-radius: 7px; background: #252831; box-shadow: 0 8px 20px #0006; color: #e4e6eb; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 
+.bookmark-folder-navigation { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 4px 10px; border-bottom: 1px solid #30333b; }
+.bookmark-folder-navigation > .subtle-button { min-height: 27px; padding: 0 9px; white-space: nowrap; }
+.bookmark-breadcrumbs { display: flex; align-items: center; min-width: 0; gap: 7px; overflow: auto; color: #777e89; font-size: 10px; white-space: nowrap; }
+.bookmark-breadcrumb-segment { display: inline-flex; align-items: center; gap: 7px; }
+.bookmark-breadcrumbs button { padding: 2px 0; border: 0; background: transparent; color: #b9bec8; font: inherit; cursor: pointer; }
+.bookmark-breadcrumbs button:hover, .bookmark-breadcrumbs button[aria-current="page"] { color: #f0f1f4; }
+.bookmark-create-folder-inline, .bookmark-folder-inline-form { display: flex; align-items: center; min-width: 0; gap: 7px; }
+.bookmark-create-folder-inline { min-height: 38px; padding: 5px 10px; border-bottom: 1px solid #30333b; background: #20232a; }
+.bookmark-create-folder-inline > svg, .bookmark-folder-inline-form > svg { width: 15px; height: 15px; flex: 0 0 15px; color: #aab0bd; }
+.bookmark-create-folder-inline input, .bookmark-folder-inline-form input { min-width: 60px; height: 27px; flex: 1; padding: 0 8px; border: 1px solid #454a56; border-radius: 5px; outline: none; background: #17191e; color: #e7e9ee; font: inherit; font-size: 10px; }
+.bookmark-create-folder-inline input:focus, .bookmark-folder-inline-form input:focus { border-color: #747bff; }
+.bookmark-create-folder-inline button, .bookmark-folder-inline-form button { min-height: 25px; padding: 0 8px; border: 1px solid #414550; border-radius: 5px; background: #292c34; color: #dfe2e8; font: inherit; font-size: 9px; cursor: pointer; }
+.bookmark-create-folder-inline button[type="submit"] { border-color: #4f56ee; background: #393ff0; color: #fff; }
+.bookmark-create-folder-inline button:disabled { opacity: .5; cursor: default; }
+.bookmark-folder-inline-form { flex: 1; }
+.bookmark-folder-inline-form button { width: 25px; padding: 0; font-size: 13px; }
+.bookmark-folder-table-editor { grid-column: 1 / -1; }
+
 @media (max-width: 920px) {
   .brand { display: none; }
   .tabs { max-width: none; }
