@@ -89,7 +89,7 @@ function openExternalUrl(value: string) {
   if (!target) return;
   if (!database || !mainWindow) { pendingExternalUrl = target.toString(); return; }
   const active = activeTabId ? tabs.get(activeTabId) : null;
-  if (active) void active.view.webContents.loadURL(target.toString());
+  if (active && !active.view.webContents.isDestroyed()) void active.view.webContents.loadURL(target.toString());
   else createTab(target.toString());
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
@@ -177,12 +177,17 @@ function resolveInput(input: string): string {
 }
 
 function emit(channel: string, payload: unknown) {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(`bagini:event:${channel}`, payload);
-  if (historyWindow && !historyWindow.isDestroyed()) historyWindow.webContents.send(`bagini:event:${channel}`, payload);
-  if (panelWindow && !panelWindow.isDestroyed()) panelWindow.webContents.send(`bagini:event:${channel}`, payload);
-  if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed()) addressSuggestionsWindow.webContents.send(`bagini:event:${channel}`, payload);
+  const send = (window: BrowserWindow | null) => {
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send(`bagini:event:${channel}`, payload);
+    }
+  };
+  send(mainWindow);
+  send(historyWindow);
+  send(panelWindow);
+  send(addressSuggestionsWindow);
   for (const browser of auxiliaryBrowsers.values()) {
-    if (!browser.window.isDestroyed()) browser.window.webContents.send(`bagini:event:${channel}`, payload);
+    send(browser.window);
   }
 }
 
@@ -258,9 +263,10 @@ async function captureSelectedArea(): Promise<string | null> {
         webSecurity: true,
       },
     });
-    selectionWindow.setAlwaysOnTop(true, 'floating');
-    selectionWindow.once('closed', () => {
-      selectionWindow = null;
+    const openedSelection = selectionWindow;
+    openedSelection.setAlwaysOnTop(true, 'floating');
+    openedSelection.once('closed', () => {
+      if (selectionWindow === openedSelection) selectionWindow = null;
       selectionImage = null;
       if (selectionImagePath) { try { unlinkSync(selectionImagePath); } catch { /* temporary capture may already be removed */ } selectionImagePath = null; }
       if (selectionTempDirectory) { try { rmSync(selectionTempDirectory, { recursive: true, force: true }); } catch { /* best-effort cleanup */ } selectionTempDirectory = null; }
@@ -268,14 +274,15 @@ async function captureSelectedArea(): Promise<string | null> {
       resolveAreaCapture = null;
       pending?.(null);
     });
-    void selectionWindow.loadFile(path.join(here, '../electron/capture-area.html'), {
+    void openedSelection.loadFile(path.join(here, '../electron/capture-area.html'), {
       query: { image: pathToFileURL(filePath).toString(), width: String(size.width), height: String(size.height), language: browserLanguage() },
     }).then(async () => {
-      await selectionWindow?.webContents.executeJavaScript("document.querySelector('#capture').decode()");
-      selectionWindow?.show();
+      if (openedSelection.isDestroyed() || openedSelection.webContents.isDestroyed()) throw new Error('Alan seçimi penceresi kapandı.');
+      await openedSelection.webContents.executeJavaScript("document.querySelector('#capture').decode()");
+      if (!openedSelection.isDestroyed() && !openedSelection.webContents.isDestroyed()) openedSelection.show();
     }).catch((error) => {
       resolveAreaCapture = null;
-      if (selectionWindow && !selectionWindow.isDestroyed()) selectionWindow.close();
+      if (!openedSelection.isDestroyed()) openedSelection.close();
       else {
         selectionImage = null;
         if (selectionImagePath) { try { unlinkSync(selectionImagePath); } catch { /* best-effort cleanup */ } selectionImagePath = null; }
@@ -345,9 +352,9 @@ function browserLanguage(): 'tr' | 'en' {
 function emitTabs() { emit('tabs-changed', tabSnapshot()); }
 
 function layoutTabs() {
-  if (!mainWindow || mainWindow.isDestroyed() || !activeTabId) return;
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed() || !activeTabId) return;
   const active = tabs.get(activeTabId);
-  if (!active) return;
+  if (!active || active.view.webContents.isDestroyed()) return;
   const { width, height } = mainWindow.getContentBounds();
   const fullscreen = htmlFullscreenTabId === activeTabId;
   active.view.setBounds({ x: 0, y: fullscreen ? 0 : panelHeight, width: Math.max(1, width), height: Math.max(1, height - (fullscreen ? 0 : panelHeight)) });
@@ -355,7 +362,7 @@ function layoutTabs() {
 }
 
 function requestAddressBarFocus(select = true) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
   mainWindow.focus();
   mainWindow.webContents.focus();
   mainWindow.webContents.send('bagini:event:focus-address-bar', { select });
@@ -482,9 +489,9 @@ function showScreenshotPreview(image: string) {
 
 function activateTab(id: string) {
   const next = tabs.get(id);
-  if (!next || !mainWindow) throw new Error('Sekme bulunamadı.');
+  if (!next || next.view.webContents.isDestroyed() || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Sekme bulunamadı.');
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
-  if (previous && previous !== next) mainWindow.contentView.removeChildView(previous.view);
+  if (previous && previous !== next && !previous.view.webContents.isDestroyed()) mainWindow.contentView.removeChildView(previous.view);
   if (previous !== next) mainWindow.contentView.addChildView(next.view);
   activeTabId = id;
   layoutTabs();
@@ -505,7 +512,7 @@ function reorderTab(fromId: string, toId: string) {
 
 function openPanel(mode: 'bookmarks' | 'settings' | 'passwords' | 'screenshots' | 'downloads', anchor: { left: number; bottom: number; width: number }) {
   if (!mainWindow) return;
-  if (panelWindow && !panelWindow.isDestroyed()) {
+  if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
     const existingMode = panelWindow.webContents.getURL().split('mode=')[1]?.split('&')[0];
     if (existingMode === mode) { panelWindow.close(); return; }
     const old = panelWindow;
@@ -527,21 +534,32 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'passwords' | 'screenshots' 
     webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });
   const opened = panelWindow;
-  opened.on('closed', () => { if (panelWindow === opened) panelWindow = null; });
-  opened.on('closed', () => emit('panel-closed', null));
+  let blurTimer: NodeJS.Timeout | null = null;
+  opened.on('closed', () => {
+    if (blurTimer) clearTimeout(blurTimer);
+    blurTimer = null;
+    if (panelWindow === opened) panelWindow = null;
+    emit('panel-closed', null);
+  });
   opened.on('blur', () => {
     // Keep the downloads panel open after transfers finish and when focus returns
     // to the page. The user closes it with its close button or Escape.
     if (mode === 'downloads') return;
-    setTimeout(() => { if (!panelDialogOpen && panelWindow === opened && !opened.isDestroyed() && !opened.webContents.isLoading()) opened.close(); }, 180);
+    if (blurTimer) clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => {
+      blurTimer = null;
+      if (!panelDialogOpen && panelWindow === opened && !opened.isDestroyed() && !opened.webContents.isDestroyed() && !opened.webContents.isLoading()) opened.close();
+    }, 180);
   });
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, language: browserLanguage() } }).then(() => opened.show()).catch(() => opened.close());
+  void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, language: browserLanguage() } })
+    .then(() => { if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) opened.show(); })
+    .catch(() => { if (!opened.isDestroyed()) opened.close(); });
 }
 
 function ensureDownloadsPanel() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (panelWindow && !panelWindow.isDestroyed()) {
+  if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
     try {
       if (new URL(panelWindow.webContents.getURL()).searchParams.get('mode') === 'downloads') {
         panelWindow.show();
@@ -603,18 +621,59 @@ function authPopupAllowed(value: string, openerHost: string): boolean {
     (host === openerHost || host === 'firebaseapp.com' || host.endsWith('.firebaseapp.com') || host === 'web.app' || host.endsWith('.web.app'));
 }
 
+function authPopupWindowOptions(features: string, parent?: BrowserWindow): Electron.BrowserWindowConstructorOptions | null {
+  const widthMatch = /(?:^|[;,\s])width\s*=\s*(\d+)(?=$|[;,\s])/i.exec(features);
+  const heightMatch = /(?:^|[;,\s])height\s*=\s*(\d+)(?=$|[;,\s])/i.exec(features);
+  if (!widthMatch || !heightMatch) return null;
+  const requestedWidth = Number(widthMatch[1]);
+  const requestedHeight = Number(heightMatch[1]);
+  if (!Number.isSafeInteger(requestedWidth) || !Number.isSafeInteger(requestedHeight) ||
+      requestedWidth < 1 || requestedHeight < 1 || requestedWidth > 10_000 || requestedHeight > 10_000) return null;
+  const options: Electron.BrowserWindowConstructorOptions = {
+    width: Math.max(500, requestedWidth),
+    height: Math.max(600, requestedHeight),
+    minWidth: 500,
+    minHeight: 600,
+    center: true,
+    webPreferences: {
+      session: getBrowserSession(),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    },
+  };
+  if (parent && !parent.isDestroyed()) options.parent = parent;
+  return options;
+}
+
 function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
-  popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const popupContents = popup.webContents;
+  if (popup.isDestroyed() || popupContents.isDestroyed()) return;
   const allowed = (target: string) => {
+    if (opener.isDestroyed()) return false;
     let host = '';
     try { host = new URL(opener.getURL()).hostname.toLowerCase().replace(/\.$/, ''); } catch { /* opener may be closing */ }
     if (!host) host = 'invalid.local';
     return authPopupAllowed(target, host);
   };
-  popup.webContents.on('will-navigate', (event, target) => { if (!allowed(target)) event.preventDefault(); });
-  popup.webContents.on('will-redirect', (event, target, _inPlace, isMainFrame) => {
+  const onWillNavigate = (event: Electron.Event, target: string) => { if (!allowed(target)) event.preventDefault(); };
+  const onWillRedirect = (event: Electron.Event, target: string, _inPlace: boolean, isMainFrame: boolean) => {
     if (isMainFrame && !allowed(target)) event.preventDefault();
-  });
+  };
+  const cleanup = () => {
+    if (!popupContents.isDestroyed()) {
+      popupContents.removeListener('will-navigate', onWillNavigate);
+      popupContents.removeListener('will-redirect', onWillRedirect);
+    }
+    opener.removeListener('destroyed', cleanup);
+  };
+  popupContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  popupContents.on('will-navigate', onWillNavigate);
+  popupContents.on('will-redirect', onWillRedirect);
+  popup.once('closed', cleanup);
+  opener.once('destroyed', cleanup);
 }
 
 function createAuxiliaryWindow(value: string): BrowserWindow | null {
@@ -641,47 +700,48 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
   auxiliaryBrowsers.set(child.id, record);
   child.contentView.addChildView(view);
   const layout = () => {
+    if (child.isDestroyed() || view.webContents.isDestroyed()) return;
     const { width, height } = child.getContentBounds();
     view.setBounds({ x: 0, y: 44, width: Math.max(1, width), height: Math.max(1, height - 44) });
   };
+  const sendState = () => {
+    if (child.isDestroyed() || child.webContents.isDestroyed() || view.webContents.isDestroyed()) return;
+    record.url = view.webContents.getURL() || record.url;
+    record.title = view.webContents.getTitle() || url.hostname;
+    child.setTitle(`${record.title} — Bagin`);
+    child.webContents.send('bagini:event:aux-state', { url: record.url, title: record.title, canGoBack: view.webContents.canGoBack(), canGoForward: view.webContents.canGoForward() });
+  };
+  const onTitleUpdated = (_event: Electron.Event, title: string) => { record.title = title; sendState(); };
   layout();
   child.on('resize', layout);
   child.on('closed', () => {
+    child.removeListener('resize', layout);
+    if (!view.webContents.isDestroyed()) {
+      view.webContents.removeListener('did-navigate', sendState);
+      view.webContents.removeListener('did-navigate-in-page', sendState);
+      view.webContents.removeListener('page-title-updated', onTitleUpdated);
+    }
     auxiliaryBrowsers.delete(child.id);
     if (!view.webContents.isDestroyed()) view.webContents.close();
   });
   child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   child.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   child.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
-  const sendState = () => {
-    if (child.webContents.isDestroyed() || view.webContents.isDestroyed()) return;
-    record.url = view.webContents.getURL() || record.url;
-    record.title = view.webContents.getTitle() || url.hostname;
-    child.setTitle(`${record.title} — Bagin`);
-    child.webContents.send('bagini:event:aux-state', { url: record.url, title: record.title, canGoBack: view.webContents.canGoBack(), canGoForward: view.webContents.canGoForward() });
-  };
-  view.webContents.setWindowOpenHandler(({ url: target }) => {
+  view.webContents.setWindowOpenHandler((details) => {
+    const target = details.url;
     let openerHost = url.hostname;
     try { openerHost = new URL(view.webContents.getURL()).hostname; } catch { /* retain initial host */ }
-    if (authPopupAllowed(target, openerHost)) return {
+    const popupOptions = details.disposition === 'new-window'
+      ? authPopupWindowOptions(details.features ?? '', child)
+      : null;
+    if (popupOptions && authPopupAllowed(target, openerHost)) return {
       action: 'allow',
-      overrideBrowserWindowOptions: {
-        width: 520,
-        height: 700,
-        title: 'Kimlik doğrulama',
-        parent: child,
-        webPreferences: {
-          session: getBrowserSession(),
-          nodeIntegration: false,
-          contextIsolation: true,
-          sandbox: true,
-          webSecurity: true,
-          allowRunningInsecureContent: false,
-        },
-      },
+      overrideBrowserWindowOptions: { ...popupOptions, title: 'Kimlik doğrulama' },
     };
     const destination = isWebUrl(target);
-    if (destination) createAuxiliaryWindow(destination.toString());
+    if (destination && ['foreground-tab', 'background-tab', 'new-window'].includes(details.disposition)) {
+      openWebTargetAsTab(destination.toString(), details.disposition);
+    }
     return { action: 'deny' };
   });
   view.webContents.on('did-create-window', (popup) => guardAuthPopup(popup, view.webContents));
@@ -689,10 +749,10 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
   view.webContents.on('will-redirect', (event, target) => { if (!isWebUrl(target)) event.preventDefault(); });
   view.webContents.on('did-navigate', sendState);
   view.webContents.on('did-navigate-in-page', sendState);
-  view.webContents.on('page-title-updated', (_event, title) => { record.title = title; sendState(); });
+  view.webContents.on('page-title-updated', onTitleUpdated);
   void child.loadFile(path.join(here, '../electron/auxiliary.html')).then(() => {
-    void view.webContents.loadURL(url.toString());
-  }).catch(() => child.close());
+    if (!child.isDestroyed() && !view.webContents.isDestroyed()) void view.webContents.loadURL(url.toString());
+  }).catch(() => { if (!child.isDestroyed()) child.close(); });
   return child;
 }
 
@@ -700,6 +760,22 @@ function createSourceTab(url: string) {
   const source = isWebUrl(url);
   if (!source) return;
   createTab(source.toString(), { viewSource: true });
+}
+
+function openWebTargetAsTab(target: string, disposition: string) {
+  const destination = isWebUrl(target);
+  if (!destination) return;
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) createMainWindow();
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+  const previousActive = activeTabId;
+  const newTab = createTab(destination.toString());
+  if (disposition === 'background-tab' && previousActive && tabs.has(previousActive)) {
+    activateTab(previousActive);
+    return;
+  }
+  activateTab(newTab.id);
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 const imageExtensions: Record<string, string> = {
@@ -832,7 +908,7 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
 }
 
 function createTab(input: string, options: { viewSource?: boolean } = {}): TabInfo {
-  if (!mainWindow) throw new Error('Ana pencere hazır değil.');
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Ana pencere hazır değil.');
   const isSupportPage = input === 'bagini://support';
   const isAboutPage = input === 'bagini://about';
   const isNewTabPage = input === 'bagini://newtab';
@@ -930,32 +1006,19 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
     }
     let currentHost = new URL(url).hostname;
     try { currentHost = new URL(contents.getURL()).hostname; } catch { /* retain initial host */ }
-    if (authPopupAllowed(details.url, currentHost)) {
+    const popupOptions = details.disposition === 'new-window'
+      ? authPopupWindowOptions(details.features ?? '', mainWindow ?? undefined)
+      : null;
+    if (popupOptions && authPopupAllowed(details.url, currentHost)) {
       return {
         action: 'allow',
-        overrideBrowserWindowOptions: {
-          width: 520,
-          height: 700,
-          title: 'Kimlik doğrulama',
-          parent: mainWindow ?? undefined,
-          webPreferences: {
-            session: getBrowserSession(),
-            nodeIntegration: false,
-            contextIsolation: true,
-            sandbox: true,
-            webSecurity: true,
-          },
-        },
+        overrideBrowserWindowOptions: { ...popupOptions, title: 'Kimlik doğrulama' },
       };
     }
-    // User-activated foreground/background tabs become browser tabs; unsolicited
-    // popup windows and non-web schemes are denied.
+    // Regular links, including un-sized window.open() calls, belong in browser tabs.
     const target = isWebUrl(details.url);
     if (target && ['foreground-tab', 'background-tab', 'new-window'].includes(details.disposition)) {
-      const previouslyActive = activeTabId;
-      const newTab = createTab(target.toString());
-      if (details.disposition === 'background-tab' && previouslyActive) activateTab(previouslyActive);
-      else activateTab(newTab.id);
+      openWebTargetAsTab(target.toString(), details.disposition);
     }
     return { action: 'deny' };
   });
@@ -1015,12 +1078,20 @@ function createTab(input: string, options: { viewSource?: boolean } = {}): TabIn
     if (isMainFrame && code !== -3) emit('browser-error', { tabId: id, code, description, url: failedUrl });
   });
   contents.on('destroyed', () => {
-    if (tabs.has(id)) tabs.delete(id);
+    const existing = tabs.get(id);
+    if (!existing || existing.view.webContents !== contents) return;
+    tabs.delete(id);
     historyVisitByTab.delete(id);
+    if (activeTabId === id) {
+      activeTabId = null;
+      const nextId = [...tabs.values()].reverse().find(({ view }) => !view.webContents.isDestroyed())?.info.id;
+      if (nextId && mainWindow && !mainWindow.isDestroyed()) activateTab(nextId);
+      else emitTabs();
+    } else emitTabs();
   });
 
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
-  if (previous) mainWindow.contentView.removeChildView(previous.view);
+  if (previous && !previous.view.webContents.isDestroyed()) mainWindow.contentView.removeChildView(previous.view);
   mainWindow.contentView.addChildView(view);
   activeTabId = id;
   layoutTabs();
@@ -1062,8 +1133,10 @@ function closeTab(id: string) {
   }
   tabs.delete(id);
   historyVisitByTab.delete(id);
-  if (wasActive && mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(item.view);
-  item.view.webContents.close();
+  if (wasActive && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && !item.view.webContents.isDestroyed()) {
+    mainWindow.contentView.removeChildView(item.view);
+  }
+  if (!item.view.webContents.isDestroyed()) item.view.webContents.close();
   if (wasActive) {
     activeTabId = null;
     const next = [...tabs.keys()].at(-1) ?? null;
@@ -1106,7 +1179,9 @@ function inspectTlsCertificate(value: string): Promise<Record<string, unknown>> 
 
 function closeAddressSuggestions() {
   visibleAddressSuggestions = [];
-  if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed()) addressSuggestionsWindow.close();
+  const opened = addressSuggestionsWindow;
+  if (opened && !opened.isDestroyed()) opened.close();
+  else if (addressSuggestionsWindow === opened) addressSuggestionsWindow = null;
 }
 
 function showAddressSuggestions(items: { title: string; url: string; source: 'bookmark' | 'history' }[], anchor: { left: number; bottom: number; width: number }, selected = -1) {
@@ -1120,7 +1195,7 @@ function showAddressSuggestions(items: { title: string; url: string; source: 'bo
   const x = Math.max(display.workArea.x, Math.min(owner.x + anchor.left, display.workArea.x + display.workArea.width - width));
   const y = Math.max(display.workArea.y, Math.min(owner.y + anchor.bottom + 4, display.workArea.y + display.workArea.height - height));
   const payload = { items: visibleAddressSuggestions, selected, language: browserLanguage() };
-  if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed()) {
+  if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed() && !addressSuggestionsWindow.webContents.isDestroyed()) {
     addressSuggestionsWindow.setBounds({ x, y, width, height });
     addressSuggestionsWindow.webContents.send('bagini:event:address-suggestions', payload);
     addressSuggestionsWindow.showInactive();
@@ -1133,14 +1208,24 @@ function showAddressSuggestions(items: { title: string; url: string; source: 'bo
     webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });
   addressSuggestionsWindow = opened;
+  let blurTimer: NodeJS.Timeout | null = null;
   opened.on('closed', () => {
+    if (blurTimer) clearTimeout(blurTimer);
+    blurTimer = null;
     if (addressSuggestionsWindow === opened) addressSuggestionsWindow = null;
     visibleAddressSuggestions = [];
     emit('address-suggestions-closed', null);
   });
-  opened.on('blur', () => setTimeout(() => { if (addressSuggestionsWindow === opened && !opened.isDestroyed()) opened.close(); }, 180));
+  opened.on('blur', () => {
+    if (blurTimer) clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => {
+      blurTimer = null;
+      if (addressSuggestionsWindow === opened && !opened.isDestroyed() && !opened.webContents.isDestroyed()) opened.close();
+    }, 180);
+  });
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   opened.webContents.on('context-menu', (_event, params) => {
+    if (opened.isDestroyed() || opened.webContents.isDestroyed()) return;
     const language = browserLanguage();
     const menu = Menu.buildFromTemplate([
       { role: 'cut', label: language === 'tr' ? 'Kes' : 'Cut', enabled: params.isEditable && params.editFlags.canCut },
@@ -1149,16 +1234,16 @@ function showAddressSuggestions(items: { title: string; url: string; source: 'bo
       { type: 'separator' },
       { role: 'selectAll', label: language === 'tr' ? 'Tümünü Seç' : 'Select All' },
     ]);
-    menu.popup({ window: opened });
+    if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) menu.popup({ window: opened });
   });
   opened.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   opened.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   void opened.loadFile(path.join(here, '../electron/suggestions.html')).then(() => {
-    if (!opened.isDestroyed()) {
+    if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) {
       opened.webContents.send('bagini:event:address-suggestions', payload);
       opened.showInactive();
     }
-  }).catch(() => opened.close());
+  }).catch(() => { if (!opened.isDestroyed()) opened.close(); });
 }
 
 async function showCertificateWindow(value: string) {
@@ -1167,7 +1252,8 @@ async function showCertificateWindow(value: string) {
   certificateWindow = new BrowserWindow({
     width: 700, height: 650, minWidth: 560, minHeight: 480,
     title: browserLanguage() === 'tr' ? 'Bağlantı sertifikası — Bagin' : 'Connection certificate — Bagin',
-    parent: mainWindow ?? undefined, modal: Boolean(mainWindow), autoHideMenuBar: true,
+    parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+    modal: Boolean(mainWindow && !mainWindow.isDestroyed()), autoHideMenuBar: true,
     backgroundColor: '#17191f',
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });
@@ -1178,7 +1264,7 @@ async function showCertificateWindow(value: string) {
   await opened.loadFile(path.join(here, '../electron/certificate.html'), {
     query: { certificate: JSON.stringify(certificate), language: browserLanguage() },
   });
-  if (!opened.isDestroyed()) opened.show();
+  if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) opened.show();
 }
 
 function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
@@ -1273,7 +1359,7 @@ async function setDefaultBrowser(): Promise<boolean> {
 }
 
 function openHistoryWindow() {
-  if (historyWindow && !historyWindow.isDestroyed()) {
+  if (historyWindow && !historyWindow.isDestroyed() && !historyWindow.webContents.isDestroyed()) {
     historyWindow.show();
     historyWindow.focus();
     return;
@@ -1293,11 +1379,12 @@ function openHistoryWindow() {
       webSecurity: true,
     },
   });
-  historyWindow.on('closed', () => { historyWindow = null; });
-  historyWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  historyWindow.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
-  historyWindow.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
-  void historyWindow.loadFile(path.join(here, '../electron/history.html'));
+  const opened = historyWindow;
+  opened.on('closed', () => { if (historyWindow === opened) historyWindow = null; });
+  opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  opened.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  opened.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  void opened.loadFile(path.join(here, '../electron/history.html'));
 }
 
 async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string, args: Record<string, any> = {}) {
@@ -1307,7 +1394,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'window:toggle-maximize':
       if (mainWindow?.isMaximized()) mainWindow.unmaximize(); else mainWindow?.maximize();
       return;
-    case 'window:close': mainWindow?.close(); return;
+    case 'window:close': if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); return;
     case 'list_tabs': return tabSnapshot();
     case 'create_tab': return createTab(String(args.input ?? 'bagini://newtab'));
     case 'activate_tab': activateTab(String(args.id)); return;
@@ -1338,7 +1425,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         return readFileSync(selection.filePaths[0], 'utf8');
       } finally { panelDialogOpen = false; }
     }
-    case 'close_panel': panelWindow?.close(); return;
+    case 'close_panel': if (panelWindow && !panelWindow.isDestroyed()) panelWindow.close(); return;
     case 'navigate_tab': {
       const tab = tabs.get(String(args.id)); if (!tab) throw new Error('Sekme bulunamadı.');
       const url = resolveInput(String(args.input ?? ''));
@@ -1463,12 +1550,12 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'capture_screenshot': {
       if (event.sender === panelWindow?.webContents) {
         const sourcePanel = panelWindow;
-        sourcePanel?.hide();
+        if (sourcePanel && !sourcePanel.isDestroyed()) sourcePanel.hide();
         await new Promise((resolve) => setTimeout(resolve, 120));
         try {
           const image = await captureScreenshot(String(args.mode ?? ''));
           if (image) showScreenshotPreview(image);
-          sourcePanel?.close();
+          if (sourcePanel && !sourcePanel.isDestroyed()) sourcePanel.close();
           return null;
         } catch (error) {
           if (sourcePanel && !sourcePanel.isDestroyed()) {
@@ -1670,7 +1757,8 @@ function createMainWindow() {
       disableHtmlFullscreenWindowResize: false,
     },
   });
-  mainWindow.webContents.on('context-menu', (_event, params) => {
+  const openedMainWindow = mainWindow;
+  openedMainWindow.webContents.on('context-menu', (_event, params) => {
     if (!params.isEditable) return;
     closeAddressSuggestions();
     const language = browserLanguage();
@@ -1681,52 +1769,69 @@ function createMainWindow() {
       { type: 'separator' },
       { role: 'selectAll', label: language === 'tr' ? 'Tümünü Seç' : 'Select All' },
     ]);
-    menu.popup({ window: mainWindow ?? undefined });
+    if (!openedMainWindow.isDestroyed() && !openedMainWindow.webContents.isDestroyed()) menu.popup({ window: openedMainWindow });
   });
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  mainWindow.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
-  mainWindow.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  openedMainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  openedMainWindow.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  openedMainWindow.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   // Chromium owns the HTML fullscreen transition. Expand the active browser
   // view over the chrome without starting a competing native fullscreen call.
-  mainWindow.on('enter-html-full-screen', () => {
+  openedMainWindow.on('enter-html-full-screen', () => {
     if (!activeTabId) return;
     htmlFullscreenTabId = activeTabId;
     layoutTabs();
   });
-  mainWindow.on('leave-html-full-screen', () => {
+  openedMainWindow.on('leave-html-full-screen', () => {
     htmlFullscreenTabId = null;
     layoutTabs();
   });
-  mainWindow.on('resize', () => { panelWindow?.close(); layoutTabs(); });
-  mainWindow.on('app-command', (_event, command) => {
+  openedMainWindow.on('resize', () => {
+    if (openedMainWindow.isDestroyed()) return;
+    if (panelWindow && !panelWindow.isDestroyed()) panelWindow.close();
+    layoutTabs();
+  });
+  openedMainWindow.on('app-command', (_event, command) => {
     const contents = activeTabId ? tabs.get(activeTabId)?.view.webContents : undefined;
+    if (!contents || contents.isDestroyed()) return;
     if (command === 'browser-backward' && contents?.canGoBack()) contents.goBack();
     if (command === 'browser-forward' && contents?.canGoForward()) contents.goForward();
   });
-  mainWindow.on('swipe', (_event, direction) => {
+  openedMainWindow.on('swipe', (_event, direction) => {
     const contents = activeTabId ? tabs.get(activeTabId)?.view.webContents : undefined;
+    if (!contents || contents.isDestroyed()) return;
     if (direction === 'right' && contents?.canGoBack()) contents.goBack();
     if (direction === 'left' && contents?.canGoForward()) contents.goForward();
   });
-  mainWindow.on('close', (event) => {
+  openedMainWindow.on('close', (event) => {
     persistOpenTabs();
     if (clearingForWindowClose || !database.settings().clearDataOnClose) return;
     event.preventDefault();
     const activeSession = getBrowserSession();
+    const closingWindow = openedMainWindow;
     void activeSession.clearStorageData().then(() => activeSession.clearCache()).finally(() => {
       clearingForWindowClose = true;
-      mainWindow?.close();
+      if (closingWindow && !closingWindow.isDestroyed()) closingWindow.close();
     });
   });
-  mainWindow.on('closed', () => {
-    for (const { view } of tabs.values()) view.webContents.close();
+  openedMainWindow.on('closed', () => {
+    for (const owned of [historyWindow, panelWindow, addressSuggestionsWindow, certificateWindow, selectionWindow]) {
+      if (owned && !owned.isDestroyed()) owned.close();
+    }
+    for (const browser of [...auxiliaryBrowsers.values()]) {
+      if (!browser.window.isDestroyed()) browser.window.close();
+    }
+    for (const { view } of [...tabs.values()]) {
+      if (!view.webContents.isDestroyed()) view.webContents.close();
+    }
     tabs.clear();
     activeTabId = null;
-    mainWindow = null;
-    clearingForWindowClose = false;
+    if (mainWindow === openedMainWindow) {
+      mainWindow = null;
+      clearingForWindowClose = false;
+    }
   });
-  if (!app.isPackaged) void mainWindow.loadURL('http://127.0.0.1:1420');
-  else void mainWindow.loadFile(path.join(here, '../dist/index.html'));
+  if (!app.isPackaged) void openedMainWindow.loadURL('http://127.0.0.1:1420');
+  else void openedMainWindow.loadFile(path.join(here, '../dist/index.html'));
 }
 
 app.whenReady().then(async () => {
