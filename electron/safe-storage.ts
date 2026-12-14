@@ -1,22 +1,19 @@
 import { safeStorage } from 'electron';
-import type { SecretStorage } from './vault.js';
-import { checkStorageAvailability, storageUnavailableMessage } from './storage-policy.js';
+import type { LoginSecretStorage } from './login-vault.js';
 
-export class ElectronSecretStorage implements SecretStorage {
-  availability() {
-    try {
-      const encryptionAvailable = safeStorage.isEncryptionAvailable();
-      const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'not_used';
-      return checkStorageAvailability(process.platform, backend, encryptionAvailable);
-    } catch {
-      return checkStorageAvailability(process.platform, 'unknown', false);
-    }
-  }
+export class ElectronSecretStorage implements LoginSecretStorage {
   isAvailable(): boolean {
-    return this.availability().available;
+    try {
+      if (!safeStorage.isEncryptionAvailable()) return false;
+      if (process.platform !== 'linux') return true;
+      const backend = safeStorage.getSelectedStorageBackend();
+      return backend !== 'basic_text' && backend !== 'unknown';
+    } catch { return false; }
   }
   unavailableMessage(): string {
-    return storageUnavailableMessage(this.availability());
+    if (process.platform === 'linux') return 'Linux anahtarlık servisi kullanılamıyor. GNOME Keyring veya KWallet hizmetini başlatıp Bagin’i yeniden açın.';
+    if (process.platform === 'win32') return 'Windows güvenli şifreleme servisi kullanılamıyor. Windows kullanıcı hesabınızın koruma hizmetlerini kontrol edip Bagin’i yeniden açın.';
+    return 'İşletim sisteminin güvenli şifreleme servisi kullanılamıyor.';
   }
   async encrypt(value: string): Promise<Uint8Array> {
     if (!this.isAvailable()) throw new Error(this.unavailableMessage());

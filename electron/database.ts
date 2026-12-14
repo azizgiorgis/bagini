@@ -8,7 +8,6 @@ export type Settings = {
   clearDataOnClose: boolean;
   adBlockEnabled: boolean;
   checkUpdatesOnStartup: boolean;
-  passwordSuggestionsEnabled: boolean;
   restoreLastTabs: boolean;
   setupComplete: boolean;
   language: 'tr' | 'en';
@@ -18,11 +17,7 @@ export type Bookmark = { id: number; title: string; url: string; folder: string 
 export type BookmarkFolder = { id: number; name: string; parentId: number | null; sortOrder: number; count: number };
 export type TabInfo = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass' };
 export type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null; receivedBytes: number; totalBytes: number };
-export type VaultDatabaseEntry = {
-  id: number; name: string; url: string; origin: string | null; username: string;
-  encryptedUsername: Uint8Array | null; encryptedPassword: Uint8Array; note: string; encryptedNote: Uint8Array | null;
-  createdAt: string; updatedAt: string; lastUsedAt: string | null; neverSuggest: boolean;
-};
+export type LoginCredentialRow = { id: number; origin: string; usernameCipher: Uint8Array; passwordCipher: Uint8Array; createdAt: string; updatedAt: string; lastUsedAt: string | null };
 export type HistoryEntry = { id: number; title: string; url: string; visitedAt: string };
 export type LauncherShortcut = { id: number; title: string; url: string };
 export type SavedTab = { url: string; position: number; active: boolean };
@@ -48,12 +43,12 @@ const defaultShortcuts: Omit<LauncherShortcut, 'id'>[] = [
 
 export class LocalDatabase {
   private readonly db: DatabaseSync;
-  private passwordColumns = new Set<string>();
 
   constructor(directory: string) {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (process.platform === 'linux') fs.chmodSync(directory, 0o700);
-    // Keep the previous profile file untouched until a validated migration exists.
+    // Legacy password rows are intentionally left inert on upgrade. They are
+    // never read or deleted automatically, so other users' profile data stays intact.
     const databasePath = path.join(directory, 'bagini-electron.sqlite3');
     this.db = new DatabaseSync(databasePath);
     if (process.platform === 'linux') fs.chmodSync(databasePath, 0o600);
@@ -68,7 +63,8 @@ export class LocalDatabase {
       CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL, visited_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
       CREATE INDEX IF NOT EXISTS history_visited_at_idx ON history(visited_at DESC);
       CREATE TABLE IF NOT EXISTS downloads (id INTEGER PRIMARY KEY, url TEXT NOT NULL, path TEXT NOT NULL, file_name TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TEXT);
-      CREATE TABLE IF NOT EXISTS passwords (id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, username TEXT NOT NULL DEFAULT '', encrypted_secret BLOB NOT NULL, encrypted_username BLOB, origin TEXT, note TEXT NOT NULL DEFAULT '', encrypted_note BLOB, created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '', last_used_at TEXT, never_suggest INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS login_credentials (id INTEGER PRIMARY KEY, origin TEXT NOT NULL, username_cipher BLOB NOT NULL, password_cipher BLOB NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_used_at TEXT);
+      CREATE INDEX IF NOT EXISTS login_credentials_origin_idx ON login_credentials(origin, last_used_at DESC);
       CREATE TABLE IF NOT EXISTS launcher_shortcuts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS saved_tabs (position INTEGER PRIMARY KEY, url TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0);
     `);
@@ -100,7 +96,6 @@ export class LocalDatabase {
     `);
     this.migrateLegacyBookmarkFolders();
     const downloadColumns = new Set((this.db.prepare('PRAGMA table_info(downloads)').all() as { name: string }[]).map((column) => column.name));
-    this.passwordColumns = new Set((this.db.prepare('PRAGMA table_info(passwords)').all() as { name: string }[]).map((column) => column.name));
     if (!downloadColumns.has('received_bytes')) this.db.exec('ALTER TABLE downloads ADD COLUMN received_bytes INTEGER NOT NULL DEFAULT 0');
     if (!downloadColumns.has('total_bytes')) this.db.exec('ALTER TABLE downloads ADD COLUMN total_bytes INTEGER NOT NULL DEFAULT 0');
     const hadPreviousSettings = Number((this.db.prepare('SELECT COUNT(*) AS count FROM settings').get() as { count: number }).count) > 0;
@@ -113,7 +108,6 @@ export class LocalDatabase {
     setDefault.run('ad_block_enabled', 'true');
     setDefault.run('language', 'tr');
     setDefault.run('check_updates_on_startup', 'false');
-    setDefault.run('password_suggestions_enabled', 'true');
     setDefault.run('restore_last_tabs', 'false');
     setDefault.run('setup_complete', String(hadPreviousSettings));
     const addEngine = this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)');
@@ -136,7 +130,6 @@ export class LocalDatabase {
       clearDataOnClose: values.get('clear_data_on_close') !== 'false',
       adBlockEnabled: values.get('ad_block_enabled') !== 'false',
       checkUpdatesOnStartup: values.get('check_updates_on_startup') === 'true',
-      passwordSuggestionsEnabled: values.get('password_suggestions_enabled') !== 'false',
       restoreLastTabs: values.get('restore_last_tabs') === 'true',
       setupComplete: values.get('setup_complete') === 'true',
       language,
@@ -144,10 +137,10 @@ export class LocalDatabase {
   }
 
   updateSettings(values: Partial<Settings>): Settings {
-    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'passwordSuggestionsEnabled', 'restoreLastTabs', 'setupComplete', 'language']);
+    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language']);
     if (Object.keys(values).some((key) => !known.has(key))) throw new Error('Bilinmeyen ayar alanı.');
     if (values.searchEngine !== undefined && (typeof values.searchEngine !== 'string' || !this.searchEngines().some((engine) => engine.id === values.searchEngine))) throw new Error('Arama motoru seçimi geçersiz.');
-    for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'passwordSuggestionsEnabled', 'restoreLastTabs', 'setupComplete'] as const) {
+    for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete'] as const) {
       if (values[key] !== undefined && typeof values[key] !== 'boolean') throw new Error(`${key} ayarı boolean olmalı.`);
     }
     if (values.language !== undefined && values.language !== 'tr' && values.language !== 'en') throw new Error('Dil seçimi geçersiz.');
@@ -156,7 +149,6 @@ export class LocalDatabase {
     if (values.clearDataOnClose !== undefined) set.run('clear_data_on_close', String(values.clearDataOnClose));
     if (values.adBlockEnabled !== undefined) set.run('ad_block_enabled', String(values.adBlockEnabled));
     if (values.checkUpdatesOnStartup !== undefined) set.run('check_updates_on_startup', String(values.checkUpdatesOnStartup));
-    if (values.passwordSuggestionsEnabled !== undefined) set.run('password_suggestions_enabled', String(values.passwordSuggestionsEnabled));
     if (values.restoreLastTabs !== undefined) set.run('restore_last_tabs', String(values.restoreLastTabs));
     if (values.setupComplete !== undefined) set.run('setup_complete', String(values.setupComplete));
     if (values.language) set.run('language', values.language);
@@ -426,7 +418,20 @@ export class LocalDatabase {
       throw error;
     }
   }
-  deletePassword(id: number) { this.db.prepare('DELETE FROM passwords WHERE id=?').run(id); }
+  loginCredentials(): LoginCredentialRow[] {
+    return this.db.prepare('SELECT id,origin,username_cipher AS usernameCipher,password_cipher AS passwordCipher,created_at AS createdAt,updated_at AS updatedAt,last_used_at AS lastUsedAt FROM login_credentials ORDER BY COALESCE(last_used_at,updated_at) DESC,id DESC').all().map((row) => {
+      const value = row as Record<string, unknown>;
+      return { id: Number(value.id), origin: String(value.origin), usernameCipher: new Uint8Array(value.usernameCipher as Uint8Array), passwordCipher: new Uint8Array(value.passwordCipher as Uint8Array), createdAt: String(value.createdAt), updatedAt: String(value.updatedAt), lastUsedAt: typeof value.lastUsedAt === 'string' ? value.lastUsedAt : null };
+    });
+  }
+  addLoginCredential(origin: string, usernameCipher: Uint8Array, passwordCipher: Uint8Array, at: string): number {
+    const result = this.db.prepare('INSERT INTO login_credentials(origin,username_cipher,password_cipher,created_at,updated_at,last_used_at) VALUES (?,?,?,?,?,NULL)').run(origin, usernameCipher, passwordCipher, at, at);
+    return Number(result.lastInsertRowid);
+  }
+  updateLoginCredential(id: number, usernameCipher: Uint8Array, passwordCipher: Uint8Array, at: string): void { this.db.prepare('UPDATE login_credentials SET username_cipher=?,password_cipher=?,updated_at=? WHERE id=?').run(usernameCipher, passwordCipher, at, id); }
+  markLoginCredentialUsed(id: number, at: string): void { this.db.prepare('UPDATE login_credentials SET last_used_at=? WHERE id=?').run(at, id); }
+  deleteLoginCredential(id: number): void { this.db.prepare('DELETE FROM login_credentials WHERE id=?').run(id); }
+  clearLoginCredentials(): void { this.db.prepare('DELETE FROM login_credentials').run(); }
   downloads(): DownloadEntry[] { return this.db.prepare('SELECT id,url,path,file_name AS fileName,status,started_at AS startedAt,finished_at AS finishedAt,received_bytes AS receivedBytes,total_bytes AS totalBytes FROM downloads ORDER BY id DESC').all() as DownloadEntry[]; }
 
   history(search = ''): HistoryEntry[] {
@@ -487,35 +492,10 @@ export class LocalDatabase {
     this.db.prepare("UPDATE downloads SET status=?,finished_at=CURRENT_TIMESTAMP WHERE path=?").run(success ? 'completed' : 'failed', target);
   }
 
-  vaultSchemaReady(): boolean {
-    const required = ['encrypted_username', 'origin', 'note', 'encrypted_note', 'created_at', 'updated_at', 'last_used_at', 'never_suggest'];
-    return required.every((column) => this.passwordColumns.has(column));
-  }
-  vaultEntries(): VaultDatabaseEntry[] {
-    const has = (column: string, fallback: string) => this.passwordColumns.has(column) ? column : fallback;
-    return this.db.prepare(`SELECT id,name,url,${has('origin', 'NULL')} AS origin,username,${has('encrypted_username', 'NULL')} AS encryptedUsername,encrypted_secret AS encryptedPassword,${has('note', "''")} AS note,${has('encrypted_note', 'NULL')} AS encryptedNote,${has('created_at', "''")} AS createdAt,${has('updated_at', "''")} AS updatedAt,${has('last_used_at', 'NULL')} AS lastUsedAt,${has('never_suggest', '0')} AS neverSuggest FROM passwords ORDER BY id DESC`).all().map((row) => {
-      const entry = row as Record<string, unknown>;
-      return { id: Number(entry.id), name: String(entry.name), url: String(entry.url), origin: typeof entry.origin === 'string' ? entry.origin : null, username: String(entry.username ?? ''), encryptedUsername: entry.encryptedUsername ? new Uint8Array(entry.encryptedUsername as Uint8Array) : null, encryptedPassword: new Uint8Array(entry.encryptedPassword as Uint8Array), note: String(entry.note ?? ''), encryptedNote: entry.encryptedNote ? new Uint8Array(entry.encryptedNote as Uint8Array) : null, createdAt: String(entry.createdAt ?? ''), updatedAt: String(entry.updatedAt ?? ''), lastUsedAt: typeof entry.lastUsedAt === 'string' ? entry.lastUsedAt : null, neverSuggest: Number(entry.neverSuggest) === 1 };
-    }) as VaultDatabaseEntry[];
-  }
-  insertVaultEntry(value: Omit<VaultDatabaseEntry, 'id'>): number {
-    if (!this.vaultSchemaReady()) throw new Error('Parola kasası için npm run vault:migrate komutunu çalıştırın.');
-    const result = this.db.prepare('INSERT INTO passwords(name,url,username,encrypted_secret,encrypted_username,origin,note,encrypted_note,created_at,updated_at,last_used_at,never_suggest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(value.name, value.url, '', value.encryptedPassword, value.encryptedUsername, value.origin, value.note, value.encryptedNote, value.createdAt, value.updatedAt, value.lastUsedAt, value.neverSuggest ? 1 : 0);
-    return Number(result.lastInsertRowid);
-  }
-  updateVaultEntry(id: number, value: Omit<VaultDatabaseEntry, 'id'>): void {
-    if (!this.vaultSchemaReady()) throw new Error('Parola kasası için npm run vault:migrate komutunu çalıştırın.');
-    this.db.prepare('UPDATE passwords SET name=?,url=?,username=?,encrypted_secret=?,encrypted_username=?,origin=?,note=?,encrypted_note=?,created_at=?,updated_at=?,last_used_at=?,never_suggest=? WHERE id=?').run(value.name, value.url, '', value.encryptedPassword, value.encryptedUsername, value.origin, value.note, value.encryptedNote, value.createdAt, value.updatedAt, value.lastUsedAt, value.neverSuggest ? 1 : 0, id);
-  }
-  markVaultEntryUsed(id: number, at: string): void { if (this.vaultSchemaReady()) this.db.prepare('UPDATE passwords SET last_used_at=? WHERE id=?').run(at, id); }
-  setVaultEntryNeverSuggest(id: number, value: boolean): void {
-    if (!this.vaultSchemaReady()) throw new Error('Parola kasası için npm run vault:migrate komutunu çalıştırın.');
-    this.db.prepare('UPDATE passwords SET never_suggest=? WHERE id=?').run(value ? 1 : 0, id);
-  }
   clearAll() {
-    this.db.exec('DELETE FROM bookmarks; DELETE FROM bookmark_folders; DELETE FROM history; DELETE FROM downloads; DELETE FROM passwords; DELETE FROM saved_tabs; DELETE FROM launcher_shortcuts; DELETE FROM search_engines WHERE built_in=0; DELETE FROM settings;');
+    this.db.exec('DELETE FROM bookmarks; DELETE FROM bookmark_folders; DELETE FROM history; DELETE FROM downloads; DELETE FROM login_credentials; DELETE FROM saved_tabs; DELETE FROM launcher_shortcuts; DELETE FROM search_engines WHERE built_in=0; DELETE FROM settings;');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
-    set.run('search_engine', 'duckduckgo'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('check_updates_on_startup', 'false'); set.run('password_suggestions_enabled', 'true'); set.run('restore_last_tabs', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
+    set.run('search_engine', 'duckduckgo'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('check_updates_on_startup', 'false'); set.run('restore_last_tabs', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
     for (const engine of defaultEngines) this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)').run(engine.id, engine.name, engine.template);
     const addShortcut = this.db.prepare('INSERT INTO launcher_shortcuts(title,url) VALUES (?,?)');
     for (const shortcut of defaultShortcuts) addShortcut.run(shortcut.title, shortcut.url);

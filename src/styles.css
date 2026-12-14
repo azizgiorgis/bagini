@@ -148,20 +148,14 @@ button { color: inherit; }
 .startup-options label { display: flex; align-items: center; gap: 6px; min-width: 0; color: #c8ccd4; font-size: var(--fs-xs); cursor: pointer; }
 .startup-options input { width: 14px; height: 14px; margin: 0; accent-color: #56c7c1; }
 .engine-row select { min-width: 112px; height: 27px; padding: 0 7px; border: 1px solid #42464f; border-radius: 6px; background: #292c34; color: #e4e6eb; font-size: var(--fs-xs); }
-.engine-editor, .password-import { padding: 11px 14px; border-bottom: 1px solid #30333b; }
-.engine-editor > strong, .password-import strong { display: block; margin-bottom: 7px; color: #e4e6eb; font-size: var(--fs-xs); font-weight: 600; }
+.engine-editor { padding: 11px 14px; border-bottom: 1px solid #30333b; }
+.engine-editor > strong { display: block; margin-bottom: 7px; color: #e4e6eb; font-size: var(--fs-xs); font-weight: 600; }
 .engine-inputs { display: grid; grid-template-columns: .7fr 1.4fr auto; gap: 5px; }
-.engine-inputs input, .revealed-secret { min-width: 0; height: 27px; padding: 0 7px; border: 1px solid #42464f; border-radius: 6px; outline: none; background: #191b21; color: #e4e6eb; font-size: var(--fs-xs); }
+.engine-inputs input { min-width: 0; height: 27px; padding: 0 7px; border: 1px solid #42464f; border-radius: 6px; outline: none; background: #191b21; color: #e4e6eb; font-size: var(--fs-xs); }
 .custom-engines { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .custom-engines span { display: inline-flex; align-items: center; gap: 5px; padding: 2px 5px 2px 7px; border: 1px solid #42464f; border-radius: 12px; color: #bdc1c9; font-size: var(--fs-xs); }
 .custom-engines button { border: 0; background: transparent; color: #bdc1c9; font-size: var(--fs-sm); cursor: pointer; }
-.password-import > div:first-child small { display: block; margin-top: -3px; margin-bottom: 8px; color: #8f949f; font-size: var(--fs-xs); }
-.password-list, .download-list { max-height: 180px; overflow: auto; margin-top: 7px; }
-.password-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; min-height: 36px; padding: 5px 4px; border-bottom: 1px solid #30333b; }
-.password-row > span { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; overflow: hidden; }
-.password-row strong { overflow: hidden; margin: 0; text-overflow: ellipsis; white-space: nowrap; }
-.password-row small { overflow: hidden; color: #8f949f; font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
-.revealed-secret { flex: 1 0 100%; user-select: text; }
+.download-list { max-height: 180px; overflow: auto; margin-top: 7px; }
 .download-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border-bottom: 1px solid #30333b; }
 .download-file { min-width: 0; overflow: hidden; color: #e4e6eb; font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .download-row small { flex: 0 0 auto; color: #9297a2; font-size: var(--fs-xs); }
@@ -399,7 +393,7 @@ button { color: inherit; }
 .bookmark-table-head, .bookmark-breadcrumbs { font-size: var(--fs-xs); }
 
 .popover-heading span, .setting-row small, .engine-row small, .startup-heading small,
-.password-row small, .download-row small, .popover-footer > span,
+.download-row small, .popover-footer > span,
 .bookmark-url, .empty-state { color: var(--text-secondary); }
 
 /* Toolbar controls */
@@ -431,7 +425,7 @@ button { color: inherit; }
 .popover { min-width: 240px; }
 .popover-heading strong { font-size: var(--fs-lg); }
 .popover-heading span, .setting-row small, .engine-row small,
-.startup-heading small, .password-row small, .download-row small { font-size: var(--fs-sm); }
+.startup-heading small, .download-row small { font-size: var(--fs-sm); }
 .settings-quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px 12px; }
 .settings-quick-actions .subtle-button,
 .subtle-button, .address-context button, .bookmark-folder-menu button,
@@ -439,11 +433,11 @@ button { color: inherit; }
 .settings-quick-actions .subtle-button { justify-content: flex-start; }
 .settings-quick-actions .subtle-button svg,
 .popover-search svg, .heading-icon { width: var(--icon-sm); height: var(--icon-sm); flex-basis: var(--icon-sm); }
-.setting-row, .engine-row, .startup-setting, .password-row, .download-row { min-height: var(--hit); padding-left: 14px; padding-right: 14px; }
+.setting-row, .engine-row, .startup-setting, .download-row { min-height: var(--hit); padding-left: 14px; padding-right: 14px; }
 .setting-row strong, .engine-row strong, .startup-heading strong,
-.engine-editor > strong, .password-import strong, .bookmark-title { font-size: var(--fs-md); }
-.startup-options label, .download-file, .password-row strong { font-size: var(--fs-md); }
-.engine-row select, .engine-inputs input, .revealed-secret, .popover-search { min-height: var(--hit); height: var(--hit); border-radius: var(--radius); font-size: var(--fs-md); }
+.engine-editor > strong, .bookmark-title { font-size: var(--fs-md); }
+.startup-options label, .download-file { font-size: var(--fs-md); }
+.engine-row select, .engine-inputs input, .popover-search { min-height: var(--hit); height: var(--hit); border-radius: var(--radius); font-size: var(--fs-md); }
 .popover-search { padding: 0 12px; }
 .popover-search input { font-size: var(--fs-md); }
 .bookmark-row { min-height: 44px; }
