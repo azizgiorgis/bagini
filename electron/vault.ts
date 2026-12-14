@@ -160,6 +160,29 @@ export class PasswordVault {
     return { username, password };
   }
 
+  async classifySaveCandidate(input: Pick<VaultCredentialInput, 'origin' | 'username' | 'password'>): Promise<'identical' | 'password-changed' | 'missing'> {
+    if (!this.repository.vaultSchemaReady()) throw new Error(VAULT_MIGRATION_REQUIRED);
+    await this.assertStorageAvailable();
+    const origin = canonicalHttpsOrigin(input.origin);
+    const username = input.username.trim().toLowerCase();
+    let matchingUsername = false;
+    for (const entry of this.repository.vaultEntries()) {
+      if (storedOrigin(entry) !== origin) continue;
+      if ((await this.usernameFor(entry)).trim().toLowerCase() !== username) continue;
+      matchingUsername = true;
+      if (!entry.encryptedPassword) continue;
+      try {
+        if (await this.storage.decrypt(entry.encryptedPassword) === input.password) {
+          this.repository.markVaultEntryUsed(entry.id, this.now().toISOString());
+          return 'identical';
+        }
+      } catch {
+        // If an existing secret cannot be decrypted, offer an explicit update.
+      }
+    }
+    return matchingUsername ? 'password-changed' : 'missing';
+  }
+
   async revealPassword(id: number): Promise<string | null> {
     if (!Number.isSafeInteger(id) || id <= 0) return null;
     await this.assertStorageAvailable();
@@ -181,7 +204,7 @@ export class PasswordVault {
     let existing: VaultStoredEntry | undefined;
     for (const entry of this.repository.vaultEntries()) {
       if (storedOrigin(entry) !== origin) continue;
-      if (await this.usernameFor(entry) === username) { existing = entry; break; }
+      if ((await this.usernameFor(entry)).trim().toLowerCase() === username.toLowerCase()) { existing = entry; break; }
     }
     const now = this.now().toISOString();
     const encryptedUsername = await this.storage.encrypt(username);

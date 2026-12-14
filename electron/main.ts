@@ -626,7 +626,6 @@ async function offerPasswordSave(event: Electron.IpcMainEvent, candidate: unknow
   const active = activeTabId ? tabs.get(activeTabId) : null;
   if (!active || active.view.webContents !== event.sender) return;
   const now = Date.now();
-  if (now - (credentialPromptAt.get(event.sender.id) ?? 0) < 5000) return;
   const value = candidate as { username?: unknown; password?: unknown } | null;
   if (!value || typeof value.username !== 'string' || typeof value.password !== 'string' ||
       !value.username.trim() || !value.password || value.username.length > 1024 || value.password.length > 4096) return;
@@ -638,17 +637,25 @@ async function offerPasswordSave(event: Electron.IpcMainEvent, candidate: unknow
   } catch { return; }
   if (!secretStorage.isAvailable()) { await showPasswordStorageWarning(); return; }
   if (!database.vaultSchemaReady()) { await showVaultMigrationWarning(); return; }
-  credentialPromptAt.set(event.sender.id, now);
   const language = browserLanguage();
   let password = value.password;
   const username = value.username.trim();
   try {
+    const saveState = await vault.classifySaveCandidate({ origin, username, password });
+    if (saveState === 'identical') return;
+    if (now - (credentialPromptAt.get(event.sender.id) ?? 0) < 5000) return;
+    credentialPromptAt.set(event.sender.id, now);
+    const updating = saveState === 'password-changed';
     const promptOptions: Electron.MessageBoxOptions = {
       type: 'question',
-      title: language === 'tr' ? 'Giriş bilgileri kaydedilsin mi?' : 'Save sign-in details?',
-      message: language === 'tr' ? `${new URL(origin).hostname} için bu giriş bilgisini Bagin kasasına kaydetmek ister misiniz?` : `Save this sign-in for ${new URL(origin).hostname} in the Bagin password vault?`,
+      title: language === 'tr' ? (updating ? 'Kayıtlı parolayı güncelle?' : 'Giriş bilgileri kaydedilsin mi?') : (updating ? 'Update saved password?' : 'Save sign-in details?'),
+      message: language === 'tr'
+        ? (updating ? `${new URL(origin).hostname} için kayıtlı parolanızı güncellemek ister misiniz?` : `${new URL(origin).hostname} için bu giriş bilgisini kasaya kaydetmek ister misiniz?`)
+        : (updating ? `Would you like to update the saved password for ${new URL(origin).hostname}?` : `Would you like to save this sign-in for ${new URL(origin).hostname}?`),
       detail: maskVaultUsername(username),
-      buttons: language === 'tr' ? ['Kaydet', 'Şimdi değil'] : ['Save', 'Not now'],
+      buttons: language === 'tr'
+        ? [updating ? 'Güncelle' : 'Kaydet', 'Şimdi değil']
+        : [updating ? 'Update' : 'Save', 'Not now'],
       defaultId: 1,
       cancelId: 1,
       noLink: true,

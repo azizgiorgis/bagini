@@ -6,11 +6,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Geçmiş — Bagin</title>
     <style>
-      :root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #17191f; color: #e7e9ee; }
+      :root { --font-ui: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; --fs-xs: .75rem; --fs-sm: .8125rem; --fs-md: .875rem; --fs-lg: 1rem; --text-secondary: #b7bdc7; color-scheme: dark; font: var(--fs-md)/1.4 var(--font-ui); background: #17191f; color: #e7e9ee; }
       * { box-sizing: border-box; }
       body { max-width: 920px; margin: 0 auto; padding: 36px 24px; }
       header { position: sticky; top: 0; padding: 8px 0 14px; background: #17191f; }
-      h1 { margin: 0 0 16px; font-size: 24px; font-weight: 600; }
+      h1 { margin: 0 0 16px; font-size: 1.5rem; font-weight: 600; }
       .tools { display: flex; gap: 8px; }
       input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid #343741; border-radius: 8px; outline: none; background: #202229; color: inherit; font: inherit; }
       input:focus { border-color: #71806c; }
@@ -21,7 +21,7 @@
       .open:hover { background: transparent; }
       .title, .url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .title { font-weight: 550; }
-      .url, time { margin-top: 4px; color: #969ba5; font-size: 12px; }
+      .url, time { margin-top: 4px; color: var(--text-secondary); font-size: var(--fs-xs); }
       .delete { flex: 0 0 auto; padding: 6px 9px; }
       .empty { padding: 32px; color: #969ba5; text-align: center; }
       @media (max-width: 560px) { body { padding: 22px 14px; } .tools { flex-direction: column; } }
