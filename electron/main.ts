@@ -15,15 +15,27 @@ import { PasswordVault, VAULT_MIGRATION_REQUIRED, maskVaultUsername } from './va
 
 const here = __dirname;
 let formDetectBundle: string | null = null;
-type PasswordDiagnosticCode = 'detector-loaded' | 'detector-missing' | 'detector-unreadable' | 'preload-bound' | 'preload-missing' | 'preload-unreadable' | 'fill-request' | 'fill-result' | 'candidate-focus' | 'candidate-save';
+type PasswordDiagnosticCode = 'detector-loaded' | 'detector-missing' | 'detector-unreadable' | 'preload-bound' | 'preload-missing' | 'preload-unreadable' | 'preload-error' | 'preload-failed' | 'preload-handshake-rejected' | 'fill-request' | 'fill-result' | 'candidate-focus' | 'candidate-save';
 const passwordDiagnosticEvents: { time: string; event: PasswordDiagnosticCode; detail?: string }[] = [];
 let formDetectorStatus: 'not-checked' | 'loaded' | 'detector-missing' | 'detector-unreadable' = 'not-checked';
-let passwordPreloadStatus: 'not-checked' | 'bound' | 'preload-missing' | 'preload-unreadable' = 'not-checked';
+let passwordPreloadStatus: 'not-checked' | 'bound' | 'preload-missing' | 'preload-unreadable' | 'preload-error' | 'preload-failed' | 'handshake-rejected' = 'not-checked';
+let passwordPreloadPathExists = false;
 let detectorWarningShown = false;
 let preloadWarningShown = false;
 function recordPasswordDiagnostic(event: PasswordDiagnosticCode, detail?: string) {
   passwordDiagnosticEvents.push({ time: new Date().toISOString(), event, ...(detail ? { detail } : {}) });
   if (passwordDiagnosticEvents.length > 20) passwordDiagnosticEvents.shift();
+}
+function safePreloadError(error: unknown): string {
+  const value = error instanceof Error ? error : new Error();
+  const name = /^[A-Za-z][A-Za-z0-9_$]{0,30}$/.test(value.name) ? value.name : 'Error';
+  const text = value.message.toLowerCase();
+  const category = /cannot find module|module not found/.test(text) ? 'module-not-found'
+    : /unexpected token|syntax error/.test(text) ? 'syntax-error'
+      : /access denied|permission denied|eacces/.test(text) ? 'access-denied'
+        : /not defined|is not a function/.test(text) ? 'runtime-api-error'
+          : value.message ? 'preload-runtime-error' : 'no-message';
+  return `${name}: ${category}`;
 }
 function getFormDetectBundle(): string | null {
   if (formDetectBundle !== null) return formDetectBundle;
@@ -55,8 +67,14 @@ function getFormDetectBundle(): string | null {
   }
 }
 function auditPasswordPreloadAsset() {
+  const preloadPath = path.join(here, 'preload-password.cjs');
+  passwordPreloadPathExists = existsSync(preloadPath);
+  if (!passwordPreloadPathExists) {
+    passwordPreloadStatus = 'preload-missing';
+  }
   try {
-    const source = readFileSync(path.join(here, 'preload-password.cjs'), 'utf8');
+    if (!passwordPreloadPathExists) throw Object.assign(new Error(), { code: 'ENOENT' });
+    const source = readFileSync(preloadPath, 'utf8');
     if (!source.trim()) throw Object.assign(new Error(), { code: 'EMPTY' });
     if (passwordPreloadStatus !== 'bound') passwordPreloadStatus = 'not-checked';
   } catch (error) {
@@ -139,6 +157,7 @@ function passwordRuntimeDiagnostics() {
     safeStorage: { encryptionAvailable, backend, available: secretStorage.isAvailable() },
     detectorLoaded: formDetectorStatus === 'loaded',
     detectorStatus: formDetectorStatus,
+    preloadPathExists: passwordPreloadPathExists,
     preloadBound,
     preloadStatus: passwordPreloadStatus === 'not-checked' && hasWebTab ? 'waiting-for-preload' : passwordPreloadStatus,
     events: passwordDiagnosticEvents.slice(-20),
@@ -1443,6 +1462,12 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
   contents.once('destroyed', () => passwordPreloadReadyContents.delete(contents.id));
+  if (!isInternalPage && !isNewTabPage) {
+    contents.on('preload-error', (_event, _preloadPath, error) => {
+      passwordPreloadStatus = 'preload-error';
+      recordPasswordDiagnostic('preload-error', safePreloadError(error));
+    });
+  }
 
   contents.on('did-start-navigation', (_event, _navigationUrl, _isInPlace, isMainFrame) => {
     if (isMainFrame) closePasswordSuggestion(id);
@@ -2616,10 +2641,32 @@ app.whenReady().then(async () => {
   });
   ipcMain.on('bagini:password-preload-ready', (event) => {
     const tab = [...tabs.values()].find(({ view }) => view.webContents === event.sender);
-    if (!tab || event.sender.isDestroyed()) return;
+    if (event.sender.isDestroyed()) {
+      passwordPreloadStatus = 'handshake-rejected';
+      recordPasswordDiagnostic('preload-handshake-rejected', 'sender-destroyed');
+      return;
+    }
+    if (!tab) {
+      passwordPreloadStatus = 'handshake-rejected';
+      recordPasswordDiagnostic('preload-handshake-rejected', 'sender-not-a-tab');
+      return;
+    }
     passwordPreloadReadyContents.add(event.sender.id);
     passwordPreloadStatus = 'bound';
     recordPasswordDiagnostic('preload-bound');
+  });
+  ipcMain.on('bagini:password-preload-failed', (event, failure: unknown) => {
+    const tab = [...tabs.values()].find(({ view }) => view.webContents === event.sender);
+    if (!tab || event.sender.isDestroyed()) {
+      passwordPreloadStatus = 'handshake-rejected';
+      recordPasswordDiagnostic('preload-handshake-rejected', event.sender.isDestroyed() ? 'sender-destroyed' : 'sender-not-a-tab');
+      return;
+    }
+    const details = failure && typeof failure === 'object' ? failure as { name?: unknown; message?: unknown } : {};
+    const name = typeof details.name === 'string' && /^[A-Za-z][A-Za-z0-9_$]{0,30}$/.test(details.name) ? details.name : 'Error';
+    const message = typeof details.message === 'string' ? safePreloadError(new Error(details.message)).replace(/^Error: /, '') : 'no-message';
+    passwordPreloadStatus = 'preload-failed';
+    recordPasswordDiagnostic('preload-failed', `${name}: ${message}`);
   });
   browserSession = session.fromPartition(sharedSessionPartition);
   // Keep site permissions denied by default, but allow a user-initiated HTML

@@ -1,9 +1,19 @@
 import { ipcRenderer } from 'electron';
 import { detectForm } from './form-detect.js';
 
-// Value-free handshake so the local password panel can report whether this
-// isolated preload actually ran in a browser tab.
-ipcRenderer.send('bagini:password-preload-ready');
+function safePreloadFailure(error: unknown): { name: string; message: string } {
+  const value = error instanceof Error ? error : new Error();
+  const name = /^[A-Za-z][A-Za-z0-9_$]{0,30}$/.test(value.name) ? value.name : 'Error';
+  const text = value.message.toLowerCase();
+  const message = /cannot find module|module not found/.test(text) ? 'module-not-found'
+    : /unexpected token|syntax error/.test(text) ? 'syntax-error'
+      : /access denied|permission denied|eacces/.test(text) ? 'access-denied'
+        : /not defined|is not a function/.test(text) ? 'runtime-api-error'
+          : value.message ? 'preload-runtime-error' : 'no-message';
+  return { name, message };
+}
+
+try {
 
 // A deliberately narrow observer. No API is exposed to page JavaScript.
 // The only payload is sent to the main process after a form submit, where a
@@ -128,3 +138,9 @@ document.addEventListener('submit', (event) => {
     password: passwordField.value.slice(0, 4096),
   });
 }, true);
+
+  // Report readiness only after setup completed, without sending page data.
+  ipcRenderer.send('bagini:password-preload-ready');
+} catch (error) {
+  try { ipcRenderer.send('bagini:password-preload-failed', safePreloadFailure(error)); } catch { /* Electron reports preload bootstrap failures separately. */ }
+}
