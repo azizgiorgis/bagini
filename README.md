@@ -2,6 +2,8 @@
 
 Bagin, Chromium tabanlı bir masaüstü tarayıcısıdır. Hesap veya bulut eşitlemesi kullanmaz. Uygulamanın ayarları, yer imleri, indirme kayıtları, parolaları ve tarayıcı profili kullanıcının bilgisayarında saklanır. Parolalar, işletim sisteminin sunduğu korumayla `safeStorage` üzerinden şifrelenir. Geçmiş kaydı ayarlardan duraklatılabilir.
 
+HTTPS giriş alanına odaklanınca parola önerisi gösterilebilir; doldurma yalnızca kullanıcı bir kaydı seçtiğinde başlar. Tam origin eşleşmeleri önce sunulur. Tam eşleşme yoksa aynı kayıt edilebilir alan adındaki kayıtlar, kendi origin bilgileriyle benzer site olarak gösterilir. HTTP ve farklı kayıt edilebilir alan adları için öneri verilmez. Bu özellik ayarlardan kapatılabilir ve varsayılan olarak açıktır.
+
 Geliştirici: Atilla Yılmaz.
 
 Web sitelerini açmak için internet bağlantısı gerekir. Bagin, yerel tarama verilerini bir Bagin sunucusuna göndermez. Güncelleme denetimi ayarlardan açılabilir.

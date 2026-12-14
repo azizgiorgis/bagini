@@ -1,14 +1,24 @@
 import { app, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { connect as tlsConnect } from 'node:tls';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type HistoryEntry, type TabInfo } from './database.js';
+import { buildPasswordFillScript, type PasswordFillResult } from './password-fill.js';
+import { parsePublicSuffixList } from './password-domain.js';
+import { ElectronSecretStorage } from './safe-storage.js';
+import { PasswordVault, VAULT_MIGRATION_REQUIRED, maskVaultUsername } from './vault.js';
 
 const here = __dirname;
+let formDetectBundle: string | null = null;
+function getFormDetectBundle(): string {
+  if (formDetectBundle === null) formDetectBundle = readFileSync(path.join(here, 'form-detect.browser.js'), 'utf8');
+  return formDetectBundle;
+}
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
@@ -31,6 +41,7 @@ const historyVisitByTab = new Map<string, number | null>();
 let recordingPaused = false;
 let tabsBeforeRecordingPause: { url: string; active: boolean }[] | null = null;
 const credentialPromptAt = new Map<number, number>();
+const passwordRevealUntil = new Map<string, number>();
 const pendingDownloadPaths = new Map<number, string>();
 const DONATE_URL = 'https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&src=pl';
 const PAGES_URL = 'https://azizgiorgis.github.io/bagini/';
@@ -46,7 +57,11 @@ const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.jso
   version?: string;
   author?: string;
 };
+const passwordPslRules = parsePublicSuffixList(readFileSync(path.join(__dirname, '../electron/public_suffix_list.dat'), 'utf8'));
 let database: LocalDatabase;
+const secretStorage = new ElectronSecretStorage();
+let vault: PasswordVault;
+let passwordStorageWarningShown = false;
 let mainWindow: BrowserWindow | null = null;
 let historyWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
@@ -70,6 +85,9 @@ let selectionImage: Electron.NativeImage | null = null;
 let selectionImagePath: string | null = null;
 let selectionTempDirectory: string | null = null;
 let resolveAreaCapture: ((image: string | null) => void) | null = null;
+let passwordSuggestionMenu: Menu | null = null;
+let passwordSuggestionTabId: string | null = null;
+let passwordSuggestionGeneration = 0;
 
 app.setName('Bagin');
 const appDataPath = process.platform === 'linux'
@@ -159,6 +177,48 @@ function isWebUrl(value: string): URL | null {
   } catch {
     return null;
   }
+}
+
+function parsePasswordCsv(source: string): { items: { name: string; origin: string; username: string; password: string }[]; skipped: number } {
+  const text = source.replace(/^\uFEFF/, '');
+  const firstLine = text.split(/\r?\n/, 1)[0] ?? '';
+  const delimiter = (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ';' : ',';
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (char === '"' && quoted && text[index + 1] === '"') { cell += '"'; index++; }
+    else if (char === '"') quoted = !quoted;
+    else if (char === delimiter && !quoted) { row.push(cell); cell = ''; }
+    else if ((char === '\n' || char === '\r') && !quoted) {
+      if (char === '\r' && text[index + 1] === '\n') index++;
+      row.push(cell); cell = '';
+      if (row.some((value) => value.length)) rows.push(row);
+      row = [];
+    } else cell += char;
+  }
+  if (quoted) throw new Error('CSV dosyasındaki tırnaklı alan tamamlanmamış.');
+  row.push(cell);
+  if (row.some((value) => value.length)) rows.push(row);
+  const headers = (rows.shift() ?? []).map((value) => value.trim().toLowerCase().replace(/[ _-]+/g, ''));
+  const find = (...names: string[]) => headers.findIndex((header) => names.includes(header));
+  const urlIndex = find('url', 'website', 'hostname', 'origin');
+  const usernameIndex = find('username', 'login', 'email', 'user');
+  const passwordIndex = find('password');
+  const nameIndex = find('name', 'title');
+  if (urlIndex < 0 || usernameIndex < 0 || passwordIndex < 0) throw new Error('CSV başlıklarında site adresi, kullanıcı adı ve parola sütunları bulunmalı.');
+  let skipped = 0;
+  const items = rows.flatMap((values) => {
+    const origin = values[urlIndex]?.trim() ?? '';
+    const username = values[usernameIndex] ?? '';
+    const password = values[passwordIndex] ?? '';
+    const name = nameIndex >= 0 ? values[nameIndex]?.trim() : '';
+    if (!origin || !username.trim() || !password || origin.length > 2048 || username.length > 1024 || password.length > 4096 || (name?.length ?? 0) > 200) { skipped++; return []; }
+    return [{ name: name || origin, origin, username, password }];
+  });
+  return { items, skipped };
 }
 
 function isTrustedAppUiUrl(value: string): boolean {
@@ -576,8 +636,8 @@ async function offerPasswordSave(event: Electron.IpcMainEvent, candidate: unknow
     if (current.protocol !== 'https:' || current.username || current.password) return;
     origin = current.origin;
   } catch { return; }
-  if (!await safeStorage.isAsyncEncryptionAvailable()) return;
-  if (process.platform === 'linux' && ['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend())) return;
+  if (!secretStorage.isAvailable()) { await showPasswordStorageWarning(); return; }
+  if (!database.vaultSchemaReady()) { await showVaultMigrationWarning(); return; }
   credentialPromptAt.set(event.sender.id, now);
   const language = browserLanguage();
   let password = value.password;
@@ -587,7 +647,7 @@ async function offerPasswordSave(event: Electron.IpcMainEvent, candidate: unknow
       type: 'question',
       title: language === 'tr' ? 'Giriş bilgileri kaydedilsin mi?' : 'Save sign-in details?',
       message: language === 'tr' ? `${new URL(origin).hostname} için bu giriş bilgisini Bagin kasasına kaydetmek ister misiniz?` : `Save this sign-in for ${new URL(origin).hostname} in the Bagin password vault?`,
-      detail: username,
+      detail: maskVaultUsername(username),
       buttons: language === 'tr' ? ['Kaydet', 'Şimdi değil'] : ['Save', 'Not now'],
       defaultId: 1,
       cancelId: 1,
@@ -599,23 +659,32 @@ async function offerPasswordSave(event: Electron.IpcMainEvent, candidate: unknow
     if (result.response !== 0 || recordingPaused || event.sender.isDestroyed()) return;
     const finalUrl = new URL(event.sender.getURL());
     if (finalUrl.protocol !== 'https:' || finalUrl.origin !== origin) return;
-    const matchingRecord = database.passwordsForUrl(origin).find((record) => {
-      try {
-        const existingUsername = record.encryptedUsername
-          ? safeStorage.decryptString(Buffer.from(record.encryptedUsername))
-          : record.username;
-        return existingUsername === username;
-      } catch { return false; }
-    });
-    const encryptedUsername = await safeStorage.encryptStringAsync(username);
-    const encrypted = await safeStorage.encryptStringAsync(password);
-    database.savePassword(new URL(origin).hostname, origin, encryptedUsername, encrypted, matchingRecord?.id);
+    await vault.upsert({ name: new URL(origin).hostname, origin, username, password });
     emit('credential-saved', { host: new URL(origin).hostname });
   } catch {
     // Do not log or expose credential values in errors.
   } finally {
     password = '';
   }
+}
+
+async function showPasswordStorageWarning() {
+  if (passwordStorageWarningShown || !mainWindow || mainWindow.isDestroyed()) return;
+  passwordStorageWarningShown = true;
+  await dialog.showMessageBox(mainWindow, {
+    type: 'warning', title: 'Parola kasası kullanılamıyor',
+    message: 'İşletim sisteminin güvenli parola deposu kullanılamıyor. Parola kaydetme ve içe aktarma kapalı tutuldu.',
+    buttons: ['Tamam'], noLink: true,
+  });
+}
+
+async function showVaultMigrationWarning() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  await dialog.showMessageBox(mainWindow, {
+    type: 'warning', title: 'Parola kasası hazırlanmalı',
+    message: `Parola kasası şeması henüz yükseltilmedi. Önce yedek alın, sonra terminalde ${VAULT_MIGRATION_REQUIRED}`,
+    buttons: ['Tamam'], noLink: true,
+  });
 }
 
 function restoreStartupTabs() {
@@ -647,6 +716,7 @@ function showScreenshotPreview(image: string) {
 function activateTab(id: string) {
   const next = tabs.get(id);
   if (!next || next.view.webContents.isDestroyed() || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Sekme bulunamadı.');
+  if (activeTabId !== id) closePasswordSuggestion();
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
   if (previous && previous !== next && !previous.view.webContents.isDestroyed()) mainWindow.contentView.removeChildView(previous.view);
   if (previous !== next) mainWindow.contentView.addChildView(next.view);
@@ -780,43 +850,154 @@ function ensureDownloadsPanel() {
   openPanel('downloads', { left: Math.max(0, width - 32), bottom: TOOLBAR_HEIGHT, width: 24 });
 }
 
-async function fillPasswordIntoActiveTab(passwordId: number): Promise<boolean> {
+function closePasswordSuggestion(tabId?: string) {
+  if (tabId && passwordSuggestionTabId && passwordSuggestionTabId !== tabId) return;
+  passwordSuggestionGeneration++;
+  if (!passwordSuggestionMenu) return;
+  const menu = passwordSuggestionMenu;
+  passwordSuggestionMenu = null;
+  passwordSuggestionTabId = null;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { menu.closePopup(mainWindow); } catch { /* The native menu may already be closing. */ }
+  }
+}
+
+async function showPasswordSuggestions(event: Electron.IpcMainEvent, request: unknown) {
+  if (!request || typeof request !== 'object' || Array.isArray(request) || !database.settings().passwordSuggestionsEnabled) return;
+  const payload = request as { origin?: unknown; kind?: unknown; bounds?: unknown };
+  if (typeof payload.origin !== 'string' || payload.origin.length > 2048 || !['username', 'password'].includes(String(payload.kind))) return;
+  const bounds = payload.bounds as { x?: unknown; y?: unknown; bottom?: unknown; width?: unknown; height?: unknown } | null;
+  if (!bounds || ![bounds.x, bounds.y, bounds.bottom, bounds.width, bounds.height].every((value) => typeof value === 'number' && Number.isFinite(value))) return;
+  if (Math.abs(Number(bounds.x)) > 100_000 || Math.abs(Number(bounds.y)) > 100_000 || Number(bounds.width) <= 0 || Number(bounds.height) <= 0) return;
+
+  const source = [...tabs.entries()].find(([, tab]) => tab.view.webContents === event.sender);
+  if (!source) return;
+  const [tabId, tab] = source;
+  const contents = tab.view.webContents;
+  const owner = mainWindow;
+  if (!owner || owner.isDestroyed() || contents.isDestroyed() || !isLiveActiveTabView(tabId, tab.view, contents, owner)) return;
+  const page = isWebUrl(contents.getURL());
+  if (!page || page.protocol !== 'https:' || page.origin !== payload.origin) return;
+  let senderFrame: Electron.WebFrameMain | null;
+  try {
+    senderFrame = event.senderFrame;
+    if (!senderFrame || senderFrame.isDestroyed() || senderFrame.detached ||
+        senderFrame.origin !== page.origin || !contents.mainFrame.framesInSubtree.includes(senderFrame)) return;
+  } catch { return; }
+  closePasswordSuggestion();
+  const requestGeneration = ++passwordSuggestionGeneration;
+  if (!secretStorage.isAvailable()) return;
+
+  const matches = await vault.matches(page.origin);
+  const entries = matches.sort((first, second) => first.name.localeCompare(second.name));
+  if (!entries.length) return;
+
+  const template: Electron.MenuItemConstructorOptions[] = [];
+  for (const entry of entries) {
+    const displayName = entry.name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || new URL(entry.url).hostname;
+    const label = `${displayName} · ${entry.username}${entry.exact ? '' : ` · ${new URL(entry.url).origin}`}`;
+    template.push({
+      label,
+      click: () => {
+        const active = tabs.get(tabId);
+        if (!active || active !== tab || activeTabId !== tabId || active.view.webContents.isDestroyed()) return;
+        void fillPasswordIntoActiveTab(entry.id, !entry.exact)
+          .then((result) => emit('password-fill-notice', result))
+          .catch(() => emit('password-fill-notice', { usernameFilled: false, passwordFilled: false, reason: 'form-not-found' }));
+      },
+    });
+  }
+  if (passwordSuggestionGeneration !== requestGeneration || activeTabId !== tabId || tabs.get(tabId) !== tab ||
+      owner.isDestroyed() || owner.webContents.isDestroyed() || contents.isDestroyed() ||
+      isWebUrl(contents.getURL())?.origin !== page.origin) return;
+  try {
+    if (senderFrame.isDestroyed() || senderFrame.detached || senderFrame.origin !== page.origin ||
+        !contents.mainFrame.framesInSubtree.includes(senderFrame)) return;
+  } catch { return; }
+  template.push({ type: 'separator' });
+  template.push({
+    label: browserLanguage() === 'en' ? 'Manage passwords…' : 'Tüm parolaları yönet…',
+    click: () => openPanel('passwords', { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 }),
+  });
+
+  const menu = Menu.buildFromTemplate(template);
+  passwordSuggestionMenu = menu;
+  passwordSuggestionTabId = tabId;
+  menu.popup({
+    window: owner,
+    x: Math.max(0, Math.min(tab.view.getBounds().x + Math.round(Number(bounds.x)), owner.getContentBounds().width - 24)),
+    y: Math.max(0, Math.min(tab.view.getBounds().y + Math.round(Number(bounds.bottom)), owner.getContentBounds().height - 24)),
+    callback: () => {
+      if (passwordSuggestionMenu === menu) {
+        passwordSuggestionMenu = null;
+        passwordSuggestionTabId = null;
+      }
+    },
+  });
+}
+
+async function fillPasswordIntoActiveTab(passwordId: number, allowRelatedDomain = false): Promise<PasswordFillResult> {
+  const failure = (reason: string): PasswordFillResult => ({ usernameFilled: false, passwordFilled: false, reason });
   const tab = activeTabId ? tabs.get(activeTabId) : null;
-  if (!tab || !Number.isSafeInteger(passwordId) || passwordId <= 0 || !await safeStorage.isAsyncEncryptionAvailable()) return false;
+  if (!tab || !Number.isSafeInteger(passwordId) || passwordId <= 0 || !secretStorage.isAvailable()) return failure('form-not-found');
   const contents = tab.view.webContents;
   const pageUrl = isWebUrl(contents.getURL());
-  if (!pageUrl || pageUrl.protocol !== 'https:') return false;
-  const entry = database.passwordsForUrl(pageUrl.toString()).find((password) => password.id === passwordId);
-  if (!entry) return false;
-  const secret = database.passwordSecret(entry.id);
-  if (!secret) return false;
-  const username = entry.encryptedUsername
-    ? (await safeStorage.decryptStringAsync(Buffer.from(entry.encryptedUsername))).result
-    : entry.username;
-  const password = (await safeStorage.decryptStringAsync(Buffer.from(secret))).result;
+  if (!pageUrl || pageUrl.protocol !== 'https:') return failure('form-not-found');
+  const credentials = await vault.credentialsForFill(passwordId, pageUrl.origin, allowRelatedDomain);
+  if (!credentials) return failure('credential-not-found');
+  const { username, password } = credentials;
   // This command is only reachable from the app's password UI. Never run it on
   // page load: filling is an explicit user action because page JS can read DOM values.
-  const payload = JSON.stringify({ username, password });
-  const script = `(() => {
-    const credential = ${payload};
-    const visible = (field) => field.getClientRects().length > 0 && !field.disabled && !field.readOnly;
-    const passwords = [...document.querySelectorAll('input[type="password"]')].filter(visible);
-    if (passwords.length !== 1 || passwords[0].value) return false;
-    const passwordField = passwords[0];
-    const form = passwordField.form || document;
-    const users = [...form.querySelectorAll('input:not([type]),input[type="text"],input[type="email"],input[autocomplete="username"]')].filter(visible);
-    const usernameField = users.find((field) => field.autocomplete === 'username' && !field.value) || users.find((field) => !field.value);
-    const fill = (field, value) => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      setter.call(field, value);
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      field.dispatchEvent(new Event('change', { bubbles: true }));
-    };
-    if (usernameField) fill(usernameField, credential.username);
-    fill(passwordField, credential.password);
-    return true;
-  })()`;
-  return Boolean(await contents.executeJavaScript(script, true));
+  const origin = pageUrl.origin;
+  const rootFrame = contents.mainFrame;
+  const frames = rootFrame.framesInSubtree.filter((frame) => {
+    try { return !frame.isDestroyed() && !frame.detached && frame.origin === origin; }
+    catch { return false; }
+  });
+  if (!frames.length) return failure('form-not-found');
+  const executeInFrame = async (frame: Electron.WebFrameMain, waitMs: number, coordinationKey: string) => {
+    if (contents.isDestroyed() || frame.isDestroyed() || frame.detached || tabs.get(tab.info.id) !== tab || activeTabId !== tab.info.id) return null;
+    try {
+      const rawResult = await frame.executeJavaScript(`${getFormDetectBundle()}\n${buildPasswordFillScript(username, password, waitMs, coordinationKey)}`, true) as (PasswordFillResult & { diagnostics?: Record<string, unknown> }) | null;
+      if (!rawResult) return null;
+      if (process.env.DEBUG_PW_SUGGEST === '1' && rawResult.diagnostics) {
+        const diagnostics = rawResult.diagnostics;
+        const allowedTypes = new Set(['text', 'email', 'tel', 'number', 'password', 'search', 'hidden', 'checkbox', 'radio', 'submit', 'button', 'file']);
+        const rawTypeCounts = diagnostics.typeCounts && typeof diagnostics.typeCounts === 'object' ? diagnostics.typeCounts as Record<string, unknown> : {};
+        const safeTypeCounts = Object.fromEntries(Object.entries(rawTypeCounts)
+          .filter(([type, count]) => allowedTypes.has(type) && typeof count === 'number' && Number.isSafeInteger(count)));
+        const safeCandidates = Array.isArray(diagnostics.usernameCandidates) ? diagnostics.usernameCandidates.map((candidate: any) => ({
+          index: Number.isSafeInteger(candidate?.index) ? candidate.index : -1,
+          score: Number.isFinite(candidate?.score) ? candidate.score : 0,
+          selected: candidate?.selected === true,
+          reason: typeof candidate?.reason === 'string' ? candidate.reason.slice(0, 40) : 'unknown',
+        })) : [];
+        const safeExcluded = Array.isArray(diagnostics.excludedInputs) ? diagnostics.excludedInputs.map((candidate: any) => ({
+          index: Number.isSafeInteger(candidate?.index) ? candidate.index : -1,
+          reason: typeof candidate?.reason === 'string' ? candidate.reason.slice(0, 40) : 'unknown',
+        })) : [];
+        console.info('[DEBUG_PW_SUGGEST]', JSON.stringify({
+          visibleInputCount: Number.isSafeInteger(diagnostics.visibleInputCount) ? diagnostics.visibleInputCount : 0,
+          typeCounts: safeTypeCounts,
+          passwordCandidateCount: Number.isSafeInteger(diagnostics.passwordCandidateCount) ? diagnostics.passwordCandidateCount : 0,
+          selectedPasswordIndex: Number.isSafeInteger(diagnostics.selectedPasswordIndex) ? diagnostics.selectedPasswordIndex : null,
+          usernameCandidates: safeCandidates,
+          excludedInputs: safeExcluded,
+        }));
+      }
+      const { diagnostics: _diagnostics, ...result } = rawResult;
+      return result;
+    } catch { return null; }
+  };
+  const noFormResult: PasswordFillResult = failure('form-not-found');
+  for (const frame of frames) {
+    const result = await executeInFrame(frame, 0, '');
+    if (result && (result.usernameFilled || result.passwordFilled || result.reason !== 'form-not-found')) return result;
+  }
+  if (contents.isDestroyed() || tabs.get(tab.info.id) !== tab || activeTabId !== tab.info.id) return noFormResult;
+  const coordinationKey = randomUUID().replace(/-/g, '');
+  const delayedResults = await Promise.all(frames.map((frame) => executeInFrame(frame, 5000, coordinationKey)));
+  return delayedResults.find((result) => result && (result.usernameFilled || result.passwordFilled || result.reason !== 'form-not-found')) ?? noFormResult;
 }
 
 function authPopupAllowed(value: string, openerHost: string): boolean {
@@ -1137,6 +1318,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const url = isInternalPage ? input : resolveInput(input);
   const loadUrl = options.viewSource ? `view-source:${url}` : url;
   const id = `page-${++nextTabId}`;
+  closePasswordSuggestion();
   const view = new WebContentsView({
     webPreferences: {
       session: getBrowserSession(),
@@ -1164,74 +1346,16 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
 
-  contents.on('certificate-error', (event, failedUrl, error, certificate, callback, isMainFrame) => {
-    // Keep subresource certificate failures on Electron's default rejection
-    // path. Do not preventDefault or inspect any native objects here: this
-    // handler runs synchronously inside Chromium's network certificate flow.
-    if (isMainFrame !== true) {
-      try { callback(false); } catch { /* Request is already canceled. */ }
-      return;
-    }
-    writeCrashDiagnostic('Network', 'certificate-error-main-frame', error);
-    let callbackUsed = false;
-    const respond = (trusted: boolean) => {
-      if (callbackUsed) return;
-      callbackUsed = true;
-      try { callback(trusted); } catch { /* Chromium may already have canceled this request. */ }
-    };
-    try {
-      let target: URL;
-      try { target = new URL(failedUrl); } catch { respond(false); return; }
-      if (target.protocol !== 'https:') { respond(false); return; }
-      const current = tabs.get(id);
-      const ownerAtFailure = mainWindow;
-      const isCurrentMainNavigation = !!ownerAtFailure && activeTabId === id && current?.view === view &&
-        view.webContents === contents && !contents.isDestroyed();
-      if (certificateWarnings.has(id)) { respond(false); return; }
-      // Only read documented scalar certificate fields. Never traverse
-      // issuerCert or other native certificate objects during TLS teardown.
-      const fingerprint = typeof certificate?.fingerprint === 'string' ? certificate.fingerprint.trim() : '';
-      const approved = certificateApprovals.get(id)?.get(target.hostname.toLowerCase());
-      if (approved && fingerprint && approved.fingerprint === fingerprint) {
-        event.preventDefault();
-        respond(true);
-        return;
-      }
-      respond(false);
-      if (!isCurrentMainNavigation || !ownerAtFailure) return;
-      // Electron can emit this during navigation teardown. Defer all native
-      // view/window work until the current certificate callback has unwound.
-      setImmediate(() => {
-        if (!isLiveActiveTabView(id, view, contents, ownerAtFailure) || certificateWarnings.has(id)) return;
-        const liveTab = tabs.get(id);
-        if (!liveTab) return;
-        const warning: CertificateWarning = {
-          tabId: id,
-          url: target.toString(),
-          error: String(error).slice(0, 160),
-          host: target.hostname.toLowerCase(),
-          fingerprint,
-          previousUrl: lastCommittedUrls.get(id) ?? null,
-          kind: 'certificate',
-        };
-        certificateWarnings.set(id, warning);
-        blockedCertificateTabs.add(id);
-        liveTab.info.url = warning.url;
-        liveTab.info.security = 'insecure';
-        try {
-          // Do not resize/reparent native views while Chromium is unwinding a
-          // certificate failure. Hide only the still-active failing view.
-          if (isLiveActiveTabView(id, view, contents, ownerAtFailure)) view.setVisible(false);
-          emitTabs();
-          if (isLiveActiveTabView(id, view, contents, ownerAtFailure)) {
-            emit('security-warning', { tabId: id, url: warning.url, error: warning.error, kind: warning.kind });
-          }
-        } catch { /* Ignore native teardown races; the failed request stays denied. */ }
-      });
-    } catch {
-      respond(false);
-    }
+  contents.on('did-start-navigation', (_event, _navigationUrl, _isInPlace, isMainFrame) => {
+    if (isMainFrame) closePasswordSuggestion(id);
   });
+
+  // Do not attach a certificate-error callback to individual WebContents.
+  // On Linux/Electron 45.7.0 a rejected subresource certificate (seen on the
+  // Pexels Sentry endpoint) reproduces a native SIGSEGV after callback(false),
+  // even in a plain BrowserWindow with no other Bagin handlers. Chromium's
+  // default verifier still rejects bad subresource certificates; main-frame
+  // failures are surfaced by did-fail-load below as a local warning.
 
   contents.on('enter-html-full-screen', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -1394,8 +1518,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
     if (code <= -100 && code > -300) writeCrashDiagnostic('Network', isMainFrame ? 'did-fail-load-main-frame' : 'did-fail-load-subresource', code);
     if (!isMainFrame || code === -3 || certificateWarnings.has(id)) return;
-    // TLS certificate failures are handled by certificate-error. Keep network
-    // diagnostics inside Electron and show a local, human-readable page state.
+    // Keep network diagnostics inside Electron and show a local,
+    // human-readable warning for failed main-frame loads, including TLS errors.
     if (code <= -100 && code > -300) {
       const ownerAtFailure = mainWindow;
       if (!ownerAtFailure || activeTabId !== id || tabs.get(id)?.view !== view || view.webContents !== contents || contents.isDestroyed()) return;
@@ -1493,6 +1617,7 @@ function updateTabLocation(id: string, value: string) {
 }
 
 function closeTab(id: string) {
+  closePasswordSuggestion(id);
   const item = tabs.get(id);
   if (!item) return null;
   const wasActive = activeTabId === id;
@@ -1677,7 +1802,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'list_bookmark_folders',
       'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download',
       'move_bookmark', 'update_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
-      'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_passwords', 'import_passwords', 'get_password', 'fill_password',
+      'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_passwords', 'import_password_file', 'reveal_password', 'fill_password', 'set_password_never_suggest',
       'delete_password', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_session',
     ]),
     history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
@@ -1686,7 +1811,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'get_settings', 'update_settings', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks',
       'list_bookmark_folders', 'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark', 'update_bookmark',
       'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'export_bookmarks', 'select_import_file', 'list_passwords',
-      'import_passwords', 'get_password', 'fill_password', 'delete_password', 'list_downloads', 'open_download', 'reveal_download',
+      'import_password_file', 'reveal_password', 'fill_password', 'set_password_never_suggest', 'delete_password', 'list_downloads', 'open_download', 'reveal_download',
       'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
       'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
       'set_recording_paused',
@@ -2118,54 +2243,54 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'list_downloads': return database.downloads();
     case 'clear_finished_downloads': database.clearFinishedDownloads(); emit('downloads-changed', database.downloads()); return;
     case 'list_passwords': {
-      if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('İşletim sistemi güvenli parola deposu kullanılamıyor.');
-      return database.passwords().map((entry) => ({
-        id: entry.id,
-        name: entry.name,
-        url: entry.url,
-        username: entry.encryptedUsername
-          ? safeStorage.decryptString(Buffer.from(entry.encryptedUsername))
-          : entry.username,
-      }));
+      if (!secretStorage.isAvailable()) { await showPasswordStorageWarning(); throw new Error('İşletim sistemi güvenli parola deposu kullanılamıyor.'); }
+      return vault.list();
     }
-    case 'import_passwords': {
+    case 'import_password_file': {
       if (recordingPaused) throw new Error('Kayıt duraklatılmışken yeni parola eklenemez.');
-      if (process.platform === 'linux' && ['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend())) {
-        throw new Error('Linux parola kasası kullanılamıyor; parolalar içe aktarılmadı.');
-      }
-      if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('İşletim sistemi güvenli parola deposu kullanılamıyor.');
-      if (!Array.isArray(args.items) || args.items.length > 2000) throw new Error('Parola içe aktarma sınırı aşıldı.');
-      let totalChars = 0;
-      const entries = args.items.map((item: any) => {
-        if (!item || typeof item !== 'object' || typeof item.url !== 'string' || typeof item.username !== 'string' || typeof item.password !== 'string' ||
-            item.url.length > 2048 || item.username.length > 1024 || item.password.length > 4096 || (item.name != null && (typeof item.name !== 'string' || item.name.length > 200))) {
-          throw new Error('Parola içe aktarma kaydı geçersiz.');
-        }
-        totalChars += item.url.length + item.username.length + item.password.length + (item.name?.length ?? 0);
-        if (totalChars > 8_000_000) throw new Error('Parola içe aktarma dosyası çok büyük.');
-        return { name: item.name || item.url, url: item.url, username: item.username, password: item.password };
-      });
-      const encrypted = [];
-      for (const item of entries) encrypted.push({
-        name: item.name,
-        url: item.url,
-        encryptedUsername: await safeStorage.encryptStringAsync(item.username),
-        encrypted: await safeStorage.encryptStringAsync(item.password),
-      });
-      database.insertPasswords(encrypted);
-      return entries.length;
+      if (!secretStorage.isAvailable()) { await showPasswordStorageWarning(); throw new Error('İşletim sistemi güvenli parola deposu kullanılamıyor.'); }
+      if (!database.vaultSchemaReady()) { await showVaultMigrationWarning(); throw new Error(VAULT_MIGRATION_REQUIRED); }
+      const picked = mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(mainWindow, { title: 'Parolaları içe aktar', properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv'] }] })
+        : await dialog.showOpenDialog({ title: 'Parolaları içe aktar', properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv'] }] });
+      if (picked.canceled || !picked.filePaths[0]) return null;
+      const file = readFileSync(picked.filePaths[0], 'utf8');
+      if (Buffer.byteLength(file, 'utf8') > 8_000_000) throw new Error('Parola içe aktarma dosyası çok büyük.');
+      const parsed = parsePasswordCsv(file);
+      if (parsed.items.length > 2000) throw new Error('Parola içe aktarma sınırı aşıldı.');
+      const result = await vault.import(parsed.items);
+      return { ...result, skipped: parsed.skipped };
     }
-    case 'get_password': {
+    case 'reveal_password': {
       if (event.sender !== panelWindow?.webContents && event.sender !== mainWindow?.webContents) throw new Error('Parolalar yalnızca uygulamanın parola arayüzünden açılabilir.');
-      const secret = database.passwordSecret(Number(args.id));
-      if (!secret || !await safeStorage.isAsyncEncryptionAvailable()) throw new Error('Parola açılamadı.');
-      return (await safeStorage.decryptStringAsync(Buffer.from(secret))).result;
+      if (!secretStorage.isAvailable()) { await showPasswordStorageWarning(); throw new Error('İşletim sistemi güvenli parola deposu kullanılamıyor.'); }
+      const id = Number(args.id);
+      const revealKey = `${event.sender.id}:${id}`;
+      const now = Date.now();
+      if ((passwordRevealUntil.get(revealKey) ?? 0) > now) throw new Error('Bu parola son 10 saniye içinde zaten gösterildi.');
+      const deadline = now + 10_000;
+      passwordRevealUntil.set(revealKey, deadline);
+      const timer = setTimeout(() => { if (passwordRevealUntil.get(revealKey) === deadline) passwordRevealUntil.delete(revealKey); }, 10_000);
+      timer.unref();
+      try {
+        const secret = await vault.revealPassword(id);
+        if (secret === null) passwordRevealUntil.delete(revealKey);
+        return secret;
+      } catch (error) {
+        passwordRevealUntil.delete(revealKey);
+        throw error;
+      }
     }
     case 'fill_password': {
       if (event.sender !== panelWindow?.webContents && event.sender !== mainWindow?.webContents) throw new Error('Parola doldurma yalnızca uygulamanın parola arayüzünden başlatılabilir.');
       return fillPasswordIntoActiveTab(Number(args.id));
     }
-    case 'delete_password': database.deletePassword(Number(args.id)); return database.passwords();
+    case 'set_password_never_suggest': {
+      if (event.sender !== panelWindow?.webContents && event.sender !== mainWindow?.webContents) throw new Error('Parola ayarı yalnızca uygulamanın parola arayüzünden değiştirilebilir.');
+      vault.setNeverSuggest(Number(args.id), args.neverSuggest);
+      return vault.list();
+    }
+    case 'delete_password': vault.delete(Number(args.id)); return vault.list();
     case 'check_updates': {
       if (!app.isPackaged) { emit('update-status', { state: 'error', message: 'Geliştirme sürümünde güncelleme denetlenemez.' }); return; }
       try { await autoUpdater.checkForUpdates(); } catch (error) { emit('update-status', { state: 'error', message: String(error) }); }
@@ -2257,6 +2382,7 @@ function createMainWindow() {
   });
   openedMainWindow.on('resize', () => {
     if (openedMainWindow.isDestroyed()) return;
+    closePasswordSuggestion();
     if (panelWindow && !panelWindow.isDestroyed()) panelWindow.close();
     layoutTabs();
   });
@@ -2307,13 +2433,10 @@ function createMainWindow() {
 app.whenReady().then(async () => {
   cleanupLegacyCaptureFiles();
   database = new LocalDatabase(app.getPath('userData'));
-  if (await safeStorage.isAsyncEncryptionAvailable()) {
-    for (const legacy of database.legacyPlaintextUsernames()) {
-      try {
-        const encrypted = await safeStorage.encryptStringAsync(legacy.username);
-        database.encryptLegacyUsername(legacy.id, encrypted);
-      } catch { /* Retain the legacy value if the OS key store is unavailable. */ }
-    }
+  vault = new PasswordVault(database, secretStorage, passwordPslRules);
+  if (process.env.DEBUG_PW === '1') {
+    try { console.info(`[DEBUG_PW] backend=${safeStorage.getSelectedStorageBackend()} encryptionAvailable=${safeStorage.isEncryptionAvailable()}`); }
+    catch { console.info('[DEBUG_PW] backend=unknown encryptionAvailable=false'); }
   }
   adBlockEnabled = database.settings().adBlockEnabled;
   ipcMain.handle('bagini:invoke', (event, message: unknown) => {
@@ -2328,6 +2451,11 @@ app.whenReady().then(async () => {
   ipcMain.on('bagini:credential-candidate', (event, candidate: unknown) => {
     void offerPasswordSave(event, candidate).catch(() => {
       // Candidate values are sensitive and must never reach console or crash logs.
+    });
+  });
+  ipcMain.on('bagini:credential-focus', (event, request: unknown) => {
+    void showPasswordSuggestions(event, request).catch(() => {
+      // Credential suggestion errors never include or log credential values.
     });
   });
   browserSession = session.fromPartition(sharedSessionPartition);
@@ -2379,6 +2507,7 @@ app.whenReady().then(async () => {
     updateProgress(true);
   });
   createMainWindow();
+  if (!secretStorage.isAvailable()) await showPasswordStorageWarning();
   restoreStartupTabs();
   if (database.settings().checkUpdatesOnStartup) setTimeout(() => {
     if (app.isPackaged) void autoUpdater.checkForUpdates().catch((error) => emit('update-status', { state: 'error', message: String(error) }));

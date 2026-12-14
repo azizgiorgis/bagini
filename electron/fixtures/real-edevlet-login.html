@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kimlik formu algılama fixture'ı</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 32px; color: #202124; background: #fff; font: 16px sans-serif; }
+    form { width: 620px; padding: 24px; border: 1px solid #aaa; }
+    .form-row { display: grid; grid-template-columns: 200px 1fr; align-items: center; gap: 12px; min-height: 58px; }
+    .form-field { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .form-field input { width: 100%; min-width: 0; min-height: 34px; }
+    button { min-width: 32px; min-height: 32px; }
+    .visuallyhidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+    .keyboard-content[aria-hidden="true"] { display: none; }
+  </style>
+</head>
+<body>
+  <form method="post" id="loginForm" name="sifreGirisForm" autocomplete="off">
+    <fieldset>
+      <legend class="visuallyhidden">e-Devlet Şifresi İle Giriş</legend>
+      <div class="form-row required"><label for="tridField" class="enforced">T.C. Kimlik No</label>
+        <input type="hidden" name="encTridField" id="encTridField" value="">
+        <div class="form-field fieldGroup">
+          <button type="button" class="btn-action hide-tck" title="Yazarken Gizle"><i class="edkicon-visible"></i><i class="edkicon-visible-off"></i></button>
+          <input name="tridField" type="number" e-validate="tck" inputmode="numeric" class="form-control" id="tridField" value="" autocomplete="off" maxlength="11" title="Kimlik numaranız 11 adet rakamdan oluşmalıdır" aria-label="T. C. Kimlik Numaranızı Girin" required>
+          <div class="keyboard-content" aria-hidden="true"><button type="button" tabindex="-1" class="btn-action keyboard-pass virtualKeypad" title="T.C. Kimlik No Sanal Klavye"><i class="edkicon-keyboard"></i></button>
+            <div class="ed-keyboard-wrapper keypad" style="display:none"><div class="keypad-row"><button type="button" data-char="1" tabindex="-1" class="vk-btn keypad-key">1</button><button type="button" data-char="2" tabindex="-1" class="vk-btn keypad-key">2</button></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="form-row"><label for="egpField" class="enforced">e-Devlet Şifresi</label>
+        <div class="form-field fieldGroup">
+          <input name="egpField" id="egpField" type="password" class="form-control" autocomplete="off" aria-label="e-Devlet Şifrenizi Girin" required>
+          <div class="keyboard-content" aria-hidden="true"><button type="button" tabindex="-1" class="btn-action keyboard-pass virtualKeyboard" title="e-Devlet Şifresi Sanal Klavye" aria-hidden="true"><i class="edkicon-keyboard"></i></button>
+            <div class="ed-keyboard-wrapper keyboard" style="display:none"><div class="keyboard-row"><button type="button" data-char="1" tabindex="-1" class="vk-btn keyboard-key">1</button></div></div>
+          </div>
+        </div>
+      </div>
+      <input type="hidden" name="encEgpField" id="encEgpField" value="">
+      <input type="hidden" name="cryptoKeyId" value=""><input type="hidden" name="currentPageToken" value=""><input type="hidden" name="actionName" value="">
+    </fieldset>
+  </form>
+</body>
+</html>

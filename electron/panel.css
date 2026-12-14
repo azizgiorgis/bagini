@@ -2,3 +2,4 @@
 
 .progress.indeterminate span{animation:download-indeterminate 1.2s ease-in-out infinite alternate}@keyframes download-indeterminate{from{transform:translateX(0)}to{transform:translateX(185%)}}
 .zoom-control{display:flex;align-items:center;gap:5px}.zoom-control .button{min-width:34px;padding:6px 9px;text-align:center}.zoom-control .zoom-value{min-width:62px}
+.password-reveal{width:100%;height:30px;margin:3px 0 6px;padding:0 8px;user-select:text}

@@ -10,6 +10,7 @@ type Settings = {
   recordingPaused: boolean;
   clearDataOnClose: boolean;
   adBlockEnabled: boolean;
+  passwordSuggestionsEnabled: boolean;
   checkUpdatesOnStartup: boolean;
   restoreLastTabs: boolean;
   setupComplete: boolean;
@@ -22,6 +23,7 @@ type BookmarkFolderEditor = { mode: 'create'; parentId: number | null; value: st
 type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
 type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 type PasswordEntry = { id: number; name: string; url: string; username: string };
+type PasswordFillResult = { usernameFilled: boolean; passwordFilled: boolean; reason?: string };
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
 type TabSnapshot = { tabs: Tab[]; activeId: string | null; securityWarning: SecurityWarning | null };
 type Popover = 'bookmarks' | null;
@@ -31,6 +33,7 @@ const defaults: Settings = {
   recordingPaused: false,
   clearDataOnClose: true,
   adBlockEnabled: true,
+  passwordSuggestionsEnabled: true,
   checkUpdatesOnStartup: false,
   restoreLastTabs: false,
   setupComplete: false,
@@ -48,7 +51,7 @@ const translations = {
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
     privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', pauseRecording: 'Geçmiş ve yeni kayıtları durdur', pauseRecordingHint: 'Açık site oturumları etkilenmez. Bu mod açılışta kapalıdır.', pausedNotice: 'Geçmiş ve parola kaydı duraklatıldı.', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
     clearLocal: 'Yerel verileri ve yer imlerini sil', clearAll: 'Tüm Verileri Temizle', customEngine: 'Arama motoru ekle', engineName: 'Ad', engineTemplate: 'HTTPS adresi ({query})', add: 'Ekle', remove: 'Sil',
-    importPasswords: 'Parola CSV içe aktar', savedPasswords: 'Kayıtlı parolalar', noPasswords: 'Henüz parola aktarılmadı.', reveal: 'Göster', hide: 'Gizle', fillPassword: 'Etkin sayfada doldur', passwordFilled: 'Parola etkin sayfaya dolduruldu.', passwordNotFilled: 'Etkin sayfada uygun parola alanı bulunamadı.', passwordLocal: 'Parolalar işletim sistemi kasasında saklanır.',
+    importPasswords: 'Parola CSV içe aktar', savedPasswords: 'Kayıtlı parolalar', noPasswords: 'Henüz parola aktarılmadı.', reveal: 'Göster', hide: 'Gizle', fillPassword: 'Etkin sayfada doldur', passwordFilled: 'Kullanıcı adı ve parola dolduruldu.', passwordOnly: 'Yalnızca parola dolduruldu (kullanıcı adı alanı bulunamadı).', usernameOnly: 'Yalnızca kullanıcı adı dolduruldu.', passwordNotFilled: 'Form bulunamadı.', passwordLocal: 'Parolalar işletim sistemi kasasında saklanır.',
     downloadTitle: 'İndirilenler', clearFinished: 'Tamamlananları temizle', downloading: 'İndiriliyor', completed: 'Tamamlandı', failed: 'Başarısız', noDownloads: 'Henüz indirme yok.',
     welcome: 'Bir adres yazın veya arayın.', focusAddress: 'Adres çubuğuna git', saved: 'Yer imi kaydedildi', importedBookmarks: 'yer imi içe aktarıldı', importedPasswords: 'parola güvenli kasaya aktarıldı', downloadEmpty: 'İndirilenler temizlendi', startupMode: 'Başlangıçta açılacak sayfa', startWithLauncher: 'Başlatıcı sayfası ile başla', restoreLastTabs: 'Son sekmeler ile başla', restoreLastTabsHint: 'Açık sekmeler ve sıraları kapanışta bu cihazda saklanır', defaultBrowserReady: 'Bagin varsayılan tarayıcınız', makeDefaultBrowser: 'Varsayılan tarayıcı yap',
     bookmarkPageTitle: 'Yer imleri', allBookmarks: 'Tüm yer imleri', newFolder: 'Yeni klasör', uncategorized: 'Sınıflandırılmamış', open: 'Aç', folder: 'Klasör', removeBookmark: 'Yer imini sil', backToPage: 'Sayfaya dön', noSuggestions: 'Eşleşme bulunamadı', fromBookmark: 'Yer imi', fromHistory: 'Geçmiş', sslInfo: 'Bağlantı güvenliği', secureConnection: 'Güvenli bağlantı', certificateSubject: 'Sertifika sahibi', certificateIssuer: 'Veren kuruluş', certificateValid: 'Geçerlilik', certificateFingerprint: 'SHA-256 parmak izi', certificateNames: 'Alan adları', certificateProtocol: 'Bağlantı protokolü', certificateCipher: 'Şifreleme', certificateTrusted: 'Sertifika geçerli ve güvenilir', certificateUntrusted: 'Sertifika doğrulaması başarısız', clipboardCut: 'Kes', clipboardCopy: 'Kopyala', clipboardPaste: 'Yapıştır', selectAll: 'Tümünü seç',
@@ -66,7 +69,7 @@ const translations = {
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
     privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', pauseRecording: 'Pause history and new saves', pauseRecordingHint: 'Open site sessions stay active. This mode turns off when Bagin closes.', pausedNotice: 'History and password saving are paused.', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
     clearLocal: 'Clear local data and bookmarks', clearAll: 'Clear all data', customEngine: 'Add search engine', engineName: 'Name', engineTemplate: 'HTTPS URL ({query})', add: 'Add', remove: 'Remove',
-    importPasswords: 'Import password CSV', savedPasswords: 'Saved passwords', noPasswords: 'No passwords imported yet.', reveal: 'Show', hide: 'Hide', fillPassword: 'Fill active page', passwordFilled: 'Password filled into the active page.', passwordNotFilled: 'No suitable password field found on the active page.', passwordLocal: 'Passwords are stored in the operating system keychain.',
+    importPasswords: 'Import password CSV', savedPasswords: 'Saved passwords', noPasswords: 'No passwords imported yet.', reveal: 'Show', hide: 'Hide', fillPassword: 'Fill active page', passwordFilled: 'Username and password filled.', passwordOnly: 'Password only (username field not found).', usernameOnly: 'Username only.', passwordNotFilled: 'Form not found.', passwordLocal: 'Passwords are stored in the operating system keychain.',
     downloadTitle: 'Downloads', clearFinished: 'Clear completed', downloading: 'Downloading', completed: 'Completed', failed: 'Failed', noDownloads: 'No downloads yet.',
     welcome: 'Enter an address or search.', focusAddress: 'Go to address bar', saved: 'Bookmark saved', importedBookmarks: 'bookmarks imported', importedPasswords: 'passwords imported into secure storage', downloadEmpty: 'Downloads cleared', startupMode: 'Page to open at startup', startWithLauncher: 'Start with launcher page', restoreLastTabs: 'Start with previous tabs', restoreLastTabsHint: 'Open tabs and their order are saved on this device when you close Bagin', defaultBrowserReady: 'Bagin is your default browser', makeDefaultBrowser: 'Make default browser',
     bookmarkPageTitle: 'Bookmarks', allBookmarks: 'All bookmarks', newFolder: 'New folder', uncategorized: 'Unfiled', open: 'Open', folder: 'Folder', removeBookmark: 'Remove bookmark', backToPage: 'Return to page', noSuggestions: 'No matches found', fromBookmark: 'Bookmark', fromHistory: 'History', sslInfo: 'Connection security', secureConnection: 'Secure connection', certificateSubject: 'Certificate subject', certificateIssuer: 'Issued by', certificateValid: 'Validity', certificateFingerprint: 'SHA-256 fingerprint', certificateNames: 'Names', certificateProtocol: 'Connection protocol', certificateCipher: 'Encryption', certificateTrusted: 'Certificate is valid and trusted', certificateUntrusted: 'Certificate validation failed', clipboardCut: 'Cut', clipboardCopy: 'Copy', clipboardPaste: 'Paste', selectAll: 'Select all',
@@ -135,6 +138,13 @@ function displayTitle(tab: Tab) {
   } catch {
     return tab.title || 'Yeni sekme';
   }
+}
+
+function passwordFillNotice(result: PasswordFillResult, language: Settings['language']): string {
+  if (result.usernameFilled && result.passwordFilled) return language === 'tr' ? 'Kullanıcı adı ve parola dolduruldu.' : 'Username and password filled.';
+  if (result.passwordFilled) return language === 'tr' ? 'Yalnızca parola dolduruldu (kullanıcı adı alanı bulunamadı).' : 'Password only (username field not found).';
+  if (result.usernameFilled) return language === 'tr' ? 'Yalnızca kullanıcı adı dolduruldu.' : 'Username only.';
+  return language === 'tr' ? 'Form bulunamadı.' : 'No matching form found.';
 }
 
 function App() {
@@ -294,6 +304,14 @@ function App() {
     let stop: UnlistenFn | undefined;
     void listen<{ host: string }>('credential-saved', () => {
       setNotice(tr(settings.language, 'credentialSaved'));
+    }).then((unlisten) => { stop = unlisten; }).catch(() => undefined);
+    return () => stop?.();
+  }, [settings.language]);
+
+  useEffect(() => {
+    let stop: UnlistenFn | undefined;
+    void listen<PasswordFillResult>('password-fill-notice', (event) => {
+      setNotice(passwordFillNotice(event.payload, settings.language));
     }).then((unlisten) => { stop = unlisten; }).catch(() => undefined);
     return () => stop?.();
   }, [settings.language]);
@@ -879,8 +897,12 @@ function App() {
   });
 
   const fillPassword = (id: number) => void run(async () => {
-    const filled = await invoke<boolean>('fill_password', { id });
-    setNotice(tr(settings.language, filled ? 'passwordFilled' : 'passwordNotFilled'));
+    const result = await invoke<PasswordFillResult>('fill_password', { id });
+    const message = result.usernameFilled && result.passwordFilled ? 'passwordFilled'
+      : result.passwordFilled ? 'passwordOnly'
+      : result.usernameFilled ? 'usernameOnly'
+      : 'passwordNotFilled';
+    setNotice(tr(settings.language, message));
   });
 
   const clearFinishedDownloads = () => void run(async () => {
