@@ -684,7 +684,7 @@ async function showPasswordStorageWarning() {
   passwordStorageWarningShown = true;
   await dialog.showMessageBox(mainWindow, {
     type: 'warning', title: 'Parola kasası kullanılamıyor',
-    message: 'İşletim sisteminin güvenli parola deposu kullanılamıyor. Parola kaydetme ve içe aktarma kapalı tutuldu.',
+    message: secretStorage.unavailableMessage(),
     buttons: ['Tamam'], noLink: true,
   });
 }
@@ -2498,7 +2498,10 @@ app.whenReady().then(async () => {
   database = new LocalDatabase(app.getPath('userData'));
   vault = new PasswordVault(database, secretStorage, passwordPslRules);
   if (process.env.DEBUG_PW === '1') {
-    try { console.info(`[DEBUG_PW] backend=${safeStorage.getSelectedStorageBackend()} encryptionAvailable=${safeStorage.isEncryptionAvailable()}`); }
+    try {
+      const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'not_used';
+      console.info(`[DEBUG_PW] backend=${backend} encryptionAvailable=${safeStorage.isEncryptionAvailable()}`);
+    }
     catch { console.info('[DEBUG_PW] backend=unknown encryptionAvailable=false'); }
   }
   adBlockEnabled = database.settings().adBlockEnabled;

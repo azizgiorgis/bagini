@@ -4,13 +4,16 @@ import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import { migrateVaultSchema } from './vault-migration.js';
+import { checkStorageAvailability, storageUnavailableMessage } from './storage-policy.js';
 
 app.whenReady().then(async () => {
   let temporaryDirectory: string | null = null;
   let db: DatabaseSync | null = null;
   try {
-    const backend = safeStorage.getSelectedStorageBackend();
-    if (!safeStorage.isEncryptionAvailable() || ['basic_text', 'unknown'].includes(backend)) throw new Error('Güvenli işletim sistemi deposu kullanılamıyor.');
+    const encryptionAvailable = safeStorage.isEncryptionAvailable();
+    const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'not_used';
+    const storageAvailability = checkStorageAvailability(process.platform, backend, encryptionAvailable);
+    if (!storageAvailability.available) throw new Error(storageUnavailableMessage(storageAvailability));
     const probe = await safeStorage.encryptStringAsync('synthetic-vault-test-value');
     const decoded = (await safeStorage.decryptStringAsync(probe)).result;
     if (decoded !== 'synthetic-vault-test-value') throw new Error('safeStorage roundtrip başarısız.');

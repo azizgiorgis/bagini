@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { parsePublicSuffixList } from './password-domain.js';
 import { migrateVaultSchema } from './vault-migration.js';
 import { PasswordVault, type VaultStoredEntry, type VaultRepository, type SecretStorage } from './vault.js';
+import { checkStorageAvailability } from './storage-policy.js';
 
 class MemoryStorage implements SecretStorage {
   isAvailable() { return true; }
@@ -23,6 +24,24 @@ class MemoryRepository implements VaultRepository {
 }
 
 const psl = parsePublicSuffixList('com\nuk\nco.uk\ntr\ncom.tr');
+
+test('safe storage platform policy reads Linux backend only and uses platform encryption availability elsewhere', () => {
+  const cases = [
+    { platform: 'linux', backend: 'gnome_libsecret', encryptionAvailable: true, expected: true },
+    { platform: 'linux', backend: 'basic_text', encryptionAvailable: true, expected: false },
+    { platform: 'linux', backend: 'unknown', encryptionAvailable: true, expected: false },
+    { platform: 'win32', backend: 'not_used', encryptionAvailable: true, expected: true },
+    { platform: 'win32', backend: 'not_used', encryptionAvailable: false, expected: false },
+    { platform: 'darwin', backend: 'not_used', encryptionAvailable: true, expected: true },
+  ];
+  for (const item of cases) {
+    assert.equal(
+      checkStorageAvailability(item.platform, item.backend, item.encryptionAvailable).available,
+      item.expected,
+      `${item.platform}/${item.backend}/encryptionAvailable=${item.encryptionAvailable}`,
+    );
+  }
+});
 
 test('vault normalizes HTTPS origin and masks list data without returning a password', async () => {
   const repo = new MemoryRepository();

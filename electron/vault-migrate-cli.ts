@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { migrateVaultSchema, restoreVaultSnapshot } from './vault-migration.js';
+import { checkStorageAvailability, storageUnavailableMessage } from './storage-policy.js';
 
 app.setName('Bagin');
 const userData = process.platform === 'linux'
@@ -44,10 +45,10 @@ async function run() {
     return;
   }
 
-  const backend = safeStorage.getSelectedStorageBackend();
-  if (!safeStorage.isEncryptionAvailable() || ['basic_text', 'unknown'].includes(backend)) {
-    throw new Error(`Güvenli parola deposu kullanılamıyor (backend=${backend}). Migration uygulanmadı.`);
-  }
+  const encryptionAvailable = safeStorage.isEncryptionAvailable();
+  const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'not_used';
+  const storageAvailability = checkStorageAvailability(process.platform, backend, encryptionAvailable);
+  if (!storageAvailability.available) throw new Error(`${storageUnavailableMessage(storageAvailability)} Migration uygulanmadı.`);
   const db = new DatabaseSync(profileDb);
   db.exec('PRAGMA busy_timeout=5000');
   const before = countPasswords(db);
