@@ -6,6 +6,7 @@ on:
     paths:
       - 'package.json'
       - 'package-lock.json'
+      - '.github/workflows/release.yml'
 
 permissions:
   contents: read
@@ -24,7 +25,7 @@ jobs:
           - runner: windows-latest
             args: --win --x64
             artifact: packages-windows
-          - runner: macos-latest
+          - runner: macos-15-intel
             args: --mac --universal
             artifact: packages-macos-universal
 
