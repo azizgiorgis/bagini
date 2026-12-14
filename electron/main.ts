@@ -69,6 +69,10 @@ let addressSuggestionsWindow: BrowserWindow | null = null;
 let certificateWindow: BrowserWindow | null = null;
 type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
 let visibleAddressSuggestions: AddressSuggestion[] = [];
+let addressSuggestionAnchor: { left: number; bottom: number; width: number } | null = null;
+let addressSuggestionGeneration = 0;
+let addressSuggestionContentHeight = 0;
+let selectedAddressSuggestion = -1;
 let panelDialogOpen = false;
 let browserSession: Electron.Session | null = null;
 let activeTabId: string | null = null;
@@ -1679,9 +1683,35 @@ function inspectTlsCertificate(value: string): Promise<Record<string, unknown>> 
 
 function closeAddressSuggestions() {
   visibleAddressSuggestions = [];
+  addressSuggestionAnchor = null;
+  addressSuggestionContentHeight = 0;
+  addressSuggestionGeneration++;
   const opened = addressSuggestionsWindow;
+  addressSuggestionsWindow = null;
   if (opened && !opened.isDestroyed()) opened.close();
-  else if (addressSuggestionsWindow === opened) addressSuggestionsWindow = null;
+}
+
+function addressSuggestionsBounds(anchor: { left: number; bottom: number; width: number }, contentHeight: number): Electron.Rectangle | null {
+  if (!mainWindow || mainWindow.isDestroyed() || contentHeight < 1) return null;
+  const owner = mainWindow.getContentBounds();
+  const display = screen.getDisplayMatching(mainWindow.getBounds());
+  const x = Math.round(owner.x + anchor.left);
+  const y = Math.round(owner.y + anchor.bottom);
+  const right = display.workArea.x + display.workArea.width;
+  const bottom = display.workArea.y + display.workArea.height;
+  // The address-field origin stays fixed. If space is tight, reduce only the
+  // height below that anchor instead of clamping the popup upward or centering it.
+  const width = Math.max(1, Math.min(Math.round(anchor.width), right - x));
+  const availableBelow = Math.max(1, bottom - y);
+  const height = Math.max(1, Math.min(430, Math.ceil(contentHeight), availableBelow));
+  return { x, y, width, height };
+}
+
+function repositionAddressSuggestions() {
+  const opened = addressSuggestionsWindow;
+  if (!opened || opened.isDestroyed() || !addressSuggestionAnchor || !visibleAddressSuggestions.length || addressSuggestionContentHeight < 1) return;
+  const bounds = addressSuggestionsBounds(addressSuggestionAnchor, addressSuggestionContentHeight);
+  if (bounds) opened.setBounds(bounds);
 }
 
 function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: number; bottom: number; width: number }, selected = -1) {
@@ -1690,21 +1720,19 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
   visibleAddressSuggestions = items.filter((item) => item && typeof item.title === 'string' && item.title.length <= 500 &&
     typeof item.url === 'string' && allowedSources.has(item.source) && Boolean(isWebUrl(item.url))).slice(0, 10);
   if (!visibleAddressSuggestions.length) { closeAddressSuggestions(); return; }
-  const owner = mainWindow.getContentBounds();
-  const display = screen.getDisplayMatching(mainWindow.getBounds());
-  const width = Math.max(260, Math.min(Math.round(anchor.width), display.workArea.width));
-  const height = Math.min(430, visibleAddressSuggestions.length * 58 + 8, display.workArea.y + display.workArea.height - owner.y - anchor.bottom - 8);
-  const x = Math.max(display.workArea.x, Math.min(owner.x + anchor.left, display.workArea.x + display.workArea.width - width));
-  const y = Math.max(display.workArea.y, Math.min(owner.y + anchor.bottom + 4, display.workArea.y + display.workArea.height - height));
-  const payload = { items: visibleAddressSuggestions, selected, language: browserLanguage() };
+  addressSuggestionAnchor = anchor;
+  selectedAddressSuggestion = selected;
+  addressSuggestionContentHeight = 0;
+  const generation = ++addressSuggestionGeneration;
+  const payload = { items: visibleAddressSuggestions, selected, language: browserLanguage(), generation };
   if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed() && !addressSuggestionsWindow.webContents.isDestroyed()) {
-    addressSuggestionsWindow.setBounds({ x, y, width, height });
-    addressSuggestionsWindow.webContents.send('bagini:event:address-suggestions', payload);
-    addressSuggestionsWindow.showInactive();
+    if (!addressSuggestionsWindow.webContents.isLoading()) {
+      addressSuggestionsWindow.webContents.send('bagini:event:address-suggestions', payload);
+    }
     return;
   }
   const opened = new BrowserWindow({
-    x, y, width, height, parent: mainWindow, frame: false, transparent: false,
+    width: 1, height: 1, useContentSize: true, parent: mainWindow, frame: false, transparent: false,
     resizable: false, movable: false, show: false, skipTaskbar: true,
     backgroundColor: '#20232a', autoHideMenuBar: true,
     webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
@@ -1714,9 +1742,14 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
   opened.on('closed', () => {
     if (blurTimer) clearTimeout(blurTimer);
     blurTimer = null;
-    if (addressSuggestionsWindow === opened) addressSuggestionsWindow = null;
-    visibleAddressSuggestions = [];
-    emit('address-suggestions-closed', null);
+    if (addressSuggestionsWindow === opened) {
+      addressSuggestionsWindow = null;
+      visibleAddressSuggestions = [];
+      addressSuggestionAnchor = null;
+      addressSuggestionContentHeight = 0;
+      addressSuggestionGeneration++;
+      emit('address-suggestions-closed', null);
+    }
   });
   opened.on('blur', () => {
     if (blurTimer) clearTimeout(blurTimer);
@@ -1741,9 +1774,9 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
   opened.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   opened.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   void opened.loadFile(path.join(here, '../electron/suggestions.html')).then(() => {
-    if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) {
-      opened.webContents.send('bagini:event:address-suggestions', payload);
-      opened.showInactive();
+    if (!opened.isDestroyed() && !opened.webContents.isDestroyed() && addressSuggestionsWindow === opened && visibleAddressSuggestions.length) {
+      const latestPayload = { items: visibleAddressSuggestions, selected: selectedAddressSuggestion, language: browserLanguage(), generation: addressSuggestionGeneration };
+      opened.webContents.send('bagini:event:address-suggestions', latestPayload);
     }
   }).catch(() => { if (!opened.isDestroyed()) opened.close(); });
 }
@@ -1826,7 +1859,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel',
     ]),
     auxiliary: new Set(['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload']),
-    suggestions: new Set(['choose_address_suggestion', 'dismiss_address_suggestions']),
+    suggestions: new Set(['choose_address_suggestion', 'dismiss_address_suggestions', 'address_suggestions_measured']),
     launcher: new Set(['list_launcher_shortcuts', 'add_launcher_shortcut', 'remove_launcher_shortcut']),
   };
   if (!capabilities[senderKind].has(command)) throw new Error('Bu pencere bu uygulama komutuna yetkili değil.');
@@ -2081,6 +2114,19 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'show_address_suggestions': {
       if (event.sender !== mainWindow?.webContents) throw new Error('Adres önerileri yalnızca ana araç çubuğundan açılabilir.');
       showAddressSuggestions(args.items ?? [], args.anchor ?? { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 }, Number(args.selected ?? -1));
+      return;
+    }
+    case 'address_suggestions_measured': {
+      if (event.sender !== addressSuggestionsWindow?.webContents) throw new Error('Adres önerisi ölçümü yalnızca öneri penceresinden gelebilir.');
+      const generation = Number(args.generation);
+      const contentHeight = Number(args.height);
+      if (!Number.isSafeInteger(generation) || generation !== addressSuggestionGeneration ||
+          !Number.isFinite(contentHeight) || contentHeight <= 0 || contentHeight > 1000) return;
+      addressSuggestionContentHeight = contentHeight;
+      repositionAddressSuggestions();
+      if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed() && !addressSuggestionsWindow.webContents.isDestroyed()) {
+        addressSuggestionsWindow.showInactive();
+      }
       return;
     }
     case 'close_address_suggestions': {
@@ -2360,6 +2406,12 @@ function createMainWindow() {
     },
   });
   const openedMainWindow = mainWindow;
+  const repositionSuggestions = () => repositionAddressSuggestions();
+  screen.on('display-metrics-changed', repositionSuggestions);
+  openedMainWindow.on('move', repositionSuggestions);
+  openedMainWindow.on('restore', repositionSuggestions);
+  openedMainWindow.on('enter-full-screen', repositionSuggestions);
+  openedMainWindow.on('leave-full-screen', repositionSuggestions);
   openedMainWindow.webContents.on('context-menu', (_event, params) => {
     if (!params.isEditable) return;
     closeAddressSuggestions();
@@ -2382,16 +2434,19 @@ function createMainWindow() {
     if (!activeTabId) return;
     htmlFullscreenTabId = activeTabId;
     layoutTabs();
+    repositionAddressSuggestions();
   });
   openedMainWindow.on('leave-html-full-screen', () => {
     htmlFullscreenTabId = null;
     layoutTabs();
+    repositionAddressSuggestions();
   });
   openedMainWindow.on('resize', () => {
     if (openedMainWindow.isDestroyed()) return;
     closePasswordSuggestion();
     if (panelWindow && !panelWindow.isDestroyed()) panelWindow.close();
     layoutTabs();
+    repositionAddressSuggestions();
   });
   openedMainWindow.on('app-command', (_event, command) => {
     const contents = activeTabId ? tabs.get(activeTabId)?.view.webContents : undefined;
@@ -2417,6 +2472,7 @@ function createMainWindow() {
     });
   });
   openedMainWindow.on('closed', () => {
+    screen.removeListener('display-metrics-changed', repositionSuggestions);
     for (const owned of [historyWindow, panelWindow, addressSuggestionsWindow, certificateWindow, selectionWindow]) {
       if (owned && !owned.isDestroyed()) owned.close();
     }

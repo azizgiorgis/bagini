@@ -50,6 +50,14 @@
         button.addEventListener('click', () => window.bagini.invoke('choose_address_suggestion', { index }));
         list.append(button);
       });
+      const style = getComputedStyle(list);
+      const frameHeight = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth']
+        .reduce((total, property) => total + (parseFloat(style[property]) || 0), 0);
+      const rowsHeight = Array.from(list.children).reduce((total, row) => total + row.getBoundingClientRect().height, 0);
+      void window.bagini.invoke('address_suggestions_measured', {
+        generation: payload.generation,
+        height: Math.ceil(frameHeight + rowsHeight),
+      }).catch(() => undefined);
     }
     window.bagini.listen('address-suggestions', render);
     window.addEventListener('keydown', (event) => { if (event.key === 'Escape') void window.bagini.invoke('dismiss_address_suggestions'); });
