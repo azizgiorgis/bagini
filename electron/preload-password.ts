@@ -1,6 +1,10 @@
 import { ipcRenderer } from 'electron';
 import { detectForm } from './form-detect.js';
 
+// Value-free handshake so the local password panel can report whether this
+// isolated preload actually ran in a browser tab.
+ipcRenderer.send('bagini:password-preload-ready');
+
 // A deliberately narrow observer. No API is exposed to page JavaScript.
 // The only payload is sent to the main process after a form submit, where a
 // native confirmation and HTTPS/origin checks are required before saving.

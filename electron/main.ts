@@ -15,9 +15,68 @@ import { PasswordVault, VAULT_MIGRATION_REQUIRED, maskVaultUsername } from './va
 
 const here = __dirname;
 let formDetectBundle: string | null = null;
-function getFormDetectBundle(): string {
-  if (formDetectBundle === null) formDetectBundle = readFileSync(path.join(here, 'form-detect.browser.js'), 'utf8');
-  return formDetectBundle;
+type PasswordDiagnosticCode = 'detector-loaded' | 'detector-missing' | 'detector-unreadable' | 'preload-bound' | 'preload-missing' | 'preload-unreadable' | 'fill-request' | 'fill-result' | 'candidate-focus' | 'candidate-save';
+const passwordDiagnosticEvents: { time: string; event: PasswordDiagnosticCode; detail?: string }[] = [];
+let formDetectorStatus: 'not-checked' | 'loaded' | 'detector-missing' | 'detector-unreadable' = 'not-checked';
+let passwordPreloadStatus: 'not-checked' | 'bound' | 'preload-missing' | 'preload-unreadable' = 'not-checked';
+let detectorWarningShown = false;
+let preloadWarningShown = false;
+function recordPasswordDiagnostic(event: PasswordDiagnosticCode, detail?: string) {
+  passwordDiagnosticEvents.push({ time: new Date().toISOString(), event, ...(detail ? { detail } : {}) });
+  if (passwordDiagnosticEvents.length > 20) passwordDiagnosticEvents.shift();
+}
+function getFormDetectBundle(): string | null {
+  if (formDetectBundle !== null) return formDetectBundle;
+  try {
+    formDetectBundle = readFileSync(path.join(here, 'form-detect.browser.js'), 'utf8');
+    if (!formDetectBundle.trim()) throw Object.assign(new Error(), { code: 'EMPTY' });
+    formDetectorStatus = 'loaded';
+    recordPasswordDiagnostic('detector-loaded');
+    return formDetectBundle;
+  } catch (error) {
+    formDetectBundle = null;
+    const code = (error as NodeJS.ErrnoException)?.code;
+    formDetectorStatus = code === 'ENOENT' ? 'detector-missing' : 'detector-unreadable';
+    recordPasswordDiagnostic(formDetectorStatus, code === 'ENOENT' ? 'ENOENT' : code === 'EACCES' ? 'EACCES' : 'READ_ERROR');
+    if (!detectorWarningShown) {
+      detectorWarningShown = true;
+      setTimeout(() => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        void dialog.showMessageBox(mainWindow, {
+          type: 'warning', title: 'Parola algılayıcısı yüklenemedi',
+          message: formDetectorStatus === 'detector-missing'
+            ? 'Parola formu algılayıcısı uygulama paketinde bulunamadı. Parola önerileri ve kayıt teklifi bu oturumda kullanılamaz.'
+            : 'Parola formu algılayıcısı okunamadı. Uygulama dosyalarının erişilebilir olduğunu kontrol edin.',
+          buttons: ['Tamam'], noLink: true,
+        });
+      }, 0);
+    }
+    return null;
+  }
+}
+function auditPasswordPreloadAsset() {
+  try {
+    const source = readFileSync(path.join(here, 'preload-password.cjs'), 'utf8');
+    if (!source.trim()) throw Object.assign(new Error(), { code: 'EMPTY' });
+    if (passwordPreloadStatus !== 'bound') passwordPreloadStatus = 'not-checked';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    passwordPreloadStatus = code === 'ENOENT' ? 'preload-missing' : 'preload-unreadable';
+    recordPasswordDiagnostic(passwordPreloadStatus, code === 'ENOENT' ? 'ENOENT' : code === 'EACCES' ? 'EACCES' : 'READ_ERROR');
+    if (!preloadWarningShown) {
+      preloadWarningShown = true;
+      setTimeout(() => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        void dialog.showMessageBox(mainWindow, {
+          type: 'warning', title: 'Parola bağlantısı yüklenemedi',
+          message: passwordPreloadStatus === 'preload-missing'
+            ? 'Parola bağlantı dosyası uygulama paketinde bulunamadı. Parola önerileri ve kayıt teklifi bu oturumda kullanılamaz.'
+            : 'Parola bağlantı dosyası okunamadı. Uygulama dosyalarının erişilebilir olduğunu kontrol edin.',
+          buttons: ['Tamam'], noLink: true,
+        });
+      }, 0);
+    }
+  }
 }
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
@@ -29,6 +88,7 @@ const TOOLBAR_HEIGHT = 86;
 const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
 const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
+const passwordPreloadReadyContents = new Set<number>();
 type CertificateWarning = { tabId: string; url: string; error: string; host: string; fingerprint: string; previousUrl: string | null; kind: 'certificate' | 'connection' };
 type CertificateApproval = { fingerprint: string };
 const certificateWarnings = new Map<string, CertificateWarning>();
@@ -62,6 +122,28 @@ let database: LocalDatabase;
 const secretStorage = new ElectronSecretStorage();
 let vault: PasswordVault;
 let passwordStorageWarningShown = false;
+function passwordRuntimeDiagnostics() {
+  if (formDetectorStatus === 'not-checked') getFormDetectBundle();
+  let encryptionAvailable = false;
+  let backend = 'unknown';
+  try {
+    encryptionAvailable = safeStorage.isEncryptionAvailable();
+    backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'not_used';
+  } catch { /* report status only */ }
+  const hasWebTab = [...tabs.values()].some(({ info }) => !!isWebUrl(info.url));
+  const preloadBound = [...tabs.values()].some(({ info, view }) => !!isWebUrl(info.url) &&
+    !view.webContents.isDestroyed() && passwordPreloadReadyContents.has(view.webContents.id));
+  return {
+    platform: process.platform,
+    version: packageInfo.version ?? app.getVersion(),
+    safeStorage: { encryptionAvailable, backend, available: secretStorage.isAvailable() },
+    detectorLoaded: formDetectorStatus === 'loaded',
+    detectorStatus: formDetectorStatus,
+    preloadBound,
+    preloadStatus: passwordPreloadStatus === 'not-checked' && hasWebTab ? 'waiting-for-preload' : passwordPreloadStatus,
+    events: passwordDiagnosticEvents.slice(-20),
+  };
+}
 let mainWindow: BrowserWindow | null = null;
 let historyWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
@@ -949,6 +1031,9 @@ async function showPasswordSuggestions(event: Electron.IpcMainEvent, request: un
 
 async function fillPasswordIntoActiveTab(passwordId: number, allowRelatedDomain = false): Promise<PasswordFillResult> {
   const failure = (reason: string): PasswordFillResult => ({ usernameFilled: false, passwordFilled: false, reason });
+  recordPasswordDiagnostic('fill-request');
+  const detectorBundle = getFormDetectBundle();
+  if (!detectorBundle) return failure(formDetectorStatus);
   const tab = activeTabId ? tabs.get(activeTabId) : null;
   if (!tab || !Number.isSafeInteger(passwordId) || passwordId <= 0 || !secretStorage.isAvailable()) return failure('form-not-found');
   const contents = tab.view.webContents;
@@ -969,7 +1054,7 @@ async function fillPasswordIntoActiveTab(passwordId: number, allowRelatedDomain 
   const executeInFrame = async (frame: Electron.WebFrameMain, waitMs: number, coordinationKey: string) => {
     if (contents.isDestroyed() || frame.isDestroyed() || frame.detached || tabs.get(tab.info.id) !== tab || activeTabId !== tab.info.id) return null;
     try {
-      const rawResult = await frame.executeJavaScript(`${getFormDetectBundle()}\n${buildPasswordFillScript(username, password, waitMs, coordinationKey)}`, true) as (PasswordFillResult & { diagnostics?: Record<string, unknown> }) | null;
+      const rawResult = await frame.executeJavaScript(`${detectorBundle}\n${buildPasswordFillScript(username, password, waitMs, coordinationKey)}`, true) as (PasswordFillResult & { diagnostics?: Record<string, unknown> }) | null;
       if (!rawResult) return null;
       if (process.env.DEBUG_PW_SUGGEST === '1' && rawResult.diagnostics) {
         const diagnostics = rawResult.diagnostics;
@@ -997,8 +1082,9 @@ async function fillPasswordIntoActiveTab(passwordId: number, allowRelatedDomain 
         }));
       }
       const { diagnostics: _diagnostics, ...result } = rawResult;
+      recordPasswordDiagnostic('fill-result', result.usernameFilled && result.passwordFilled ? 'both' : result.usernameFilled ? 'username-only' : result.passwordFilled ? 'password-only' : 'no-fields');
       return result;
-    } catch { return null; }
+    } catch { recordPasswordDiagnostic('fill-result', 'execution-error'); return null; }
   };
   const noFormResult: PasswordFillResult = failure('form-not-found');
   for (const frame of frames) {
@@ -1356,6 +1442,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   tabs.set(id, { info, view });
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
+  contents.once('destroyed', () => passwordPreloadReadyContents.delete(contents.id));
 
   contents.on('did-start-navigation', (_event, _navigationUrl, _isInPlace, isMainFrame) => {
     if (isMainFrame) closePasswordSuggestion(id);
@@ -1842,7 +1929,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'list_bookmark_folders',
       'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download',
       'move_bookmark', 'update_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
-      'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_passwords', 'import_password_file', 'reveal_password', 'fill_password', 'set_password_never_suggest',
+      'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_passwords', 'get_password_diagnostics', 'import_password_file', 'reveal_password', 'fill_password', 'set_password_never_suggest',
       'delete_password', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_session',
     ]),
     history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
@@ -1850,7 +1937,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     panel: new Set([
       'get_settings', 'update_settings', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks',
       'list_bookmark_folders', 'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark', 'update_bookmark',
-      'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'export_bookmarks', 'select_import_file', 'list_passwords',
+      'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'export_bookmarks', 'select_import_file', 'list_passwords', 'get_password_diagnostics',
       'import_password_file', 'reveal_password', 'fill_password', 'set_password_never_suggest', 'delete_password', 'list_downloads', 'open_download', 'reveal_download',
       'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
       'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
@@ -2299,6 +2386,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (!secretStorage.isAvailable()) { await showPasswordStorageWarning(); throw new Error('İşletim sistemi güvenli parola deposu kullanılamıyor.'); }
       return vault.list();
     }
+    case 'get_password_diagnostics': return passwordRuntimeDiagnostics();
     case 'import_password_file': {
       if (recordingPaused) throw new Error('Kayıt duraklatılmışken yeni parola eklenemez.');
       if (!secretStorage.isAvailable()) { await showPasswordStorageWarning(); throw new Error('İşletim sistemi güvenli parola deposu kullanılamıyor.'); }
@@ -2515,14 +2603,23 @@ app.whenReady().then(async () => {
     return invokeCommand(event, request.command, args);
   });
   ipcMain.on('bagini:credential-candidate', (event, candidate: unknown) => {
+    recordPasswordDiagnostic('candidate-save');
     void offerPasswordSave(event, candidate).catch(() => {
       // Candidate values are sensitive and must never reach console or crash logs.
     });
   });
   ipcMain.on('bagini:credential-focus', (event, request: unknown) => {
+    recordPasswordDiagnostic('candidate-focus');
     void showPasswordSuggestions(event, request).catch(() => {
       // Credential suggestion errors never include or log credential values.
     });
+  });
+  ipcMain.on('bagini:password-preload-ready', (event) => {
+    const tab = [...tabs.values()].find(({ view }) => view.webContents === event.sender);
+    if (!tab || event.sender.isDestroyed()) return;
+    passwordPreloadReadyContents.add(event.sender.id);
+    passwordPreloadStatus = 'bound';
+    recordPasswordDiagnostic('preload-bound');
   });
   browserSession = session.fromPartition(sharedSessionPartition);
   // Keep site permissions denied by default, but allow a user-initiated HTML
@@ -2573,6 +2670,10 @@ app.whenReady().then(async () => {
     updateProgress(true);
   });
   createMainWindow();
+  // Audit the two runtime assets once the app is ready. They are packaged by
+  // the dist-electron/** electron-builder rule and read from the app directory.
+  getFormDetectBundle();
+  auditPasswordPreloadAsset();
   if (!secretStorage.isAvailable()) await showPasswordStorageWarning();
   restoreStartupTabs();
   if (database.settings().checkUpdatesOnStartup) setTimeout(() => {

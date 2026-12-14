@@ -6,3 +6,4 @@
 
 /* Readable settings, password and download panel typography */
 .head h1,.item-main strong,.setting strong,.password strong{font-size:var(--fs-md);font-weight:500}.head p,.item-main small,.setting small,.foot,.download-progress-label,.download-final-state,.notice,.password small,.empty{color:var(--text-secondary);font-size:var(--fs-xs)}.chip,.button,.item select,.setting select,.search,.toolbar input{font-size:var(--fs-md)}.item{min-height:44px}.search{height:40px}.toolbar input[type=text]{height:40px}
+.diagnostic-output{max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px;border:1px solid #393d46;border-radius:8px;background:#15171c;color:#d9dce2;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}

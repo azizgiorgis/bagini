@@ -141,6 +141,8 @@ function displayTitle(tab: Tab) {
 }
 
 function passwordFillNotice(result: PasswordFillResult, language: Settings['language']): string {
+  if (result.reason === 'detector-missing') return language === 'tr' ? 'Parola kasası kapalı: parola algılayıcısı uygulama paketinde bulunamadı.' : 'Password manager is off: the form detector is missing from the app package.';
+  if (result.reason === 'detector-unreadable') return language === 'tr' ? 'Parola kasası kapalı: parola algılayıcısı okunamadı.' : 'Password manager is off: the form detector could not be read.';
   if (result.usernameFilled && result.passwordFilled) return language === 'tr' ? 'Kullanıcı adı ve parola dolduruldu.' : 'Username and password filled.';
   if (result.passwordFilled) return language === 'tr' ? 'Yalnızca parola dolduruldu (kullanıcı adı alanı bulunamadı).' : 'Password only (username field not found).';
   if (result.usernameFilled) return language === 'tr' ? 'Yalnızca kullanıcı adı dolduruldu.' : 'Username only.';
