@@ -167,6 +167,7 @@ function externalUrlFromArgs(args: string[]): string | null {
 }
 
 const pendingExternalUrls: string[] = [];
+let pendingNewWindowRequests = 0;
 const initialExternalUrl = externalUrlFromArgs(process.argv);
 if (initialExternalUrl) pendingExternalUrls.push(initialExternalUrl);
 
@@ -190,6 +191,11 @@ function openPendingExternalUrls() {
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 app.on('second-instance', (_event, argv) => {
+  if (argv.includes('--new-window')) {
+    if (!database || !mainWindow) pendingNewWindowRequests++;
+    else createAuxiliaryWindow('bagini://newtab')?.focus();
+    return;
+  }
   const target = externalUrlFromArgs(argv);
   if (target) openExternalUrl(target);
 });
@@ -1185,12 +1191,15 @@ function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
 }
 
 function createAuxiliaryWindow(value: string): BrowserWindow | null {
-  const url = isWebUrl(value);
-  if (!url) return null;
+  const isLauncher = value === 'bagini://newtab';
+  const url = isLauncher ? null : isWebUrl(value);
+  if (!url && !isLauncher) return null;
+  const initialUrl = url?.toString() ?? 'bagini://newtab';
+  const initialTitle = url?.hostname ?? 'Yeni sekme';
   const child = new BrowserWindow({
     width: 1100,
     height: 760,
-    title: `${url.hostname} — Bagin`,
+    title: `${initialTitle} — Bagin`,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
@@ -1201,10 +1210,10 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
     },
   });
   const view = new WebContentsView({ webPreferences: {
-    session: getBrowserSession(), nodeIntegration: false, contextIsolation: true,
+    session: getBrowserSession(), preload: path.join(here, 'preload-login.cjs'), nodeIntegration: false, contextIsolation: true,
     sandbox: true, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false,
   } });
-  const record: AuxiliaryBrowser = { window: child, view, url: url.toString(), title: url.hostname };
+  const record: AuxiliaryBrowser = { window: child, view, url: initialUrl, title: initialTitle };
   auxiliaryBrowsers.set(child.id, record);
   child.contentView.addChildView(view);
   const layout = () => {
@@ -1214,8 +1223,11 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
   };
   const sendState = () => {
     if (child.isDestroyed() || child.webContents.isDestroyed() || view.webContents.isDestroyed()) return;
-    record.url = view.webContents.getURL() || record.url;
-    record.title = view.webContents.getTitle() || url.hostname;
+    const actualUrl = view.webContents.getURL();
+    const actualPath = (() => { try { return path.resolve(fileURLToPath(actualUrl)); } catch { return ''; } })();
+    const launcherPath = path.resolve(here, '../electron/newtab.html');
+    record.url = isLauncher && actualPath === launcherPath ? 'bagini://newtab' : actualUrl || record.url;
+    record.title = view.webContents.getTitle() || initialTitle;
     child.setTitle(`${record.title} — Bagin`);
     child.webContents.send('bagini:event:aux-state', { url: record.url, title: record.title, canGoBack: view.webContents.canGoBack(), canGoForward: view.webContents.canGoForward() });
   };
@@ -1237,7 +1249,7 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
   child.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   view.webContents.setWindowOpenHandler((details) => {
     const target = details.url;
-    let openerHost = url.hostname;
+    let openerHost = url?.hostname ?? '';
     try { openerHost = new URL(view.webContents.getURL()).hostname; } catch { /* retain initial host */ }
     const popupOptions = details.disposition === 'new-window'
       ? authPopupWindowOptions(details.features ?? '', child)
@@ -1253,13 +1265,15 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
     return { action: 'deny' };
   });
   view.webContents.on('did-create-window', (popup) => guardAuthPopup(popup, view.webContents));
-  view.webContents.on('will-navigate', (event, target) => { if (!isWebUrl(target)) event.preventDefault(); });
-  view.webContents.on('will-redirect', (event, target) => { if (!isWebUrl(target)) event.preventDefault(); });
+  view.webContents.on('will-navigate', (event, target) => { if (!isWebUrl(target) && !(isLauncher && isTrustedAppUiUrl(target))) event.preventDefault(); });
+  view.webContents.on('will-redirect', (event, target) => { if (!isWebUrl(target) && !(isLauncher && isTrustedAppUiUrl(target))) event.preventDefault(); });
   view.webContents.on('did-navigate', sendState);
   view.webContents.on('did-navigate-in-page', sendState);
   view.webContents.on('page-title-updated', onTitleUpdated);
   void child.loadFile(path.join(here, '../electron/auxiliary.html')).then(() => {
-    if (!child.isDestroyed() && !view.webContents.isDestroyed()) void view.webContents.loadURL(url.toString());
+    if (child.isDestroyed() || view.webContents.isDestroyed()) return;
+    if (isLauncher) void view.webContents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage(), theme: database.settings().theme } });
+    else if (url) void view.webContents.loadURL(url.toString());
   }).catch(() => { if (!child.isDestroyed()) child.close(); });
   return child;
 }
@@ -1928,7 +1942,8 @@ async function showCertificateWindow(value: string) {
 
 function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const loginPrompt = loginPromptWindow?.webContents === event.sender;
-  const launcherTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://newtab' && tab.view.webContents === event.sender);
+  const launcherTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://newtab' && tab.view.webContents === event.sender)
+    ?? [...auxiliaryBrowsers.values()].find((browser) => browser.url === 'bagini://newtab' && browser.view.webContents === event.sender);
   const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => browser.window.webContents === event.sender);
   const suggestions = addressSuggestionsWindow?.webContents === event.sender;
   const senderKind = event.sender === mainWindow?.webContents ? 'main'
@@ -1975,6 +1990,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     panel: new Set([
       'get_settings', 'update_settings', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks',
       'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'open_certificate_info',
+      'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked',
       'list_bookmark_folders', 'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark', 'update_bookmark',
       'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'export_bookmarks', 'select_import_file', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'list_downloads', 'open_download', 'reveal_download',
       'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
@@ -2188,7 +2204,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'open_new_window': {
       const input = String(args.input ?? 'bagini://newtab');
-      return createAuxiliaryWindow(resolveInput(input === 'bagini://newtab' ? '' : input))?.id ?? null;
+      return createAuxiliaryWindow(input === 'bagini://newtab' ? input : resolveInput(input))?.id ?? null;
     }
     case 'open_default_browser_settings': return setDefaultBrowser();
     case 'is_default_browser': return isDefaultBrowser();
@@ -2199,7 +2215,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'aux_state': {
       const browser = [...auxiliaryBrowsers.values()].find((item) => item.window.webContents === event.sender);
       if (!browser) return null;
-      return { url: browser.view.webContents.getURL() || browser.url, title: browser.view.webContents.getTitle() || browser.title, canGoBack: browser.view.webContents.canGoBack(), canGoForward: browser.view.webContents.canGoForward() };
+      return { url: browser.url, title: browser.view.webContents.getTitle() || browser.title, canGoBack: browser.view.webContents.canGoBack(), canGoForward: browser.view.webContents.canGoForward() };
     }
     case 'aux_navigate': {
       const browser = [...auxiliaryBrowsers.values()].find((item) => item.window.webContents === event.sender);
@@ -2350,6 +2366,9 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'get_settings': return appSettings();
     case 'update_settings': {
       const updated = database.updateSettings(args);
+      if (args.theme === 'dark' || args.theme === 'light' || args.theme === 'system') {
+        nativeTheme.themeSource = args.theme;
+      }
       adBlockEnabled = updated.adBlockEnabled;
       const settings = { ...updated, recordingPaused };
       emit('settings-changed', settings);
@@ -2659,9 +2678,11 @@ function createMainWindow() {
 }
 
 app.whenReady().then(async () => {
-  nativeTheme.on('updated', syncAddressSuggestionsTheme);
   cleanupLegacyCaptureFiles();
   database = new LocalDatabase(app.getPath('userData'));
+  const savedTheme = database.settings().theme;
+  nativeTheme.themeSource = savedTheme === 'dark' || savedTheme === 'light' ? savedTheme : 'system';
+  nativeTheme.on('updated', syncAddressSuggestionsTheme);
   thirdPartyCookiesBlockedEnabled = database.thirdPartyCookiesBlocked();
   vault = new LoginVault(database, secretStorage);
   if (process.env.DEBUG_PW === '1') {
@@ -2841,6 +2862,10 @@ app.whenReady().then(async () => {
     const guard = setTimeout(() => { if (!loginE2eFinished) { loginE2eFinished = true; clearTimeout(timeout); console.info(`LOGIN_TEST_RESULT submit=not-observed started=${loginE2eSubmitted} finished=${loginE2eFormSubmitted}`); app.exit(1); } }, 8000);
     void guard;
   } else restoreStartupTabs();
+  while (pendingNewWindowRequests > 0) {
+    pendingNewWindowRequests--;
+    createAuxiliaryWindow('bagini://newtab')?.focus();
+  }
   if (database.settings().checkUpdatesOnStartup) setTimeout(() => {
     if (app.isPackaged) void autoUpdater.checkForUpdates().catch((error) => emit('update-status', { state: 'error', message: String(error) }));
   }, 4500);

@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.35",
+  "version": "0.1.36",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -94,6 +94,19 @@
         "deb"
       ],
       "category": "Network;WebBrowser;",
+      "desktop": {
+        "entry": {
+          "Actions": "NewWindow;"
+        },
+        "desktopActions": {
+          "NewWindow": {
+            "Name": "Yeni pencere",
+            "Name[en_GB]": "New Window",
+            "Exec": "bagin --new-window",
+            "Icon": "window-new"
+          }
+        }
+      },
       "mimeTypes": [
         "x-scheme-handler/http",
         "x-scheme-handler/https",

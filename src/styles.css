@@ -54,6 +54,7 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .tab:hover { background: #22252d; color: #e8e9ed; }
 .tab-active { background: #252831; border-color: #343741; color: #f0f1f4; }
 .tab-select { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; height: 27px; padding: 0 2px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.tab-select:focus-visible { outline: none; box-shadow: none; }
 .tab-favicon, .tab-favicon-placeholder { display: grid; place-items: center; width: 17px; height: 17px; flex: 0 0 17px; border-radius: 3px; object-fit: contain; }
 .tab-favicon-placeholder { color: #8b909a; }
 .tab-favicon-placeholder svg { width: 14px; height: 14px; }
@@ -426,7 +427,7 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .tab-close svg { width: 16px; height: 16px; }
 .new-tab { width: var(--hit); flex-basis: var(--hit); }
 .icon-button:disabled { opacity: .4; color: #fff; }
-.icon-button:focus-visible, .window-button:focus-visible, .tab button:focus-visible,
+.icon-button:focus-visible, .window-button:focus-visible, .tab-close:focus-visible,
 .address-security:focus-visible, .address-clear:focus-visible { outline: 2px solid #8bd8ff; outline-offset: 2px; }
 
 /* Menus and popovers */
@@ -498,6 +499,8 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .window-button { color: #4c5564; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button:hover,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .window-button:hover { background: #e0e5ed; color: #171b22; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .tab-close:hover { background: #d9dee7; color: #20232a; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .close-window:hover { background: #c94b55; color: #fff; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-security:not(.address-insecure):hover { background: #e0e5ed; color: #171b22; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button.button-selected { background: #e1e7ef; color: #263243; border: 1px solid #c7d0dc; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-form,
