@@ -29,10 +29,6 @@ const TOOLBAR_HEIGHT = 86;
 const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
 const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
-const loadingTabs = new Set<string>();
-const loadingStartedAt = new Map<string, number>();
-const loadingEndTimers = new Map<string, NodeJS.Timeout>();
-const MIN_REFRESH_SPIN_MS = 650;
 type CertificateWarning = { tabId: string; url: string; error: string; host: string; fingerprint: string; previousUrl: string | null; kind: 'certificate' | 'connection' };
 type CertificateApproval = { fingerprint: string };
 const certificateWarnings = new Map<string, CertificateWarning>();
@@ -554,7 +550,6 @@ function tabSnapshot() {
     tabs: [...tabs.values()].map(({ info, view }) => ({
       ...info,
       zoom: view.webContents.isDestroyed() ? 100 : Math.round(view.webContents.getZoomFactor() * 100),
-      loading: loadingTabs.has(info.id),
     })),
     activeId: activeTabId,
     securityWarning: warning ? {
@@ -564,37 +559,6 @@ function tabSnapshot() {
       kind: warning.kind,
     } : null,
   };
-}
-
-function startTabLoading(id: string) {
-  const pendingEnd = loadingEndTimers.get(id);
-  if (pendingEnd) clearTimeout(pendingEnd);
-  loadingEndTimers.delete(id);
-  loadingStartedAt.set(id, Date.now());
-  loadingTabs.add(id);
-  emitTabs();
-}
-
-function finishTabLoading(id: string) {
-  const startedAt = loadingStartedAt.get(id);
-  if (!loadingTabs.has(id) || startedAt === undefined || loadingEndTimers.has(id)) return;
-  const finish = () => {
-    if (loadingStartedAt.get(id) !== startedAt) return;
-    loadingEndTimers.delete(id);
-    loadingStartedAt.delete(id);
-    if (loadingTabs.delete(id)) emitTabs();
-  };
-  const remaining = MIN_REFRESH_SPIN_MS - (Date.now() - startedAt);
-  if (remaining <= 0) finish();
-  else loadingEndTimers.set(id, setTimeout(finish, remaining));
-}
-
-function clearTabLoading(id: string) {
-  const pendingEnd = loadingEndTimers.get(id);
-  if (pendingEnd) clearTimeout(pendingEnd);
-  loadingEndTimers.delete(id);
-  loadingStartedAt.delete(id);
-  loadingTabs.delete(id);
 }
 
 function browserLanguage(): 'tr' | 'en' {
@@ -1258,12 +1222,6 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   // Chromium's default mode shares zoom by origin, so the Settings control
   // and Ctrl/Cmd + wheel remain consistent across tabs on the same site.
   contents.setZoomMode('default');
-  contents.on('did-start-loading', () => {
-    startTabLoading(id);
-  });
-  contents.on('did-stop-loading', () => {
-    finishTabLoading(id);
-  });
   {
     contents.on('preload-error', (_event, _preloadPath, error) => {
       writeCrashDiagnostic('Preload', 'preload-error', error instanceof Error ? error.name : 'Error');
@@ -1435,7 +1393,6 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     emitTabs();
   });
   contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
-    if (isMainFrame && code !== -3) finishTabLoading(id);
     if (code <= -100 && code > -300) writeCrashDiagnostic('Network', isMainFrame ? 'did-fail-load-main-frame' : 'did-fail-load-subresource', code);
     if (!isMainFrame || code === -3 || certificateWarnings.has(id)) return;
     // Keep network diagnostics inside Electron and show a local,
@@ -1476,7 +1433,6 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     const existing = tabs.get(id);
     if (!existing || existing.view.webContents !== contents) return;
     tabs.delete(id);
-    clearTabLoading(id);
     historyVisitByTab.delete(id);
     certificateWarnings.delete(id);
     certificateApprovals.delete(id);
@@ -1546,7 +1502,6 @@ function closeTab(id: string) {
     htmlFullscreenTabId = null;
   }
   tabs.delete(id);
-  clearTabLoading(id);
   historyVisitByTab.delete(id);
   if (wasActive && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && !item.view.webContents.isDestroyed()) {
     mainWindow.contentView.removeChildView(item.view);
