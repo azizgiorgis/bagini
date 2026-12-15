@@ -11,6 +11,7 @@ export type Settings = {
   restoreLastTabs: boolean;
   setupComplete: boolean;
   language: 'tr' | 'en';
+  theme: 'dark' | 'light' | 'system';
 };
 export type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 export type Bookmark = { id: number; title: string; url: string; folder: string | null; folderId: number | null; sortOrder: number; createdAt: string };
@@ -107,6 +108,7 @@ export class LocalDatabase {
     setDefault.run('clear_data_on_close', 'true');
     setDefault.run('ad_block_enabled', 'true');
     setDefault.run('language', 'tr');
+    setDefault.run('theme', 'system');
     setDefault.run('check_updates_on_startup', 'false');
     setDefault.run('restore_last_tabs', 'false');
     setDefault.run('setup_complete', String(hadPreviousSettings));
@@ -133,17 +135,19 @@ export class LocalDatabase {
       restoreLastTabs: values.get('restore_last_tabs') === 'true',
       setupComplete: values.get('setup_complete') === 'true',
       language,
+      theme: values.get('theme') === 'dark' || values.get('theme') === 'light' ? values.get('theme') as 'dark' | 'light' : 'system',
     };
   }
 
   updateSettings(values: Partial<Settings>): Settings {
-    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language']);
+    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language', 'theme']);
     if (Object.keys(values).some((key) => !known.has(key))) throw new Error('Bilinmeyen ayar alanı.');
     if (values.searchEngine !== undefined && (typeof values.searchEngine !== 'string' || !this.searchEngines().some((engine) => engine.id === values.searchEngine))) throw new Error('Arama motoru seçimi geçersiz.');
     for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete'] as const) {
       if (values[key] !== undefined && typeof values[key] !== 'boolean') throw new Error(`${key} ayarı boolean olmalı.`);
     }
     if (values.language !== undefined && values.language !== 'tr' && values.language !== 'en') throw new Error('Dil seçimi geçersiz.');
+    if (values.theme !== undefined && !['dark', 'light', 'system'].includes(values.theme)) throw new Error('Tema seçimi geçersiz.');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     if (values.searchEngine) set.run('search_engine', values.searchEngine);
     if (values.clearDataOnClose !== undefined) set.run('clear_data_on_close', String(values.clearDataOnClose));
@@ -152,6 +156,7 @@ export class LocalDatabase {
     if (values.restoreLastTabs !== undefined) set.run('restore_last_tabs', String(values.restoreLastTabs));
     if (values.setupComplete !== undefined) set.run('setup_complete', String(values.setupComplete));
     if (values.language) set.run('language', values.language);
+    if (values.theme) set.run('theme', values.theme);
     return this.settings();
   }
 
@@ -203,7 +208,7 @@ export class LocalDatabase {
   clearSavedTabs() { this.db.exec('DELETE FROM saved_tabs'); }
 
   launcherShortcuts(): LauncherShortcut[] {
-    return this.db.prepare('SELECT id,title,url FROM launcher_shortcuts ORDER BY id LIMIT 10').all() as LauncherShortcut[];
+    return this.db.prepare('SELECT id,title,url FROM launcher_shortcuts ORDER BY id LIMIT 12').all() as LauncherShortcut[];
   }
 
   addLauncherShortcut(title: string, address: string): LauncherShortcut[] {
@@ -211,7 +216,7 @@ export class LocalDatabase {
     if (!cleanedTitle || cleanedTitle.length > 60 || address.length > 2048) throw new Error('Kısayol başlığı veya adresi geçersiz.');
     const parsed = isSafeWebAddress(address);
     if (!parsed) throw new Error('Kısayol yalnızca HTTP veya HTTPS adresi olabilir.');
-    if (this.launcherShortcuts().length >= 10) throw new Error('En fazla 10 kısayol eklenebilir.');
+    if (this.launcherShortcuts().length >= 12) throw new Error('En fazla 12 kısayol eklenebilir.');
     this.db.prepare('INSERT INTO launcher_shortcuts(title,url) VALUES (?,?)').run(cleanedTitle, parsed.toString());
     return this.launcherShortcuts();
   }
@@ -495,7 +500,7 @@ export class LocalDatabase {
   clearAll() {
     this.db.exec('DELETE FROM bookmarks; DELETE FROM bookmark_folders; DELETE FROM history; DELETE FROM downloads; DELETE FROM login_credentials; DELETE FROM saved_tabs; DELETE FROM launcher_shortcuts; DELETE FROM search_engines WHERE built_in=0; DELETE FROM settings;');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
-    set.run('search_engine', 'duckduckgo'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('check_updates_on_startup', 'false'); set.run('restore_last_tabs', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
+    set.run('search_engine', 'duckduckgo'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('theme', 'system'); set.run('check_updates_on_startup', 'false'); set.run('restore_last_tabs', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
     for (const engine of defaultEngines) this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)').run(engine.id, engine.name, engine.template);
     const addShortcut = this.db.prepare('INSERT INTO launcher_shortcuts(title,url) VALUES (?,?)');
     for (const shortcut of defaultShortcuts) addShortcut.run(shortcut.title, shortcut.url);

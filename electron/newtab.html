@@ -54,6 +54,16 @@
     .dialog-actions .save { border-color: transparent; color: #082324; background: #7bd7d1; font-weight: 700; }
     .status { min-height: 20px; margin-top: 12px; color: #ffb8b8; font-size: 13px; }
     .credit { position: fixed; z-index: 4; right: 16px; bottom: 12px; padding: 7px 10px; border: 1px solid #ffffff45; border-radius: 8px; color: #fff; background: #101820d9; font-size: 12px; text-shadow: 0 1px 3px #000; backdrop-filter: blur(8px); }
+    :is(html[data-theme="light"],html[data-color-mode="light"]) body { color: #202833; }
+    :is(html[data-theme="light"],html[data-color-mode="light"]) .launcher { color: #202833; background: #ffffffd9; border-color: #ffffffb0; box-shadow: 0 24px 80px #19253826; }
+    :is(html[data-theme="light"],html[data-color-mode="light"]) .launcher-heading p { color: #465365; }
+    :is(html[data-theme="light"],html[data-color-mode="light"]) .shortcut-link, :is(html[data-theme="light"],html[data-color-mode="light"]) .add-shortcut { color: #202833; background: #ffffffb8; border-color: #27354630; }
+    :is(html[data-theme="light"],html[data-color-mode="light"]) .shortcut-link:hover, :is(html[data-theme="light"],html[data-color-mode="light"]) .add-shortcut:hover { background: #fff; }
+    :is(html[data-theme="light"],html[data-color-mode="light"]) .site-url { color: #4e5b6d; }
+    :is(html[data-theme="light"],html[data-color-mode="light"]) .field { color: #26313e; }
+    :is(html[data-theme="light"],html[data-color-mode="light"]) dialog { color: #202833; background: #fff; border-color: #d4dbe4; }
+    :is(html[data-theme="light"],html[data-color-mode="light"]) .field input { color: #202833; background: #f7f8fa; border-color: #cbd2dd; }
+    :is(html[data-theme="light"],html[data-color-mode="light"]) .dialog-actions button { color: #26313e; background: #f0f3f7; border-color: #cbd2dd; }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; } }
     @media (max-width: 520px) { .launcher { width: calc(100% - 24px); margin: 24px auto 48px; padding: 20px; border-radius: 17px; } .launcher-header { gap: 10px; margin-bottom: 22px; } .scenery-toggle { gap: 5px; padding: 0 9px; } .scenery-toggle span { font-size: 13px; } .shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .shortcut-link, .add-shortcut { min-height: 78px; gap: 9px; padding: 11px; } .favicon, .favicon-fallback { width: 30px; height: 30px; flex-basis: 30px; } .scenic-controls { bottom: 18px; } .credit { right: 10px; bottom: 10px; max-width: calc(100vw - 20px); } }
   </style>

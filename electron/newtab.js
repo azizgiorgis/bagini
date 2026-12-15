@@ -20,6 +20,11 @@
   let wallpaperState = null;
   let scenicMode = false;
   const language = new URLSearchParams(location.search).get('language') === 'en' ? 'en' : 'tr';
+  const setTheme = (theme) => { document.documentElement.dataset.theme = theme; const resolved = theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme; document.documentElement.dataset.colorMode = resolved; document.documentElement.style.colorScheme = resolved; };
+  const initialTheme = new URLSearchParams(location.search).get('theme');
+  setTheme(['dark', 'light', 'system'].includes(initialTheme) ? initialTheme : 'system');
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (document.documentElement.dataset.theme === 'system') setTheme('system'); });
+  api.onSettingsChanged?.((settings) => setTheme(settings.theme));
   const copy = language === 'tr'
     ? { subtitle: 'Sık kullandığınız siteler', cards: 'Site kısayolları', add: 'Kart ekle', dialog: 'Kart ekle', title: 'Başlık', cancel: 'Vazgeç', submit: 'Ekle', remove: 'kartını kaldır', loadError: 'Kısayollar yüklenemedi', viewScenery: 'Manzarayı gör', returnSites: 'Sitelere dön', nextWallpaper: 'Sonraki fotoğraf' }
     : { subtitle: 'Your frequently visited sites', cards: 'Site shortcuts', add: 'Add shortcut', dialog: 'Add shortcut', title: 'Title', cancel: 'Cancel', submit: 'Add', remove: 'shortcut', loadError: 'Could not load shortcuts', viewScenery: 'View scenery', returnSites: 'Back to sites', nextWallpaper: 'Next photo' };
@@ -180,7 +185,7 @@
       grid.append(card);
     });
 
-    if (shortcuts.length < 10) {
+    if (shortcuts.length < 12) {
       const add = document.createElement('button');
       add.type = 'button';
       add.className = 'add-shortcut';

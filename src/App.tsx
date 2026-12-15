@@ -14,6 +14,7 @@ type Settings = {
   restoreLastTabs: boolean;
   setupComplete: boolean;
   language: 'tr' | 'en';
+  theme: 'dark' | 'light' | 'system';
 };
 type Bookmark = { id: number; title: string; url: string; folder: string | null; folderId: number | null; sortOrder: number; createdAt: string };
 type BookmarkFolder = { id: number; name: string; parentId: number | null; sortOrder: number; count: number };
@@ -34,6 +35,7 @@ const defaults: Settings = {
   restoreLastTabs: false,
   setupComplete: false,
   language: 'tr',
+  theme: 'system',
 };
 
 const translations = {
@@ -45,7 +47,7 @@ const translations = {
     adBlock: 'Reklamları Gizle', adBlockHint: 'Bilinen reklam ve takip alan adlarını engeller', screenshot: 'Ekran Görüntüsü Al', screenshotTab: 'Geçerli Sekme', screenshotWindow: 'Pencere', screenshotArea: 'Seçili Alan', screenshotScreen: 'Tam Sayfa (kaydırma dahil)', savePng: 'Dosyaya Kaydet (PNG)', copyClipboard: 'Panoya Kopyala', closePreview: 'Kapat', savedScreenshot: 'Ekran görüntüsü kaydedildi.', copiedScreenshot: 'Ekran görüntüsü panoya kopyalandı.',
     address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
-    privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', pauseRecording: 'Geçmiş ve yeni kayıtları durdur', pauseRecordingHint: 'Açık site oturumları etkilenmez. Bu mod açılışta kapalıdır.', pausedNotice: 'Geçmiş ve parola kaydı duraklatıldı.', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili',
+    privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', pauseRecording: 'Geçmiş ve yeni kayıtları durdur', pauseRecordingHint: 'Açık site oturumları etkilenmez. Bu mod açılışta kapalıdır.', pausedNotice: 'Geçmiş ve parola kaydı duraklatıldı.', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili', theme: 'Tema', darkTheme: 'Koyu', lightTheme: 'Açık', systemTheme: 'Sistem',
     clearLocal: 'Yerel verileri ve yer imlerini sil', clearAll: 'Tüm Verileri Temizle', customEngine: 'Arama motoru ekle', engineName: 'Ad', engineTemplate: 'HTTPS adresi ({query})', add: 'Ekle', remove: 'Sil',
     downloadTitle: 'İndirilenler', clearFinished: 'Tamamlananları temizle', downloading: 'İndiriliyor', completed: 'Tamamlandı', failed: 'Başarısız', noDownloads: 'Henüz indirme yok.',
     welcome: 'Bir adres yazın veya arayın.', focusAddress: 'Adres çubuğuna git', saved: 'Yer imi kaydedildi', importedBookmarks: 'yer imi içe aktarıldı', downloadEmpty: 'İndirilenler temizlendi', startupMode: 'Başlangıçta açılacak sayfa', startWithLauncher: 'Başlatıcı sayfası ile başla', restoreLastTabs: 'Son sekmeler ile başla', restoreLastTabsHint: 'Açık sekmeler ve sıraları kapanışta bu cihazda saklanır', defaultBrowserReady: 'Bagin varsayılan tarayıcınız', makeDefaultBrowser: 'Varsayılan tarayıcı yap',
@@ -62,7 +64,7 @@ const translations = {
     adBlock: 'Hide ads', adBlockHint: 'Blocks known advertising and tracking domains', screenshot: 'Take screenshot', screenshotTab: 'Current tab', screenshotWindow: 'Window', screenshotArea: 'Selected area', screenshotScreen: 'Full page (including scroll)', savePng: 'Save as PNG', copyClipboard: 'Copy to clipboard', closePreview: 'Close', savedScreenshot: 'Screenshot saved.', copiedScreenshot: 'Screenshot copied to clipboard.',
     address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
-    privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', pauseRecording: 'Pause history and new saves', pauseRecordingHint: 'Open site sessions stay active. This mode turns off when Bagin closes.', pausedNotice: 'History and password saving are paused.', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language',
+    privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', pauseRecording: 'Pause history and new saves', pauseRecordingHint: 'Open site sessions stay active. This mode turns off when Bagin closes.', pausedNotice: 'History and password saving are paused.', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language', theme: 'Theme', darkTheme: 'Dark', lightTheme: 'Light', systemTheme: 'System',
     clearLocal: 'Clear local data and bookmarks', clearAll: 'Clear all data', customEngine: 'Add search engine', engineName: 'Name', engineTemplate: 'HTTPS URL ({query})', add: 'Add', remove: 'Remove',
     downloadTitle: 'Downloads', clearFinished: 'Clear completed', downloading: 'Downloading', completed: 'Completed', failed: 'Failed', noDownloads: 'No downloads yet.',
     welcome: 'Enter an address or search.', focusAddress: 'Go to address bar', saved: 'Bookmark saved', importedBookmarks: 'bookmarks imported', downloadEmpty: 'Downloads cleared', startupMode: 'Page to open at startup', startWithLauncher: 'Start with launcher page', restoreLastTabs: 'Start with previous tabs', restoreLastTabsHint: 'Open tabs and their order are saved on this device when you close Bagin', defaultBrowserReady: 'Bagin is your default browser', makeDefaultBrowser: 'Make default browser',
@@ -109,6 +111,7 @@ function App() {
   const [settings, setSettings] = useState<Settings>(defaults);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [setupLanguage, setSetupLanguage] = useState<Settings['language']>('tr');
+  const [setupTheme, setSetupTheme] = useState<Settings['theme']>('system');
   const [setupClearData, setSetupClearData] = useState(true);
   const [setupAdBlock, setSetupAdBlock] = useState(true);
   const [setupUpdates, setSetupUpdates] = useState(false);
@@ -338,6 +341,20 @@ function App() {
   }, [addressSuggestionsOpen, addressSuggestions, selectedSuggestion]);
 
   useEffect(() => {
+    const root = document.documentElement;
+    const media = window.matchMedia('(prefers-color-scheme: light)');
+    const apply = () => {
+      root.dataset.theme = settings.theme;
+      const resolved = settings.theme === 'system' ? (media.matches ? 'light' : 'dark') : settings.theme;
+      root.dataset.colorMode = resolved;
+      root.style.colorScheme = resolved;
+    };
+    apply();
+    if (settings.theme === 'system') media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, [settings.theme]);
+
+  useEffect(() => {
     const firstRun = settingsLoaded && !settings.setupComplete;
     void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun && !securityInfoOpen }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')));
     if (bookmarkPage) {
@@ -349,6 +366,7 @@ function App() {
   useEffect(() => {
     if (!settingsLoaded) return;
     setSetupLanguage(settings.language);
+    setSetupTheme(settings.theme);
     setSetupClearData(settings.clearDataOnClose);
     setSetupAdBlock(settings.adBlockEnabled);
     setSetupUpdates(settings.checkUpdatesOnStartup);
@@ -650,6 +668,7 @@ function App() {
   const finishFirstRun = () => void run(async () => {
     const next = await invoke<Settings>('update_settings', {
       language: setupLanguage,
+      theme: setupTheme,
       clearDataOnClose: setupClearData,
       adBlockEnabled: setupAdBlock,
       checkUpdatesOnStartup: setupUpdates,
@@ -949,6 +968,7 @@ function App() {
           <h1 id="first-run-title">{tr(setupLanguage, 'setupTitle')}</h1>
           <p className="first-run-intro">{tr(setupLanguage, 'setupIntro')}</p>
           <label className="setup-language"><span>{tr(setupLanguage, 'language')}</span><select value={setupLanguage} onChange={(event) => setSetupLanguage(event.target.value as Settings['language'])}><option value="tr">Türkçe</option><option value="en">English</option></select></label>
+          <label className="setup-language"><span>{tr(setupLanguage, 'theme')}</span><select value={setupTheme} onChange={(event) => setSetupTheme(event.target.value as Settings['theme'])}><option value="system">{tr(setupLanguage, 'systemTheme')}</option><option value="light">{tr(setupLanguage, 'lightTheme')}</option><option value="dark">{tr(setupLanguage, 'darkTheme')}</option></select></label>
           <div className="setup-options">
             <label className="setup-option"><span><strong>{tr(setupLanguage, 'clearClose')}</strong><small>{tr(setupLanguage, 'clearCloseHint')}</small></span><input type="checkbox" checked={setupClearData} onChange={(event) => setSetupClearData(event.target.checked)} /></label>
             <label className="setup-option"><span><strong>{tr(setupLanguage, 'adBlock')}</strong><small>{tr(setupLanguage, 'adBlockHint')}</small></span><input type="checkbox" checked={setupAdBlock} onChange={(event) => setSetupAdBlock(event.target.checked)} /></label>

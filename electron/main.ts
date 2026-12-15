@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell } from 'electron';
+import { app, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, screen, session, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -377,6 +377,13 @@ function emit(channel: string, payload: unknown) {
   for (const browser of auxiliaryBrowsers.values()) {
     send(browser.window);
   }
+  if (channel === 'settings-changed') {
+    for (const tab of tabs.values()) {
+      if (tab.info.url === 'bagini://newtab' && !tab.view.webContents.isDestroyed()) {
+        tab.view.webContents.send('bagini:event:settings-changed', payload);
+      }
+    }
+  }
 }
 
 function getBrowserSession(): Electron.Session {
@@ -629,13 +636,13 @@ async function offerPasswordSave(event: Electron.IpcMainEvent, candidate: unknow
       width: 430, height: 290, resizable: false, minimizable: false, maximizable: false,
       title: browserLanguage() === 'tr' ? 'Giriş bilgisi kaydedilsin mi?' : 'Save sign-in?',
       parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, modal: Boolean(mainWindow && !mainWindow.isDestroyed()),
-      autoHideMenuBar: true, backgroundColor: '#17191f',
+      autoHideMenuBar: true, backgroundColor: database.settings().theme === 'light' || (database.settings().theme === 'system' && nativeTheme.shouldUseDarkColors === false) ? '#f2f4f7' : '#17191f',
       webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
     });
     const opened = loginPromptWindow;
     opened.once('closed', () => { if (loginPromptWindow === opened) loginPromptWindow = null; for (const [key, pending] of pendingLoginCandidates) if (pending.source === event.sender) pendingLoginCandidates.delete(key); });
     const loaded = new Promise<void>((resolve) => opened.webContents.once('did-finish-load', () => resolve()));
-    const loading = opened.loadFile(path.join(here, '../electron/login-save.html'), { query: { token, host: new URL(origin).hostname, language: browserLanguage() } });
+    const loading = opened.loadFile(path.join(here, '../electron/login-save.html'), { query: { token, host: new URL(origin).hostname, language: browserLanguage(), theme: database.settings().theme } });
     if (loginE2eMode) void loaded.then(() => { console.info('LOGIN_TEST_STAGE save-prompt-loaded'); setTimeout(() => { if (!opened.isDestroyed()) void opened.webContents.executeJavaScript("(() => { const b=document.getElementById('save'); if(!b)return false; b.click(); return true; })()", true).then((clicked) => console.info(`LOGIN_TEST_STAGE save-button-clicked=${clicked === true}`)).catch(() => console.info('LOGIN_TEST_STAGE save-button-click-failed')); }, 50); });
     await loading;
     if (!opened.isDestroyed()) opened.show();
@@ -782,6 +789,7 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'passwords' | 'screenshots' 
   panelWindow = new BrowserWindow({
     x, y, width: panelWidth, height: panelHeight, parent: mainWindow, frame: false,
     resizable: false, show: false, skipTaskbar: true, autoHideMenuBar: true,
+    backgroundColor: database.settings().theme === 'light' || (database.settings().theme === 'system' && nativeTheme.shouldUseDarkColors === false) ? '#eef1f5' : '#191b20',
     webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });
   const opened = panelWindow;
@@ -803,7 +811,7 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'passwords' | 'screenshots' 
     }, 180);
   });
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, language: browserLanguage() } })
+  void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, language: browserLanguage(), theme: database.settings().theme } })
     .then(() => { if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) opened.show(); })
     .catch(() => { if (!opened.isDestroyed()) opened.close(); });
 }
@@ -1433,7 +1441,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   activeTabId = id;
   layoutTabs();
   const load = isSupportPage
-    ? contents.loadFile(path.join(here, '../electron/support.html'))
+    ? contents.loadFile(path.join(here, '../electron/support.html'), { query: { theme: database.settings().theme } })
     : isAboutPage
       ? contents.loadFile(path.join(here, '../electron/about.html'), { query: {
         name: packageInfo.productName ?? 'Bagin',
@@ -1442,9 +1450,10 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
         chromium: process.versions.chrome,
         developer: packageInfo.author?.split('<')[0].trim() ?? 'Atilla Yılmaz',
         language: browserLanguage(),
+        theme: database.settings().theme,
       } })
       : isNewTabPage
-        ? contents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage() } })
+        ? contents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage(), theme: database.settings().theme } })
         : contents.loadURL(loadUrl);
   void load.catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
   if (options.focusAddressBar && isNewTabPage) {
@@ -1643,7 +1652,7 @@ async function showCertificateWindow(value: string) {
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   opened.webContents.on('will-navigate', (event) => event.preventDefault());
   await opened.loadFile(path.join(here, '../electron/certificate.html'), {
-    query: { certificate: JSON.stringify(certificate), language: browserLanguage() },
+    query: { certificate: JSON.stringify(certificate), language: browserLanguage(), theme: database.settings().theme },
   });
   if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) opened.show();
 }
@@ -1707,7 +1716,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     auxiliary: new Set(['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload']),
     loginPrompt: new Set(['login_save_confirm', 'login_save_dismiss']),
     suggestions: new Set(['choose_address_suggestion', 'dismiss_address_suggestions', 'address_suggestions_measured']),
-    launcher: new Set(['list_launcher_shortcuts', 'add_launcher_shortcut', 'remove_launcher_shortcut']),
+    launcher: new Set(['get_settings', 'list_launcher_shortcuts', 'add_launcher_shortcut', 'remove_launcher_shortcut']),
   };
   if (!capabilities[senderKind].has(command)) throw new Error('Bu pencere bu uygulama komutuna yetkili değil.');
 }
@@ -1768,7 +1777,7 @@ function openHistoryWindow() {
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   opened.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   opened.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
-  void opened.loadFile(path.join(here, '../electron/history.html'));
+  void opened.loadFile(path.join(here, '../electron/history.html'), { query: { theme: database.settings().theme } });
 }
 
 async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string, args: Record<string, any> = {}) {
@@ -1896,7 +1905,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const previous = warning.previousUrl && isWebUrl(warning.previousUrl);
       const restore = previous
         ? item.view.webContents.loadURL(previous.toString())
-        : item.view.webContents.loadFile(path.join(here, '../electron/newtab.html'));
+        : item.view.webContents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage(), theme: database.settings().theme } });
       void restore.catch(() => undefined);
       return;
     }

@@ -469,3 +469,114 @@ button { color: inherit; }
   .bookmark-folder-nav button { flex: 0 0 auto; }
   .bookmark-page-list { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Light palette for Bagin-owned chrome and internal pages. System mode follows
+   the operating system through prefers-color-scheme without a restart. */
+:is(html[data-theme="light"], html[data-color-mode="light"]) { color-scheme: light; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) body,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .app-shell,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .topbar,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmarks-page { background: #f3f5f8; color: #20232a; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .topbar,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmarks-page-header,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmarks-page-layout,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-folder-nav { border-color: #d6dae2; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .tab { color: #555d6b; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .tab:hover,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .tab-active { background: #e4e8ef; border-color: #cbd1dc; color: #1d2430; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .window-button { color: #4c5564; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button:hover,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .window-button:hover { background: #e0e5ed; color: #171b22; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-form,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .popover,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-suggestions,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-context,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-card,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .capture-dialog,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .certificate-dialog,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .first-run-dialog { background: #fff; color: #20232a; border-color: #d7dce5; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-form input,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .popover-search input,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-page-search input,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .engine-inputs input { color: #20232a; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-form,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .popover-search,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-page-search,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .engine-inputs input { background: #f7f8fa; border-color: #cbd1dc; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-suggestion,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-context button,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-folder-menu button,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .setting-row strong,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .engine-row strong,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-title,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-card-copy strong,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmarks-page-header h1,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .first-run-dialog h1 { color: #20232a; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-suggestion:hover,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-suggestion.suggestion-selected,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-row:hover,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-card:hover,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .setting-row:hover { background: #edf0f5; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .setting-row,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .engine-row,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .startup-setting,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .download-row,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-row { border-color: #e0e4eb; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-folder-nav button { color: #354052; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-folder-nav button.folder-active { background: #e5eaf2; border-color: #cbd3df; color: #18202a; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .subtle-button,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .engine-row select,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .setting-row select,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-editor,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .setup-language,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .setup-option { background: #f5f7fa; color: #242a34; border-color: #cbd1dc; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .setting-row small,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .engine-row small,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .startup-heading small,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-url,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-card-copy small,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmarks-page-header p,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmarks-eyebrow,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .first-run-intro { color: #535d6c; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .welcome { color: #535d6c; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .welcome h1 { color: #20232a; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .welcome button { background: #fff; color: #28313d; border-color: #cbd1dc; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .first-run-backdrop { background: #e8ebf0f2; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-editor-backdrop,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .capture-backdrop,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .certificate-backdrop { background: #e8ebf0d9; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-editor { background: #fff; color: #20232a; border-color: #d7dce5; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-editor label { color: #354052; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-editor input,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-editor select { background: #f7f8fa; color: #20232a; border-color: #cbd1dc; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .certificate-lock { background: #e5f4eb; border-color: #b9dfc6; color: #246b42; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .certificate-dialog h2,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .certificate-details dd { color: #20232a; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .certificate-dialog header p,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .certificate-details dt,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .certificate-loading,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .certificate-footnote { color: #535d6c; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .security-info-popover { background: #fff; color: #20232a; border-color: #d7dce5; box-shadow: 0 16px 48px #26364a2b; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .security-info-popover p { color: #455163; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .security-info-popover button { color: #26313e; background: #f0f3f7; border-color: #cbd2dd; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .security-warning-backdrop { background: #f1f3f7; color: #20232a; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .security-warning-card { background: #fff; color: #20232a; border-color: #dfd1ca; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .security-warning-card p,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .security-warning-card small { color: #455163; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .security-warning-card code { background: #f1f3f6; color: #3a3440; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .notice { background: #fff; color: #20232a; border-color: #cbd2dd; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .popover-heading,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .popover-footer,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .settings-quick-actions { border-color: #e0e4eb; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .engine-inputs input { background: #f7f8fa; color: #20232a; border-color: #cbd1dc; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .custom-engines span { color: #354052; border-color: #cbd1dc; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .custom-engines button { color: #354052; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-folder-nav button span { color: #535d6c; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .empty-state,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-page-empty { color: #535d6c; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .first-run-brand { color: #20232a; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .capture-dialog-heading { color: #20232a; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .capture-preview-image { background: #eef1f5; border-color: #d7dce5; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-table-row,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-table-head { border-color: #dfe4eb; color: #354052; }

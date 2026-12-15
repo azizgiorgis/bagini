@@ -44,6 +44,11 @@ try {
       list: () => ipcRenderer.invoke('bagini:invoke', { command: 'list_launcher_shortcuts' }),
       add: (title: string, url: string) => ipcRenderer.invoke('bagini:invoke', { command: 'add_launcher_shortcut', args: { title, url } }),
       remove: (id: number) => ipcRenderer.invoke('bagini:invoke', { command: 'remove_launcher_shortcut', args: { id } }),
+      onSettingsChanged: (callback: (settings: { theme: 'dark' | 'light' | 'system' }) => void) => {
+        const handler = (_event: Electron.IpcRendererEvent, settings: { theme: 'dark' | 'light' | 'system' }) => callback(settings);
+        ipcRenderer.on('bagini:event:settings-changed', handler);
+        return () => ipcRenderer.removeListener('bagini:event:settings-changed', handler);
+      },
     });
   }
   installPasswordHooks();
