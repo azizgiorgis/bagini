@@ -1640,6 +1640,11 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       layoutTabs();
     }
   });
+  contents.on('did-redirect-navigation', (_event, target, _isInPlace, isMainFrame) => {
+    if (!isMainFrame || options.viewSource || (isInternalPage && target.startsWith('file://'))) return;
+    if (certificateWarnings.has(id)) return;
+    updateTabLocation(id, target);
+  });
   contents.on('did-navigate-in-page', (_event, target, _isInPlace, isMainFrame) => {
     if (isMainFrame && !options.viewSource && !(isInternalPage && target.startsWith('file://'))) updateTabLocation(id, target);
   });

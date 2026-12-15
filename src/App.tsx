@@ -923,7 +923,7 @@ function App() {
           </div>
 
         <div className="address-area" data-no-drag ref={addressAreaRef}>
-          <form className="address-form" onSubmit={(event) => { setAddressSuggestionsOpen(false); setSelectedSuggestion(-1); navigate(event); }}>
+          <form className="address-form" onSubmit={(event) => { addressEditingRef.current = false; setAddressSuggestionsOpen(false); setSelectedSuggestion(-1); navigate(event); }}>
             {!bookmarkPage && activeTab?.security === 'insecure'
               ? <button className="address-security address-insecure" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="warning" /><span>{tr(settings.language, 'insecureLabel')}</span></button>
               : !bookmarkPage && activeTab?.security === 'certificate-bypass'
@@ -942,12 +942,14 @@ function App() {
               value={url}
               onChange={(event) => { setUrl(event.target.value); setAddressSuggestions([]); setAddressSuggestionsOpen(true); setSelectedSuggestion(-1); }}
               onFocus={(event) => { addressEditingRef.current = true; event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
-              onBlur={() => window.setTimeout(() => {
+              onBlur={() => {
+                addressEditingRef.current = false;
+                window.setTimeout(() => {
                 if (document.activeElement !== inputRef.current) {
-                  addressEditingRef.current = false;
                   setAddressSuggestionsOpen(false);
                 }
-              }, 320)}
+                }, 320);
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
                   event.preventDefault();
