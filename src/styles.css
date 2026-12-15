@@ -493,6 +493,8 @@ button { color: inherit; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .window-button { color: #4c5564; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button:hover,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .window-button:hover { background: #e0e5ed; color: #171b22; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-security:not(.address-insecure):hover { background: #e0e5ed; color: #171b22; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button.button-selected { background: #e1e7ef; color: #263243; border: 1px solid #c7d0dc; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-form,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .popover,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-suggestions,
@@ -505,9 +507,9 @@ button { color: inherit; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .popover-search input,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-page-search input,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .engine-inputs input { color: #20232a; }
-:is(html[data-theme="light"], html[data-color-mode="light"]) .address-form,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-zoom { color: #3d4654; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-zoom:hover { background: #e7ebf1; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-form,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .popover-search,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-page-search,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .engine-inputs input { background: #f7f8fa; border-color: #cbd1dc; }
@@ -523,8 +525,11 @@ button { color: inherit; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-suggestion:hover,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-suggestion.suggestion-selected,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-row:hover,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-tree-row:hover,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-table-row:hover,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-card:hover,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .setting-row:hover { background: #edf0f5; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-table-row.bookmark-row-selected { background: #e5eaf2; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .setting-row,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .engine-row,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .startup-setting,
@@ -630,33 +635,6 @@ button { color: inherit; }
 .permission-pending { animation: permission-pulse 1.2s ease-in-out infinite alternate; }
 @keyframes permission-pulse { to { background: #6c4f1c55; } }
 @media (prefers-reduced-motion: reduce) { .permission-pending { animation: none; } }
-.site-info-panel {
-  position: fixed; z-index: 10010; top: 94px; right: 14px; bottom: 14px;
-  width: min(390px, calc(100vw - 28px)); overflow: auto; padding: 18px;
-  color: #e7e9ee; background: #20232a; border: 1px solid #484c56;
-  border-radius: 12px; box-shadow: 0 16px 48px #0009;
-}
-.site-info-panel > header, .site-info-panel > footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.site-info-panel > header { border-bottom: 1px solid #454954; padding-bottom: 12px; }
-.site-info-panel > header small { color: #aab1bd; font-size: var(--fs-xs); }
-.site-info-panel h2 { margin: 3px 0 0; font-size: var(--fs-lg); overflow-wrap: anywhere; }
-.site-info-panel h3 { margin: 12px 0 8px; font-size: var(--fs-md); }
-.site-info-panel section { padding: 12px 0; border-bottom: 1px solid #454954; }
-.site-info-panel p { margin: 5px 0 10px; color: #c4cad4; }
-.site-info-panel button, .site-info-panel select { min-height: 34px; border: 1px solid #555b67; border-radius: 7px; padding: 5px 9px; background: #2c3039; color: inherit; }
-.site-info-permission { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; }
-.site-info-permission > span { font-size: var(--fs-sm); }
-.site-info-permission small { display: block; color: #e5b969; }
-.site-info-permission select { width: 110px; flex: 0 0 110px; }
-.site-info-panel > footer { justify-content: flex-start; flex-wrap: wrap; padding-top: 12px; }
-.site-info-panel :focus-visible { outline: 2px solid #6c9cff; outline-offset: 2px; }
-:is(html[data-theme="light"], html[data-color-mode="light"]) .site-info-panel { color: #20232a; background: #fff; border-color: #c8ced8; }
-:is(html[data-theme="light"], html[data-color-mode="light"]) .site-info-panel > header,
-:is(html[data-theme="light"], html[data-color-mode="light"]) .site-info-panel section { border-color: #d7dce5; }
-:is(html[data-theme="light"], html[data-color-mode="light"]) .site-info-panel p,
-:is(html[data-theme="light"], html[data-color-mode="light"]) .site-info-panel > header small { color: #535d6e; }
-:is(html[data-theme="light"], html[data-color-mode="light"]) .site-info-panel button,
-:is(html[data-theme="light"], html[data-color-mode="light"]) .site-info-panel select { color: #20232a; background: #f5f6f8; border-color: #cbd1dc; }
 .popup-list-panel { position: fixed; z-index: 10011; top: 94px; right: 14px; width: min(390px, calc(100vw - 28px)); max-height: min(70vh, 520px); overflow: auto; padding: 14px; color: #e7e9ee; background: #20232a; border: 1px solid #484c56; border-radius: 12px; box-shadow: 0 16px 48px #0009; }
 .popup-list-panel header, .popup-target { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
 .popup-list-panel p { color: #c4cad4; }

@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { bookmarkInvoke, copyTextToClipboard, invoke, listen, type UnlistenFn } from './lib/desktop';
+import { bookmarkInvoke, invoke, listen, type UnlistenFn } from './lib/desktop';
 import logo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 
 type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[] };
 type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
 type DisplaySourcePrompt = { id: string; origin: string; audioRequested: boolean; sources: { index: number; name: string }[] };
-type SiteInfo = { origin: string; connection: 'secure' | 'insecure' | 'certificate-bypass'; cookieCount: number; permissions: { permission: string; setting: 'ask' | 'allow' | 'block'; effective: 'ask' | 'allow' | 'block' }[] };
 type SecurityWarning = { tabId: string; url: string; error: string; kind?: 'certificate' | 'connection' };
 type Settings = {
   searchEngine: string;
@@ -146,9 +145,6 @@ function App() {
   const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
   const [sitePermissionPrompt, setSitePermissionPrompt] = useState<SitePermissionPrompt | null>(null);
   const [displaySourcePrompt, setDisplaySourcePrompt] = useState<DisplaySourcePrompt | null>(null);
-  const [siteInfoOpen, setSiteInfoOpen] = useState(false);
-  const [siteInfo, setSiteInfo] = useState<SiteInfo | null>(null);
-  const [confirmSiteData, setConfirmSiteData] = useState(false);
   const [popupListOpen, setPopupListOpen] = useState(false);
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
   const closeCapturePreview = useCallback(() => {
@@ -156,10 +152,13 @@ function App() {
     void invoke('set_capture_preview', { visible: false }).catch((error) => setNotice(String(error)));
   }, []);
   const inputRef = useRef<HTMLInputElement>(null);
+  const addressEditingRef = useRef(false);
+  const displayedActiveIdRef = useRef<string | null>(null);
   const addressAreaRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const screenshotButtonRef = useRef<HTMLButtonElement>(null);
+  const downloadsButtonRef = useRef<HTMLButtonElement>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
 
@@ -193,36 +192,10 @@ function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [sitePermissionPrompt, displaySourcePrompt]);
 
-  useEffect(() => {
-    if (!siteInfoOpen) return;
-    void invoke<SiteInfo>('get_site_info').then(setSiteInfo).catch(() => setSiteInfo(null));
-  }, [siteInfoOpen, activeId]);
-
-  useEffect(() => {
-    if (!siteInfoOpen) return;
-    const panel = document.querySelector<HTMLElement>('.site-info-panel');
-    panel?.querySelector<HTMLElement>('button,select')?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setSiteInfoOpen(false); setConfirmSiteData(false); void invoke('set_site_info_open', { open: false }); }
-      if (event.key === 'Tab' && panel) {
-        const items = [...panel.querySelectorAll<HTMLElement>('button:not(:disabled),select:not(:disabled)')];
-        if (!items.length) return;
-        const first = items[0], last = items.at(-1)!;
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [siteInfoOpen]);
-
   const applySnapshot = useCallback((snapshot: TabSnapshot) => {
     setTabs(snapshot.tabs);
     setActiveId(snapshot.activeId);
     setSecurityWarning(snapshot.securityWarning?.tabId === snapshot.activeId ? snapshot.securityWarning : null);
-    const active = snapshot.tabs.find((tab) => tab.id === snapshot.activeId);
-    if (active) setUrl(addressDisplay(active.url));
-    else if (!snapshot.tabs.length) setUrl('');
   }, []);
 
   const refreshTabs = useCallback(async () => {
@@ -391,6 +364,7 @@ function App() {
         items: addressSuggestions,
         selected: selectedSuggestion,
         anchor: { left: rect.left, bottom: rect.bottom, width: rect.width },
+        theme: settings.theme,
       }).catch((error) => setNotice(String(error)));
     };
     updateNativeSuggestions();
@@ -400,7 +374,7 @@ function App() {
       window.removeEventListener('resize', updateNativeSuggestions);
       window.removeEventListener('scroll', updateNativeSuggestions, true);
     };
-  }, [addressSuggestionsOpen, addressSuggestions, selectedSuggestion]);
+  }, [addressSuggestionsOpen, addressSuggestions, selectedSuggestion, settings.theme]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -418,12 +392,15 @@ function App() {
 
   useEffect(() => {
     const firstRun = settingsLoaded && !settings.setupComplete;
-    void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun && !securityInfoOpen }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')));
+    void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun && !securityInfoOpen && !popupListOpen }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')));
+    const activeChanged = displayedActiveIdRef.current !== activeId;
+    displayedActiveIdRef.current = activeId;
     if (bookmarkPage) {
       setUrl('bagini://bookmarks');
       void Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]).catch((error) => setNotice(String(error)));
-    } else if (activeTab) setUrl(addressDisplay(activeTab.url));
-  }, [bookmarkPage, activeId, settingsLoaded, settings.setupComplete, securityInfoOpen, settings.language]);
+    } else if (activeTab && (activeChanged || !addressEditingRef.current)) setUrl(addressDisplay(activeTab.url));
+    else if (!activeTab && !addressEditingRef.current) setUrl('');
+  }, [bookmarkPage, activeId, activeTab?.url, settingsLoaded, settings.setupComplete, securityInfoOpen, popupListOpen, settings.language]);
 
   useEffect(() => {
     if (!settingsLoaded) return;
@@ -540,11 +517,6 @@ function App() {
     setPopover(null);
   });
 
-  const openDonate = () => void run(async () => {
-    await invoke('open_support');
-    setPopover(null);
-  });
-
   const saveScreenshot = () => {
     if (!capturePreview) return;
     void run(async () => {
@@ -603,6 +575,15 @@ function App() {
     const rect = screenshotButtonRef.current?.getBoundingClientRect();
     void invoke('open_panel', {
       mode: 'screenshots',
+      anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 80, width: 32 },
+    }).catch((error) => setNotice(String(error)));
+  };
+
+  const openDownloadsPanel = () => {
+    setPopover(null);
+    const rect = downloadsButtonRef.current?.getBoundingClientRect();
+    void invoke('open_panel', {
+      mode: 'downloads',
       anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 80, width: 32 },
     }).catch((error) => setNotice(String(error)));
   };
@@ -714,31 +695,13 @@ function App() {
     await refreshTabs();
   });
 
-  const inspectCertificate = () => void run(async () => {
-    if (!activeTab?.url.startsWith('https://')) return;
-    await invoke('open_certificate_info', { url: activeTab.url });
-  });
-
-  const openSiteInfo = () => void run(async () => {
-    await invoke('set_site_info_open', { open: true });
-    setSiteInfo(await invoke<SiteInfo>('get_site_info'));
-    setSiteInfoOpen(true);
-  });
-  const closeSiteInfo = () => {
-    setSiteInfoOpen(false);
-    setConfirmSiteData(false);
-    void invoke('set_site_info_open', { open: false });
+  const openSiteInfo = () => {
+    const rect = addressAreaRef.current?.querySelector<HTMLElement>('.address-security')?.getBoundingClientRect();
+    void invoke('open_panel', {
+      mode: 'site-info',
+      anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 80, width: 32 },
+    }).catch((error) => setNotice(String(error)));
   };
-  const updateSitePermission = (permission: string, setting: 'ask' | 'allow' | 'block') => void run(async () => {
-    setSiteInfo(await invoke<SiteInfo>('set_site_permission', { permission, setting }));
-  });
-  const clearCurrentSiteData = () => void run(async () => {
-    setSiteInfo(await invoke<SiteInfo>('clear_site_data'));
-    setConfirmSiteData(false);
-  });
-  const resetCurrentSitePermissions = () => void run(async () => {
-    setSiteInfo(await invoke<SiteInfo>('reset_site_permissions'));
-  });
 
   const chooseSuggestion = (item: AddressSuggestion) => {
     setAddressSuggestionsOpen(false);
@@ -866,12 +829,6 @@ function App() {
     });
   };
 
-  const copyActiveAddress = () => void run(async () => {
-    if (!activeTab || !/^https?:\/\//i.test(activeTab.url)) return;
-    await copyTextToClipboard(activeTab.url);
-    setNotice(tr(settings.language, 'copiedAddress'));
-  });
-
   const toggleRecordingPause = () => void run(async () => {
     const next = await invoke<Settings>('set_recording_paused', { paused: !settings.recordingPaused });
     setSettings(next);
@@ -976,8 +933,13 @@ function App() {
               spellCheck={false}
               value={url}
               onChange={(event) => { setUrl(event.target.value); setAddressSuggestions([]); setAddressSuggestionsOpen(true); setSelectedSuggestion(-1); }}
-              onFocus={(event) => { event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
-              onBlur={() => window.setTimeout(() => setAddressSuggestionsOpen(false), 320)}
+              onFocus={(event) => { addressEditingRef.current = true; event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
+              onBlur={() => window.setTimeout(() => {
+                if (document.activeElement !== inputRef.current) {
+                  addressEditingRef.current = false;
+                  setAddressSuggestionsOpen(false);
+                }
+              }, 320)}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
                   event.preventDefault();
@@ -1013,8 +975,8 @@ function App() {
 
         <div className="right-actions">
           <button ref={screenshotButtonRef} className="icon-button" type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-haspopup="dialog" onClick={openScreenshotPanel}><Icon name="camera" /></button>
-          <button className="icon-button" type="button" title={tr(settings.language, 'copyAddress')} aria-label={tr(settings.language, 'copyAddress')} disabled={!activeTab || !/^https?:\/\//i.test(activeTab.url)} onClick={copyActiveAddress}><Icon name="copy" /></button>
-          <button className="icon-button donate-button" type="button" title={tr(settings.language, 'donate')} aria-label={tr(settings.language, 'donate')} onClick={openDonate}><Icon name="heart" /></button>
+          <button className={`icon-button ${settings.adBlockEnabled ? 'button-selected' : ''}`} type="button" title={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-label={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-pressed={settings.adBlockEnabled} onClick={() => updateSetting('adBlockEnabled', !settings.adBlockEnabled)}><Icon name="shield" /></button>
+          <button ref={downloadsButtonRef} className="icon-button" type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} aria-haspopup="dialog" onClick={openDownloadsPanel}><Icon name="download" /></button>
           <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
             <Icon name="bookmark" />
           </button>
@@ -1059,13 +1021,6 @@ function App() {
         <div className="site-permission-actions"><button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'block' })}>{settings.language === 'tr' ? 'Engelle' : 'Block'}</button>{sitePermissionPrompt.allowOnce && <button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'once' })}>{settings.language === 'tr' ? 'Bu sefer izin ver' : 'Allow this time'}</button>}<button type="button" className="primary-button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'allow' })}>{settings.language === 'tr' ? 'İzin ver' : 'Allow'}</button><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'dismiss' })}>×</button></div>
       </section>}
       {displaySourcePrompt && <section className="site-permission-prompt display-source-prompt" role="dialog" aria-modal="true" aria-labelledby="display-source-title"><div><strong id="display-source-title">{displaySourcePrompt.origin} — {settings.language === 'tr' ? 'paylaşılacak ekranı seçin' : 'choose a screen to share'}</strong><div className="display-source-list">{displaySourcePrompt.sources.map((source) => <button key={source.index} type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: source.index })}>{source.name}</button>)}</div></div><button type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: -1 })}>{settings.language === 'tr' ? 'İptal' : 'Cancel'}</button></section>}
-      {siteInfoOpen && <aside className="site-info-panel" role="dialog" aria-modal="true" aria-labelledby="site-info-title">
-        <header><div><small>{settings.language === 'tr' ? 'SİTE BİLGİSİ' : 'SITE INFORMATION'}</small><h2 id="site-info-title">{siteInfo?.origin ?? ''}</h2></div><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={closeSiteInfo}>×</button></header>
-        <section className="site-info-connection"><strong>{siteInfo?.connection === 'secure' ? (settings.language === 'tr' ? 'Bağlantı güvenli' : 'Connection is secure') : siteInfo?.connection === 'certificate-bypass' ? (settings.language === 'tr' ? 'Sertifika hatası geçildi' : 'Certificate warning bypassed') : (settings.language === 'tr' ? 'Güvenli değil' : 'Not secure')}</strong><p>{siteInfo?.connection === 'secure' ? (settings.language === 'tr' ? 'Bu siteye bağlantı HTTPS ile şifreleniyor.' : 'Your connection to this site is encrypted with HTTPS.') : (settings.language === 'tr' ? 'Bu bağlantı güvenli olmayabilir; hassas bilgileri paylaşmayın.' : 'This connection may not be secure; avoid sharing sensitive information.')}</p>{activeTab?.url.startsWith('https:') && <button type="button" onClick={inspectCertificate}>{settings.language === 'tr' ? 'Bağlantı güvenli › Sertifika ayrıntıları' : 'Connection is secure › Certificate details'}</button>}</section>
-        <section className="site-info-permissions"><h3>{settings.language === 'tr' ? 'İzinler' : 'Permissions'}</h3><p>{settings.language === 'tr' ? 'Bazı değişikliklerin etkili olması için sayfayı yenilemeniz gerekebilir.' : 'Some changes may require reloading the page.'}</p>{siteInfo?.permissions.map((item) => <label className="site-info-permission" key={item.permission}><span>{({ notifications: settings.language === 'tr' ? 'Bildirimler' : 'Notifications', geolocation: settings.language === 'tr' ? 'Konum' : 'Location', camera: settings.language === 'tr' ? 'Kamera' : 'Camera', microphone: settings.language === 'tr' ? 'Mikrofon' : 'Microphone', 'clipboard-read': settings.language === 'tr' ? 'Pano okuma' : 'Clipboard read', 'clipboard-sanitized-write': settings.language === 'tr' ? 'Pano yazma' : 'Clipboard write', fullscreen: settings.language === 'tr' ? 'Tam ekran' : 'Fullscreen', pointerLock: settings.language === 'tr' ? 'İşaretçi kilidi' : 'Pointer lock', midi: 'MIDI', 'idle-detection': settings.language === 'tr' ? 'Etkinlik algılama' : 'Idle detection', 'window-management': settings.language === 'tr' ? 'Pencere yönetimi' : 'Window management', 'display-capture': settings.language === 'tr' ? 'Ekran paylaşımı' : 'Screen capture', popups: settings.language === 'tr' ? 'Açılır pencereler' : 'Pop-ups' } as Record<string, string>)[item.permission] ?? item.permission}{item.setting !== item.effective && <small>{settings.language === 'tr' ? ' (güvenli bağlantı gerekli)' : ' (secure connection required)'}</small>}</span><select aria-label={item.permission} value={item.setting} onChange={(event) => updateSitePermission(item.permission, event.target.value as 'ask' | 'allow' | 'block')}><option value="ask">{settings.language === 'tr' ? 'Sor' : 'Ask'}</option><option value="allow" disabled={siteInfo.connection === 'insecure' && ['notifications', 'geolocation', 'camera', 'microphone', 'clipboard-read'].includes(item.permission)}>{settings.language === 'tr' ? 'İzin ver' : 'Allow'}</option><option value="block">{settings.language === 'tr' ? 'Engelle' : 'Block'}</option></select></label>)}</section>
-        <section className="site-info-data"><h3>{settings.language === 'tr' ? 'Çerezler ve site verileri' : 'Cookies and site data'}</h3><p>{siteInfo?.cookieCount ?? 0} {settings.language === 'tr' ? 'çerez' : 'cookies'}</p>{confirmSiteData ? <div><p>{settings.language === 'tr' ? 'Bu sitenin çerezleri ve yerel verileri silinsin mi?' : 'Clear this site’s cookies and local data?'}</p><button type="button" onClick={clearCurrentSiteData}>{settings.language === 'tr' ? 'Temizle' : 'Clear'}</button><button type="button" onClick={() => setConfirmSiteData(false)}>{settings.language === 'tr' ? 'İptal' : 'Cancel'}</button></div> : <button type="button" onClick={() => setConfirmSiteData(true)}>{settings.language === 'tr' ? 'Site verilerini temizle' : 'Clear site data'}</button>}</section>
-        <footer><button type="button" onClick={resetCurrentSitePermissions}>{settings.language === 'tr' ? 'İzinleri sıfırla' : 'Reset permissions'}</button><button type="button" onClick={() => void invoke('open_site_settings').then(() => { setSiteInfoOpen(false); }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Site ayarları' : 'Site settings'}</button></footer>
-      </aside>}
       {popupListOpen && activeTab?.blockedPopupTargets?.length ? <aside className="popup-list-panel" role="dialog" aria-modal="true" aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'}><header><strong>{settings.language === 'tr' ? 'Açılır pencere engellendi' : 'Pop-up blocked'}</strong><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => setPopupListOpen(false)}>×</button></header><p>{settings.language === 'tr' ? 'Açılmayan bağlantılar:' : 'Blocked links:'}</p>{activeTab.blockedPopupTargets.map((target) => <div className="popup-target" key={target}><span title={target}>{target}</span><button type="button" onClick={() => void invoke('open_blocked_popup', { tabId: activeTab.id, url: target }).then(() => { setPopupListOpen(false); return refreshTabs(); }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bir kez aç' : 'Open once'}</button></div>)}<button type="button" onClick={() => void invoke('allow_site_popups').then(refreshTabs).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bu sitenin açılır pencerelerine her zaman izin ver' : 'Always allow pop-ups from this site'}</button></aside> : null}
       {settingsLoaded && !settings.setupComplete && <div className="first-run-backdrop">
         <section className="first-run-dialog" role="dialog" aria-modal="true" aria-labelledby="first-run-title">

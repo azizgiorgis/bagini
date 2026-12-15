@@ -77,7 +77,6 @@ let panelDialogOpen = false;
 let browserSession: Electron.Session | null = null;
 let activeTabId: string | null = null;
 let permissionPromptOpen = false;
-let siteInfoOpen = false;
 type PendingPermissionRequest = { tabId: string; asked: SitePermissionName[]; callback: (allowed: boolean) => void };
 type PendingPermissionPrompt = { id: string; origin: string; permissions: Set<SitePermissionName>; requests: PendingPermissionRequest[] };
 const pendingPermissionPrompts = new Map<string, PendingPermissionPrompt>();
@@ -612,6 +611,17 @@ function browserLanguage(): 'tr' | 'en' {
   return database?.settings().language === 'en' ? 'en' : 'tr';
 }
 
+function resolvedColorTheme(): 'light' | 'dark' {
+  const theme = database?.settings().theme;
+  return theme === 'light' || theme === 'dark' ? theme : nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+}
+
+function syncAddressSuggestionsTheme() {
+  if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed() && !addressSuggestionsWindow.webContents.isDestroyed()) {
+    addressSuggestionsWindow.webContents.send('bagini:event:address-suggestions-theme', resolvedColorTheme());
+  }
+}
+
 function emitTabs() { emit('tabs-changed', tabSnapshot()); }
 
 function layoutTabs() {
@@ -622,7 +632,7 @@ function layoutTabs() {
   const fullscreen = htmlFullscreenTabId === activeTabId;
   active.view.setBounds({ x: 0, y: fullscreen ? 0 : panelHeight, width: Math.max(1, width), height: Math.max(1, height - (fullscreen ? 0 : panelHeight)) });
   const warningActive = certificateWarnings.has(activeTabId);
-  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !permissionPromptOpen && !siteInfoOpen && !warningActive && !blockedCertificateTabs.has(activeTabId));
+  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !permissionPromptOpen && !warningActive && !blockedCertificateTabs.has(activeTabId));
 }
 
 function requestAddressBarFocus(select = true) {
@@ -1003,7 +1013,7 @@ function reorderTab(fromId: string, toId: string) {
   emitTabs();
 }
 
-function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'passwords' | 'screenshots' | 'downloads', anchor: { left: number; bottom: number; width: number }) {
+function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads', anchor: { left: number; bottom: number; width: number }) {
   if (!mainWindow) return;
   if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
     const existingMode = panelWindow.webContents.getURL().split('mode=')[1]?.split('&')[0];
@@ -1014,7 +1024,7 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'passwords
     return;
   }
   const panelWidth = mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : mode === 'downloads' ? 460 : 390;
-  const panelHeight = mode === 'bookmarks' ? 590 : mode === 'passwords' || mode === 'downloads' || mode === 'site-settings' ? 620 : mode === 'screenshots' ? 260 : 610;
+  const panelHeight = mode === 'bookmarks' ? 590 : mode === 'passwords' || mode === 'downloads' || mode === 'site-settings' || mode === 'site-info' ? 620 : mode === 'screenshots' ? 260 : 610;
   const mainBounds = mainWindow.getBounds();
   const display = screen.getDisplayMatching(mainBounds);
   const x = Math.max(display.workArea.x, Math.min(mainBounds.x + anchor.left + anchor.width - panelWidth,
@@ -1830,7 +1840,7 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
   selectedAddressSuggestion = selected;
   addressSuggestionContentHeight = 0;
   const generation = ++addressSuggestionGeneration;
-  const payload = { items: visibleAddressSuggestions, selected, language: browserLanguage(), generation };
+  const payload = { items: visibleAddressSuggestions, selected, language: browserLanguage(), theme: resolvedColorTheme(), generation };
   if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed() && !addressSuggestionsWindow.webContents.isDestroyed()) {
     if (!addressSuggestionsWindow.webContents.isLoading()) {
       addressSuggestionsWindow.webContents.send('bagini:event:address-suggestions', payload);
@@ -1840,7 +1850,7 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
   const opened = new BrowserWindow({
     width: 1, height: 1, useContentSize: true, parent: mainWindow, frame: false, transparent: false,
     resizable: false, movable: false, show: false, skipTaskbar: true,
-    backgroundColor: '#20232a', autoHideMenuBar: true,
+    backgroundColor: resolvedColorTheme() === 'light' ? '#ffffff' : '#20232a', autoHideMenuBar: true,
     webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });
   addressSuggestionsWindow = opened;
@@ -1881,7 +1891,7 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
   opened.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
   void opened.loadFile(path.join(here, '../electron/suggestions.html')).then(() => {
     if (!opened.isDestroyed() && !opened.webContents.isDestroyed() && addressSuggestionsWindow === opened && visibleAddressSuggestions.length) {
-      const latestPayload = { items: visibleAddressSuggestions, selected: selectedAddressSuggestion, language: browserLanguage(), generation: addressSuggestionGeneration };
+      const latestPayload = { items: visibleAddressSuggestions, selected: selectedAddressSuggestion, language: browserLanguage(), theme: resolvedColorTheme(), generation: addressSuggestionGeneration };
       opened.webContents.send('bagini:event:address-suggestions', latestPayload);
     }
   }).catch(() => { if (!opened.isDestroyed()) opened.close(); });
@@ -1895,7 +1905,7 @@ async function showCertificateWindow(value: string) {
     title: browserLanguage() === 'tr' ? 'Bağlantı sertifikası — Bagin' : 'Connection certificate — Bagin',
     parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
     modal: Boolean(mainWindow && !mainWindow.isDestroyed()), autoHideMenuBar: true,
-    backgroundColor: '#17191f',
+    backgroundColor: database.settings().theme === 'light' || (database.settings().theme === 'system' && !nativeTheme.shouldUseDarkColors) ? '#f3f5f8' : '#191b20',
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });
   const opened = certificateWindow;
@@ -1939,7 +1949,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
 
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
-      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_info_open', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab',
+      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab',
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
@@ -1956,6 +1966,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     selection: new Set(['finish_area_capture', 'cancel_area_capture']),
     panel: new Set([
       'get_settings', 'update_settings', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks',
+      'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'open_certificate_info',
       'list_bookmark_folders', 'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark', 'update_bookmark',
       'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'export_bookmarks', 'select_import_file', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'list_downloads', 'open_download', 'reveal_download',
       'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
@@ -2043,7 +2054,6 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'respond_site_permission_prompt': respondToSitePermissionPrompt(args.id, args.choice); return;
     case 'respond_display_source': respondToDisplaySource(args.id, args.index); return;
     case 'get_site_info': return siteInfoSnapshot();
-    case 'set_site_info_open': siteInfoOpen = args.open === true; layoutTabs(); return;
     case 'set_site_permission': {
       if (!SITE_PERMISSION_NAMES.includes(args.permission) || !['ask', 'allow', 'block'].includes(args.setting)) throw new Error('Site izni geçersiz.');
       const origin = activeSiteOrigin();
@@ -2063,8 +2073,6 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return siteInfoSnapshot();
     }
     case 'open_site_settings': {
-      siteInfoOpen = false;
-      layoutTabs();
       openPanel('site-settings', { left: 0, bottom: TOOLBAR_HEIGHT, width: 360 });
       return;
     }
@@ -2115,7 +2123,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'close_tab': return closeTab(String(args.id));
     case 'reorder_tab': reorderTab(String(args.fromId), String(args.toId)); return;
     case 'open_panel': {
-      if (!['bookmarks', 'settings', 'site-settings', 'passwords', 'screenshots', 'downloads'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
+      if (!['bookmarks', 'settings', 'site-settings', 'site-info', 'passwords', 'screenshots', 'downloads'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
       const anchor = args.anchor;
       if (anchor && ['left', 'bottom', 'width'].some((key) => !Number.isFinite(Number(anchor[key])) || Math.abs(Number(anchor[key])) > 10000)) throw new Error('Panel konumu geçersiz.');
       if (event.sender === panelWindow?.webContents && panelWindow) {
@@ -2337,6 +2345,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       adBlockEnabled = updated.adBlockEnabled;
       const settings = { ...updated, recordingPaused };
       emit('settings-changed', settings);
+      syncAddressSuggestionsTheme();
       return settings;
     }
     case 'set_recording_paused': return setRecordingPaused(args.paused);
@@ -2642,6 +2651,7 @@ function createMainWindow() {
 }
 
 app.whenReady().then(async () => {
+  nativeTheme.on('updated', syncAddressSuggestionsTheme);
   cleanupLegacyCaptureFiles();
   database = new LocalDatabase(app.getPath('userData'));
   thirdPartyCookiesBlockedEnabled = database.thirdPartyCookiesBlocked();
