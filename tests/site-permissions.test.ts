@@ -24,6 +24,27 @@ test('site permission store saves, reads and resets per origin', () => {
   }
 });
 
+test('global defaults and third-party cookie preference remain local settings', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'bagin-site-settings-'));
+  const db = new LocalDatabase(directory);
+  try {
+    assert.equal(db.sitePermissionDefault('notifications'), null);
+    db.setSitePermissionDefault('notifications', 'block');
+    assert.equal(db.sitePermissionDefault('notifications'), 'block');
+    assert.equal(db.thirdPartyCookiesBlocked(), false);
+    db.setThirdPartyCookiesBlocked(true);
+    assert.equal(db.thirdPartyCookiesBlocked(), true);
+    db.setSitePermission('https://example.test', 'camera', 'allow');
+    db.deleteSitePermission('https://example.test', 'camera');
+    assert.equal(db.sitePermission('https://example.test', 'camera'), null);
+    db.resetAllSitePermissions();
+    assert.equal(db.sitePermissions().length, 0);
+  } finally {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('defaults and secure-origin restrictions are explicit', () => {
   assert.equal(defaultSitePermission('notifications'), 'ask');
   assert.equal(defaultSitePermission('geolocation'), 'ask');

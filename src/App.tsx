@@ -3,9 +3,10 @@ import { bookmarkInvoke, copyTextToClipboard, invoke, listen, type UnlistenFn } 
 import logo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 
-type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; permissionPending?: boolean; permissionBlocked?: boolean };
+type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[] };
 type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
 type DisplaySourcePrompt = { id: string; origin: string; audioRequested: boolean; sources: { index: number; name: string }[] };
+type SiteInfo = { origin: string; connection: 'secure' | 'insecure' | 'certificate-bypass'; cookieCount: number; permissions: { permission: string; setting: 'ask' | 'allow' | 'block'; effective: 'ask' | 'allow' | 'block' }[] };
 type SecurityWarning = { tabId: string; url: string; error: string; kind?: 'certificate' | 'connection' };
 type Settings = {
   searchEngine: string;
@@ -146,6 +147,9 @@ function App() {
   const [sitePermissionPrompt, setSitePermissionPrompt] = useState<SitePermissionPrompt | null>(null);
   const [displaySourcePrompt, setDisplaySourcePrompt] = useState<DisplaySourcePrompt | null>(null);
   const [siteInfoOpen, setSiteInfoOpen] = useState(false);
+  const [siteInfo, setSiteInfo] = useState<SiteInfo | null>(null);
+  const [confirmSiteData, setConfirmSiteData] = useState(false);
+  const [popupListOpen, setPopupListOpen] = useState(false);
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
   const closeCapturePreview = useCallback(() => {
     setCapturePreview(null);
@@ -158,6 +162,59 @@ function App() {
   const screenshotButtonRef = useRef<HTMLButtonElement>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
+
+  useEffect(() => {
+    let disposed = false;
+    let stops: UnlistenFn[] = [];
+    void Promise.all([
+      listen<SitePermissionPrompt | null>('site-permission-prompt', ({ payload }) => setSitePermissionPrompt(payload)),
+      listen<DisplaySourcePrompt | null>('display-source-prompt', ({ payload }) => setDisplaySourcePrompt(payload)),
+    ]).then((listeners) => { if (disposed) listeners.forEach((stop) => stop()); else stops = listeners; }).catch(() => undefined);
+    return () => { disposed = true; stops.forEach((stop) => stop()); };
+  }, []);
+
+  useEffect(() => {
+    if (!sitePermissionPrompt && !displaySourcePrompt) return;
+    const dialog = document.querySelector<HTMLElement>('.site-permission-prompt');
+    dialog?.querySelector<HTMLElement>('button')?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (sitePermissionPrompt) void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'dismiss' });
+        if (displaySourcePrompt) void invoke('respond_display_source', { id: displaySourcePrompt.id, index: -1 });
+      } else if (event.key === 'Tab' && dialog) {
+        const buttons = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+        if (!buttons.length) return;
+        const first = buttons[0]; const last = buttons.at(-1)!;
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sitePermissionPrompt, displaySourcePrompt]);
+
+  useEffect(() => {
+    if (!siteInfoOpen) return;
+    void invoke<SiteInfo>('get_site_info').then(setSiteInfo).catch(() => setSiteInfo(null));
+  }, [siteInfoOpen, activeId]);
+
+  useEffect(() => {
+    if (!siteInfoOpen) return;
+    const panel = document.querySelector<HTMLElement>('.site-info-panel');
+    panel?.querySelector<HTMLElement>('button,select')?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setSiteInfoOpen(false); setConfirmSiteData(false); void invoke('set_site_info_open', { open: false }); }
+      if (event.key === 'Tab' && panel) {
+        const items = [...panel.querySelectorAll<HTMLElement>('button:not(:disabled),select:not(:disabled)')];
+        if (!items.length) return;
+        const first = items[0], last = items.at(-1)!;
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [siteInfoOpen]);
 
   const applySnapshot = useCallback((snapshot: TabSnapshot) => {
     setTabs(snapshot.tabs);
@@ -662,6 +719,27 @@ function App() {
     await invoke('open_certificate_info', { url: activeTab.url });
   });
 
+  const openSiteInfo = () => void run(async () => {
+    await invoke('set_site_info_open', { open: true });
+    setSiteInfo(await invoke<SiteInfo>('get_site_info'));
+    setSiteInfoOpen(true);
+  });
+  const closeSiteInfo = () => {
+    setSiteInfoOpen(false);
+    setConfirmSiteData(false);
+    void invoke('set_site_info_open', { open: false });
+  };
+  const updateSitePermission = (permission: string, setting: 'ask' | 'allow' | 'block') => void run(async () => {
+    setSiteInfo(await invoke<SiteInfo>('set_site_permission', { permission, setting }));
+  });
+  const clearCurrentSiteData = () => void run(async () => {
+    setSiteInfo(await invoke<SiteInfo>('clear_site_data'));
+    setConfirmSiteData(false);
+  });
+  const resetCurrentSitePermissions = () => void run(async () => {
+    setSiteInfo(await invoke<SiteInfo>('reset_site_permissions'));
+  });
+
   const chooseSuggestion = (item: AddressSuggestion) => {
     setAddressSuggestionsOpen(false);
     setAddressSuggestions([]);
@@ -882,13 +960,14 @@ function App() {
         <div className="address-area" data-no-drag ref={addressAreaRef}>
           <form className="address-form" onSubmit={(event) => { setAddressSuggestionsOpen(false); setSelectedSuggestion(-1); navigate(event); }}>
             {!bookmarkPage && activeTab?.security === 'insecure'
-              ? <button className="address-security address-insecure" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'insecureLabel')} onClick={() => setSecurityInfoOpen((open) => !open)}><Icon name="warning" /><span>{tr(settings.language, 'insecureLabel')}</span></button>
+              ? <button className="address-security address-insecure" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="warning" /><span>{tr(settings.language, 'insecureLabel')}</span></button>
               : !bookmarkPage && activeTab?.security === 'certificate-bypass'
-                ? <button className="address-security address-insecure" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'insecureLabel')} onClick={() => setSecurityInfoOpen((open) => !open)}><Icon name="warning" /></button>
+                ? <button className="address-security address-insecure" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="warning" /></button>
                 : !bookmarkPage && activeTab?.url.startsWith('https:')
-              ? <button className="address-security" type="button" title={tr(settings.language, 'sslInfo')} aria-label={tr(settings.language, 'sslInfo')} onClick={inspectCertificate}><Icon name="lock" /></button>
+              ? <button className="address-security" type="button" title={tr(settings.language, 'sslInfo')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="lock" /></button>
               : <Icon name="search" className="address-state" />}
-            {!bookmarkPage && activeTab && (activeTab.permissionPending || activeTab.permissionBlocked) && <button className={`address-security permission-indicator ${activeTab.permissionPending ? 'permission-pending' : ''}`} type="button" title={settings.language === 'tr' ? activeTab.permissionPending ? 'Bekleyen site izni' : 'Engellenen site izni' : activeTab.permissionPending ? 'Pending site permission' : 'Blocked site permission'} aria-label={settings.language === 'tr' ? 'Site bilgisi ve izinler' : 'Site information and permissions'} onClick={() => setSiteInfoOpen(true)}><Icon name={activeTab.permissionPending ? 'warning' : 'shield'} /></button>}
+            {!bookmarkPage && activeTab && (activeTab.permissionPending || activeTab.permissionBlocked) && <button className={`address-security permission-indicator ${activeTab.permissionPending ? 'permission-pending' : ''}`} type="button" title={settings.language === 'tr' ? activeTab.permissionPending ? 'Bekleyen site izni' : 'Engellenen site izni' : activeTab.permissionPending ? 'Pending site permission' : 'Blocked site permission'} aria-label={settings.language === 'tr' ? 'Site bilgisi ve izinler' : 'Site information and permissions'} onClick={openSiteInfo}><Icon name={activeTab.permissionPending ? 'warning' : 'shield'} /></button>}
+            {!bookmarkPage && activeTab?.blockedPopups ? <button className="address-security permission-indicator" type="button" title={settings.language === 'tr' ? `${activeTab.blockedPopups} açılır pencere engellendi` : `${activeTab.blockedPopups} pop-ups blocked`} aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'} onClick={() => setPopupListOpen((open) => !open)}><Icon name="warning" /><span>{activeTab.blockedPopups}</span></button> : null}
             <input
               ref={inputRef}
               aria-label={tr(settings.language, 'address')}
@@ -980,7 +1059,14 @@ function App() {
         <div className="site-permission-actions"><button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'block' })}>{settings.language === 'tr' ? 'Engelle' : 'Block'}</button>{sitePermissionPrompt.allowOnce && <button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'once' })}>{settings.language === 'tr' ? 'Bu sefer izin ver' : 'Allow this time'}</button>}<button type="button" className="primary-button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'allow' })}>{settings.language === 'tr' ? 'İzin ver' : 'Allow'}</button><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'dismiss' })}>×</button></div>
       </section>}
       {displaySourcePrompt && <section className="site-permission-prompt display-source-prompt" role="dialog" aria-modal="true" aria-labelledby="display-source-title"><div><strong id="display-source-title">{displaySourcePrompt.origin} — {settings.language === 'tr' ? 'paylaşılacak ekranı seçin' : 'choose a screen to share'}</strong><div className="display-source-list">{displaySourcePrompt.sources.map((source) => <button key={source.index} type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: source.index })}>{source.name}</button>)}</div></div><button type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: -1 })}>{settings.language === 'tr' ? 'İptal' : 'Cancel'}</button></section>}
-      {siteInfoOpen && <section className="site-permission-prompt" role="dialog" aria-modal="true" aria-labelledby="site-info-title"><div><strong id="site-info-title">{activeTab?.url ? (() => { try { return new URL(activeTab.url).origin; } catch { return ''; } })() : ''}</strong><p>{activeTab?.permissionPending ? (settings.language === 'tr' ? 'Bu site için bir izin isteği bekliyor.' : 'A permission request is pending for this site.') : (settings.language === 'tr' ? 'Bu site için engellenen izinler var.' : 'This site has blocked permissions.')}</p></div><button type="button" onClick={() => setSiteInfoOpen(false)}>{settings.language === 'tr' ? 'Kapat' : 'Close'}</button></section>}
+      {siteInfoOpen && <aside className="site-info-panel" role="dialog" aria-modal="true" aria-labelledby="site-info-title">
+        <header><div><small>{settings.language === 'tr' ? 'SİTE BİLGİSİ' : 'SITE INFORMATION'}</small><h2 id="site-info-title">{siteInfo?.origin ?? ''}</h2></div><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={closeSiteInfo}>×</button></header>
+        <section className="site-info-connection"><strong>{siteInfo?.connection === 'secure' ? (settings.language === 'tr' ? 'Bağlantı güvenli' : 'Connection is secure') : siteInfo?.connection === 'certificate-bypass' ? (settings.language === 'tr' ? 'Sertifika hatası geçildi' : 'Certificate warning bypassed') : (settings.language === 'tr' ? 'Güvenli değil' : 'Not secure')}</strong><p>{siteInfo?.connection === 'secure' ? (settings.language === 'tr' ? 'Bu siteye bağlantı HTTPS ile şifreleniyor.' : 'Your connection to this site is encrypted with HTTPS.') : (settings.language === 'tr' ? 'Bu bağlantı güvenli olmayabilir; hassas bilgileri paylaşmayın.' : 'This connection may not be secure; avoid sharing sensitive information.')}</p>{activeTab?.url.startsWith('https:') && <button type="button" onClick={inspectCertificate}>{settings.language === 'tr' ? 'Bağlantı güvenli › Sertifika ayrıntıları' : 'Connection is secure › Certificate details'}</button>}</section>
+        <section className="site-info-permissions"><h3>{settings.language === 'tr' ? 'İzinler' : 'Permissions'}</h3><p>{settings.language === 'tr' ? 'Bazı değişikliklerin etkili olması için sayfayı yenilemeniz gerekebilir.' : 'Some changes may require reloading the page.'}</p>{siteInfo?.permissions.map((item) => <label className="site-info-permission" key={item.permission}><span>{({ notifications: settings.language === 'tr' ? 'Bildirimler' : 'Notifications', geolocation: settings.language === 'tr' ? 'Konum' : 'Location', camera: settings.language === 'tr' ? 'Kamera' : 'Camera', microphone: settings.language === 'tr' ? 'Mikrofon' : 'Microphone', 'clipboard-read': settings.language === 'tr' ? 'Pano okuma' : 'Clipboard read', 'clipboard-sanitized-write': settings.language === 'tr' ? 'Pano yazma' : 'Clipboard write', fullscreen: settings.language === 'tr' ? 'Tam ekran' : 'Fullscreen', pointerLock: settings.language === 'tr' ? 'İşaretçi kilidi' : 'Pointer lock', midi: 'MIDI', 'idle-detection': settings.language === 'tr' ? 'Etkinlik algılama' : 'Idle detection', 'window-management': settings.language === 'tr' ? 'Pencere yönetimi' : 'Window management', 'display-capture': settings.language === 'tr' ? 'Ekran paylaşımı' : 'Screen capture', popups: settings.language === 'tr' ? 'Açılır pencereler' : 'Pop-ups' } as Record<string, string>)[item.permission] ?? item.permission}{item.setting !== item.effective && <small>{settings.language === 'tr' ? ' (güvenli bağlantı gerekli)' : ' (secure connection required)'}</small>}</span><select aria-label={item.permission} value={item.setting} onChange={(event) => updateSitePermission(item.permission, event.target.value as 'ask' | 'allow' | 'block')}><option value="ask">{settings.language === 'tr' ? 'Sor' : 'Ask'}</option><option value="allow" disabled={siteInfo.connection === 'insecure' && ['notifications', 'geolocation', 'camera', 'microphone', 'clipboard-read'].includes(item.permission)}>{settings.language === 'tr' ? 'İzin ver' : 'Allow'}</option><option value="block">{settings.language === 'tr' ? 'Engelle' : 'Block'}</option></select></label>)}</section>
+        <section className="site-info-data"><h3>{settings.language === 'tr' ? 'Çerezler ve site verileri' : 'Cookies and site data'}</h3><p>{siteInfo?.cookieCount ?? 0} {settings.language === 'tr' ? 'çerez' : 'cookies'}</p>{confirmSiteData ? <div><p>{settings.language === 'tr' ? 'Bu sitenin çerezleri ve yerel verileri silinsin mi?' : 'Clear this site’s cookies and local data?'}</p><button type="button" onClick={clearCurrentSiteData}>{settings.language === 'tr' ? 'Temizle' : 'Clear'}</button><button type="button" onClick={() => setConfirmSiteData(false)}>{settings.language === 'tr' ? 'İptal' : 'Cancel'}</button></div> : <button type="button" onClick={() => setConfirmSiteData(true)}>{settings.language === 'tr' ? 'Site verilerini temizle' : 'Clear site data'}</button>}</section>
+        <footer><button type="button" onClick={resetCurrentSitePermissions}>{settings.language === 'tr' ? 'İzinleri sıfırla' : 'Reset permissions'}</button><button type="button" onClick={() => void invoke('open_site_settings').then(() => { setSiteInfoOpen(false); }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Site ayarları' : 'Site settings'}</button></footer>
+      </aside>}
+      {popupListOpen && activeTab?.blockedPopupTargets?.length ? <aside className="popup-list-panel" role="dialog" aria-modal="true" aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'}><header><strong>{settings.language === 'tr' ? 'Açılır pencere engellendi' : 'Pop-up blocked'}</strong><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => setPopupListOpen(false)}>×</button></header><p>{settings.language === 'tr' ? 'Açılmayan bağlantılar:' : 'Blocked links:'}</p>{activeTab.blockedPopupTargets.map((target) => <div className="popup-target" key={target}><span title={target}>{target}</span><button type="button" onClick={() => void invoke('open_blocked_popup', { tabId: activeTab.id, url: target }).then(() => { setPopupListOpen(false); return refreshTabs(); }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bir kez aç' : 'Open once'}</button></div>)}<button type="button" onClick={() => void invoke('allow_site_popups').then(refreshTabs).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bu sitenin açılır pencerelerine her zaman izin ver' : 'Always allow pop-ups from this site'}</button></aside> : null}
       {settingsLoaded && !settings.setupComplete && <div className="first-run-backdrop">
         <section className="first-run-dialog" role="dialog" aria-modal="true" aria-labelledby="first-run-title">
           <div className="first-run-brand"><img src={logo} alt="Bagin" /><span>Bagin</span></div>

@@ -531,6 +531,16 @@ export class LocalDatabase {
   }
   resetSitePermissions(origin: string): void { this.db.prepare('DELETE FROM site_permissions WHERE origin=?').run(origin); }
   resetAllSitePermissions(): void { this.db.prepare('DELETE FROM site_permissions').run(); }
+  deleteSitePermission(origin: string, permission: SitePermissionName): void { this.db.prepare('DELETE FROM site_permissions WHERE origin=? AND permission=?').run(origin, permission); }
+  sitePermissionDefault(permission: SitePermissionName): SitePermissionSetting | null {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key=?').get(`site_permission_default:${permission}`) as { value: string } | undefined;
+    return row?.value === 'ask' || row?.value === 'allow' || row?.value === 'block' ? row.value : null;
+  }
+  setSitePermissionDefault(permission: SitePermissionName, setting: 'ask' | 'block'): void {
+    this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(`site_permission_default:${permission}`, setting);
+  }
+  thirdPartyCookiesBlocked(): boolean { const row = this.db.prepare("SELECT value FROM settings WHERE key='block_third_party_cookies'").get() as { value: string } | undefined; return row?.value === 'true'; }
+  setThirdPartyCookiesBlocked(blocked: boolean): void { this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('block_third_party_cookies', String(blocked)); }
   recordVisit(title: string, url: string, record = true): number | null {
     if (!record) return null;
     const result = this.db.prepare('INSERT INTO history(title,url) VALUES (?,?)').run(title, url);

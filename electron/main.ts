@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
-import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission } from './site-permissions.js';
+import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -77,18 +77,22 @@ let panelDialogOpen = false;
 let browserSession: Electron.Session | null = null;
 let activeTabId: string | null = null;
 let permissionPromptOpen = false;
+let siteInfoOpen = false;
 type PendingPermissionRequest = { tabId: string; asked: SitePermissionName[]; callback: (allowed: boolean) => void };
 type PendingPermissionPrompt = { id: string; origin: string; permissions: Set<SitePermissionName>; requests: PendingPermissionRequest[] };
 const pendingPermissionPrompts = new Map<string, PendingPermissionPrompt>();
 const permissionPromptCounts = new Map<string, number>();
 type PendingDisplaySourceSelection = { tabId: string; sources: Electron.DesktopCapturerSource[]; callback: (streams: Electron.Streams | null) => void };
 const pendingDisplaySourceSelections = new Map<string, PendingDisplaySourceSelection>();
+const recentUserGestureAt = new Map<string, number>();
+const blockedPopupTargets = new Map<string, string[]>();
 let htmlFullscreenTabId: string | null = null;
 let panelHeight = TOOLBAR_HEIGHT;
 let nextTabId = 0;
 let quitting = false;
 let clearingForWindowClose = false;
 let adBlockEnabled = true;
+let thirdPartyCookiesBlockedEnabled = false;
 let capturePreviewVisible = false;
 let rendererContentOverlayVisible = false;
 let selectionWindow: BrowserWindow | null = null;
@@ -407,8 +411,19 @@ function getBrowserSession(): Electron.Session {
   return browserSession;
 }
 
+function cookieSiteKey(value: string): string | null {
+  try {
+    const labels = new URL(value).hostname.toLowerCase().replace(/\.$/, '').split('.').filter(Boolean);
+    if (labels.length < 2) return labels[0] ?? null;
+    const suffix = labels.slice(-2).join('.');
+    const compoundSuffixes = new Set(['co.uk', 'org.uk', 'ac.uk', 'com.au', 'net.au', 'org.au', 'co.jp', 'com.br', 'com.tr', 'org.tr', 'net.tr', 'gov.tr', 'co.nz', 'co.in', 'com.cn']);
+    return labels.slice(-(compoundSuffixes.has(suffix) ? 3 : 2)).join('.');
+  } catch { return null; }
+}
+
 function installAdBlocker() {
-  getBrowserSession().webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+  const webRequest = getBrowserSession().webRequest;
+  webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
     if (!adBlockEnabled || details.resourceType === 'mainFrame') {
       callback({});
       return;
@@ -417,6 +432,25 @@ function installAdBlocker() {
     try { host = new URL(details.url).hostname.toLowerCase().replace(/\.$/, ''); } catch { callback({}); return; }
     const blocked = blockedAdDomains.some((domain) => host === domain || host.endsWith(`.${domain}`));
     callback({ cancel: blocked });
+  });
+  webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+    if (!thirdPartyCookiesBlockedEnabled || !details.initiatorOrigin) { callback({ requestHeaders: details.requestHeaders }); return; }
+    const initiator = cookieSiteKey(details.initiatorOrigin);
+    const destination = cookieSiteKey(details.url);
+    if (initiator && destination && initiator !== destination) {
+      const headers = { ...details.requestHeaders };
+      for (const key of Object.keys(headers)) if (key.toLowerCase() === 'cookie') delete headers[key];
+      callback({ requestHeaders: headers });
+    } else callback({ requestHeaders: details.requestHeaders });
+  });
+  webRequest.onHeadersReceived({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+    if (!thirdPartyCookiesBlockedEnabled || !details.initiatorOrigin) { callback({ responseHeaders: details.responseHeaders }); return; }
+    const initiator = cookieSiteKey(details.initiatorOrigin);
+    const destination = cookieSiteKey(details.url);
+    if (initiator && destination && initiator !== destination) {
+      const responseHeaders = Object.fromEntries(Object.entries(details.responseHeaders ?? {}).filter(([key]) => key.toLowerCase() !== 'set-cookie' && key.toLowerCase() !== 'set-cookie2'));
+      callback({ responseHeaders });
+    } else callback({ responseHeaders: details.responseHeaders });
   });
 }
 
@@ -561,6 +595,8 @@ function tabSnapshot() {
       zoom: view.webContents.isDestroyed() ? 100 : Math.round(view.webContents.getZoomFactor() * 100),
       permissionPending: !!normalizePermissionOrigin(info.url) && pendingPermissionPrompts.has(normalizePermissionOrigin(info.url)!),
       permissionBlocked: storedPermissions.some((item) => item.origin === normalizePermissionOrigin(info.url) && item.setting === 'block'),
+      blockedPopups: blockedPopupTargets.get(info.id)?.length ?? 0,
+      blockedPopupTargets: [...(blockedPopupTargets.get(info.id) ?? [])],
     })),
     activeId: activeTabId,
     securityWarning: warning ? {
@@ -586,7 +622,7 @@ function layoutTabs() {
   const fullscreen = htmlFullscreenTabId === activeTabId;
   active.view.setBounds({ x: 0, y: fullscreen ? 0 : panelHeight, width: Math.max(1, width), height: Math.max(1, height - (fullscreen ? 0 : panelHeight)) });
   const warningActive = certificateWarnings.has(activeTabId);
-  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !permissionPromptOpen && !warningActive && !blockedCertificateTabs.has(activeTabId));
+  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !permissionPromptOpen && !siteInfoOpen && !warningActive && !blockedCertificateTabs.has(activeTabId));
 }
 
 function requestAddressBarFocus(select = true) {
@@ -783,8 +819,32 @@ function permissionOriginForRequest(contents: Electron.WebContents, details: { i
 }
 
 function sitePermissionDecision(origin: string, permission: SitePermissionName): 'ask' | 'allow' | 'block' {
-  const stored = database.sitePermission(origin, permission);
+  const stored = database.sitePermission(origin, permission) ?? database.sitePermissionDefault(permission);
   return resolveSitePermission(origin, permission, stored);
+}
+
+function activeSiteOrigin(): string {
+  const tab = activeTabId ? tabs.get(activeTabId) : null;
+  const origin = tab ? normalizePermissionOrigin(tab.info.url) : null;
+  if (!origin) throw new Error('Bu sayfa için site ayarları kullanılamıyor.');
+  return origin;
+}
+
+async function siteInfoSnapshot() {
+  const origin = activeSiteOrigin();
+  const tab = activeTabId ? tabs.get(activeTabId)! : null;
+  const cookies = browserSession ? await browserSession.cookies.get({ url: origin }) : [];
+  const persisted = database.sitePermissions().filter((item) => item.origin === origin);
+  return {
+    origin,
+    connection: tab?.info.security === 'insecure' || new URL(origin).protocol === 'http:' ? 'insecure' : tab?.info.security === 'certificate-bypass' ? 'certificate-bypass' : 'secure',
+    permissions: SITE_PERMISSION_NAMES.map((permission) => ({
+      permission,
+      setting: persisted.find((item) => item.permission === permission)?.setting ?? database.sitePermissionDefault(permission) ?? defaultSitePermission(permission),
+      effective: sitePermissionDecision(origin, permission),
+    })),
+    cookieCount: cookies.length,
+  };
 }
 
 function permissionsAllowed(origin: string, permissions: SitePermissionName[]): boolean {
@@ -943,7 +1003,7 @@ function reorderTab(fromId: string, toId: string) {
   emitTabs();
 }
 
-function openPanel(mode: 'bookmarks' | 'settings' | 'passwords' | 'screenshots' | 'downloads', anchor: { left: number; bottom: number; width: number }) {
+function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'passwords' | 'screenshots' | 'downloads', anchor: { left: number; bottom: number; width: number }) {
   if (!mainWindow) return;
   if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
     const existingMode = panelWindow.webContents.getURL().split('mode=')[1]?.split('&')[0];
@@ -954,7 +1014,7 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'passwords' | 'screenshots' 
     return;
   }
   const panelWidth = mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : mode === 'downloads' ? 460 : 390;
-  const panelHeight = mode === 'bookmarks' ? 590 : mode === 'passwords' || mode === 'downloads' ? 620 : mode === 'screenshots' ? 260 : 610;
+  const panelHeight = mode === 'bookmarks' ? 590 : mode === 'passwords' || mode === 'downloads' || mode === 'site-settings' ? 620 : mode === 'screenshots' ? 260 : 610;
   const mainBounds = mainWindow.getBounds();
   const display = screen.getDisplayMatching(mainBounds);
   const x = Math.max(display.workArea.x, Math.min(mainBounds.x + anchor.left + anchor.width - panelWidth,
@@ -1391,7 +1451,10 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   }
 
   contents.on('did-start-navigation', (_event, _navigationUrl, _isInPlace, isMainFrame) => {
-    if (isMainFrame) cancelPermissionPromptForTab(id);
+      if (isMainFrame) {
+        cancelPermissionPromptForTab(id);
+        blockedPopupTargets.delete(id);
+      }
   });
 
   // Do not attach a certificate-error callback to individual WebContents.
@@ -1414,6 +1477,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
 
   contents.on('context-menu', (_event, params) => showPageContextMenu(contents, id, url, params));
   contents.on('before-input-event', (event, inputEvent) => {
+    if (inputEvent.type === 'keyDown' || inputEvent.type === 'rawKeyDown') recentUserGestureAt.set(id, Date.now());
     const key = inputEvent.key.toLowerCase();
     const zoomKeyEvent = inputEvent.type === 'keyDown' || inputEvent.type === 'rawKeyDown';
     if ((inputEvent.control || inputEvent.meta) && key === 't') {
@@ -1444,6 +1508,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     }
   });
   contents.on('input-event', (event, inputEvent) => {
+    if (inputEvent.type === 'mouseDown') recentUserGestureAt.set(id, Date.now());
     if (inputEvent.type !== 'mouseWheel') return;
     const wheel = inputEvent as Electron.MouseWheelInputEvent;
     const deltaX = wheel.deltaX ?? 0;
@@ -1479,7 +1544,10 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     const popupOptions = details.disposition === 'new-window'
       ? authPopupWindowOptions(details.features ?? '', mainWindow ?? undefined)
       : null;
-    if (popupOptions && authPopupAllowed(details.url, currentHost)) {
+    const userGesture = Date.now() - (recentUserGestureAt.get(id) ?? 0) <= 1500;
+    const popupOrigin = normalizePermissionOrigin(contents.getURL());
+    const popupsAllowed = !!popupOrigin && sitePermissionDecision(popupOrigin, 'popups') === 'allow';
+    if (popupOptions && userGesture && authPopupAllowed(details.url, currentHost)) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: { ...popupOptions, title: 'Kimlik doğrulama' },
@@ -1487,8 +1555,12 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     }
     // Regular links, including un-sized window.open() calls, belong in browser tabs.
     const target = isWebUrl(details.url);
-    if (target && ['foreground-tab', 'background-tab', 'new-window'].includes(details.disposition)) {
+    if (target && (userGesture || popupsAllowed) && ['foreground-tab', 'background-tab', 'new-window'].includes(details.disposition)) {
       openWebTargetAsTab(target.toString(), details.disposition, id);
+    } else if (target && !userGesture && !popupsAllowed) {
+      const existing = blockedPopupTargets.get(id) ?? [];
+      if (!existing.includes(target.toString())) blockedPopupTargets.set(id, [...existing, target.toString()].slice(-20));
+      emitTabs();
     }
     return { action: 'deny' };
   });
@@ -1596,6 +1668,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     if (!existing || existing.view.webContents !== contents) return;
     tabs.delete(id);
     cancelPermissionPromptForTab(id);
+    blockedPopupTargets.delete(id);
+    recentUserGestureAt.delete(id);
     historyVisitByTab.delete(id);
     certificateWarnings.delete(id);
     certificateApprovals.delete(id);
@@ -1666,6 +1740,8 @@ function closeTab(id: string) {
   }
   tabs.delete(id);
   cancelPermissionPromptForTab(id);
+  blockedPopupTargets.delete(id);
+  recentUserGestureAt.delete(id);
   historyVisitByTab.delete(id);
   if (wasActive && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && !item.view.webContents.isDestroyed()) {
     mainWindow.contentView.removeChildView(item.view);
@@ -1863,7 +1939,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
 
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
-      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab',
+      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_info_open', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab',
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
@@ -1966,6 +2042,71 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'list_tabs': return tabSnapshot();
     case 'respond_site_permission_prompt': respondToSitePermissionPrompt(args.id, args.choice); return;
     case 'respond_display_source': respondToDisplaySource(args.id, args.index); return;
+    case 'get_site_info': return siteInfoSnapshot();
+    case 'set_site_info_open': siteInfoOpen = args.open === true; layoutTabs(); return;
+    case 'set_site_permission': {
+      if (!SITE_PERMISSION_NAMES.includes(args.permission) || !['ask', 'allow', 'block'].includes(args.setting)) throw new Error('Site izni geçersiz.');
+      const origin = activeSiteOrigin();
+      database.setSitePermission(origin, args.permission as SitePermissionName, args.setting);
+      emitTabs();
+      return siteInfoSnapshot();
+    }
+    case 'clear_site_data': {
+      const origin = activeSiteOrigin();
+      await browserSession?.clearStorageData({ origin, storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage', 'filesystem'] });
+      return siteInfoSnapshot();
+    }
+    case 'reset_site_permissions': {
+      const origin = activeSiteOrigin();
+      database.resetSitePermissions(origin);
+      emitTabs();
+      return siteInfoSnapshot();
+    }
+    case 'open_site_settings': {
+      siteInfoOpen = false;
+      layoutTabs();
+      openPanel('site-settings', { left: 0, bottom: TOOLBAR_HEIGHT, width: 360 });
+      return;
+    }
+    case 'site_settings_summary': return {
+      defaults: SITE_PERMISSION_NAMES.map((permission) => ({ permission, setting: database.sitePermissionDefault(permission) ?? defaultSitePermission(permission) })),
+      exceptions: database.sitePermissions(),
+      thirdPartyCookiesBlocked: database.thirdPartyCookiesBlocked(),
+    };
+    case 'set_global_site_permission': {
+      if (!SITE_PERMISSION_NAMES.includes(args.permission) || !['ask', 'block'].includes(args.setting)) throw new Error('Varsayılan site izni geçersiz.');
+      database.setSitePermissionDefault(args.permission as SitePermissionName, args.setting);
+      emitTabs();
+      return;
+    }
+    case 'delete_site_permission_exception': {
+      if (!SITE_PERMISSION_NAMES.includes(args.permission) || typeof args.origin !== 'string' || normalizePermissionOrigin(args.origin) !== args.origin) throw new Error('Site izni istisnası geçersiz.');
+      database.deleteSitePermission(args.origin, args.permission as SitePermissionName);
+      emitTabs();
+      return;
+    }
+    case 'reset_all_site_permissions': database.resetAllSitePermissions(); emitTabs(); return;
+    case 'set_third_party_cookies_blocked':
+      if (typeof args.blocked !== 'boolean') throw new Error('Çerez ayarı geçersiz.');
+      database.setThirdPartyCookiesBlocked(args.blocked);
+      thirdPartyCookiesBlockedEnabled = args.blocked;
+      return;
+    case 'open_blocked_popup': {
+      const tabId = String(args.tabId ?? '');
+      const requested = isWebUrl(String(args.url ?? ''))?.toString();
+      const pending = blockedPopupTargets.get(tabId) ?? [];
+      if (!requested || !pending.includes(requested) || !tabs.has(tabId)) throw new Error('Açılır pencere artık kullanılamıyor.');
+      blockedPopupTargets.set(tabId, pending.filter((url) => url !== requested));
+      createTab(requested);
+      emitTabs();
+      return;
+    }
+    case 'allow_site_popups': {
+      const origin = activeSiteOrigin();
+      database.setSitePermission(origin, 'popups', 'allow');
+      emitTabs();
+      return;
+    }
     case 'create_tab': {
       const input = String(args.input ?? 'bagini://newtab');
       return createTab(input, { focusAddressBar: input === 'bagini://newtab' });
@@ -1974,7 +2115,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'close_tab': return closeTab(String(args.id));
     case 'reorder_tab': reorderTab(String(args.fromId), String(args.toId)); return;
     case 'open_panel': {
-      if (!['bookmarks', 'settings', 'passwords', 'screenshots', 'downloads'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
+      if (!['bookmarks', 'settings', 'site-settings', 'passwords', 'screenshots', 'downloads'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
       const anchor = args.anchor;
       if (anchor && ['left', 'bottom', 'width'].some((key) => !Number.isFinite(Number(anchor[key])) || Math.abs(Number(anchor[key])) > 10000)) throw new Error('Panel konumu geçersiz.');
       if (event.sender === panelWindow?.webContents && panelWindow) {
@@ -2503,6 +2644,7 @@ function createMainWindow() {
 app.whenReady().then(async () => {
   cleanupLegacyCaptureFiles();
   database = new LocalDatabase(app.getPath('userData'));
+  thirdPartyCookiesBlockedEnabled = database.thirdPartyCookiesBlocked();
   vault = new LoginVault(database, secretStorage);
   if (process.env.DEBUG_PW === '1') {
     try {
