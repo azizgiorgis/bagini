@@ -1214,6 +1214,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   tabs.set(id, { info, view });
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
+  // Chromium's default mode shares zoom by origin, so the Settings control
+  // and Ctrl/Cmd + wheel remain consistent across tabs on the same site.
+  contents.setZoomMode('default');
   {
     contents.on('preload-error', (_event, _preloadPath, error) => {
       writeCrashDiagnostic('Preload', 'preload-error', error instanceof Error ? error.name : 'Error');
@@ -1277,12 +1280,6 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     const wheel = inputEvent as Electron.MouseWheelInputEvent;
     const deltaX = wheel.deltaX ?? 0;
     const deltaY = wheel.deltaY ?? 0;
-    const modifiers = wheel.modifiers ?? [];
-    if (modifiers.some((modifier) => modifier === 'control' || modifier === 'ctrl' || modifier === 'meta' || modifier === 'command' || modifier === 'cmd')) {
-      event.preventDefault();
-      if (deltaY !== 0) changePageZoom(contents, deltaY < 0 ? 1 : -1);
-      return;
-    }
     if (process.platform === 'darwin') return;
     if (!wheel.hasPreciseScrollingDeltas || Math.abs(deltaX) < 90 || Math.abs(deltaX) < Math.abs(deltaY) * 1.35) return;
     const now = Date.now();
@@ -2352,6 +2349,14 @@ app.whenReady().then(async () => {
     if (Object.keys(args).length > 64) throw new Error('IPC argüman sayısı sınırı aşıldı.');
     return invokeCommand(event, request.command, args);
   });
+  ipcMain.on('bagini:zoom-wheel', (event, direction: unknown) => {
+    if (direction !== 'in' && direction !== 'out') return;
+    const tab = [...tabs.values()].find((candidate) => candidate.view.webContents === event.sender);
+    if (!tab || tab.info.id !== activeTabId || event.sender.isDestroyed()) return;
+    try { if (!event.senderFrame || event.senderFrame.parent !== null) return; } catch { return; }
+    if (!isWebUrl(event.sender.getURL())) return;
+    changePageZoom(event.sender, direction === 'in' ? 1 : -1);
+  });
   ipcMain.on('bagini:login-candidate', (event, candidate: unknown) => { if (loginE2eMode) console.info('LOGIN_TEST_STAGE candidate-received'); void offerPasswordSave(event, candidate).catch(() => {}); });
   ipcMain.on('bagini:login-form-ready', (event) => { if (loginE2eMode) console.info('LOGIN_TEST_STAGE form-ready'); void autofillSavedLogin(event).catch(() => {}); });
   ipcMain.on('bagini:login-preload-ready', () => { if (loginE2eMode) console.info('LOGIN_TEST_STAGE preload-ready'); });
@@ -2423,7 +2428,10 @@ app.whenReady().then(async () => {
     const testTab = createTab('bagini://newtab', { focusAddressBar: true });
     const testContents = tabs.get(testTab.id)?.view.webContents;
     if (!testContents) { console.info('LOGIN_TEST_RESULT tab=failed'); app.exit(1); return; }
+    const fixtureContents = testContents;
     const timeout = setTimeout(() => { if (loginE2eFinished) return; loginE2eFinished = true; console.info('LOGIN_TEST_RESULT timeout=true'); app.exit(1); }, 30_000);
+    let loginZoomTestChecked = false;
+    let loginZoomTestPassed = false;
     testContents.on('did-fail-load', (_event, code, _description, _validatedURL, isMainFrame) => { if (isMainFrame) console.info(`LOGIN_TEST_STAGE load-failed code=${code}`); });
     testContents.on('preload-error', () => { console.info('LOGIN_TEST_STAGE preload-error'); });
     testContents.on('did-finish-load', () => {
@@ -2435,11 +2443,34 @@ app.whenReady().then(async () => {
         void testContents.loadURL(testUrl!.toString()).catch(() => { console.info('LOGIN_TEST_RESULT navigation=failed'); app.exit(1); });
         return;
       }
+      if (testContents.getURL().includes('/login') && !loginZoomTestChecked) {
+        loginZoomTestChecked = true;
+        const before = testContents.getZoomLevel();
+        try {
+          testContents.sendInputEvent({ type: 'mouseWheel', x: 20, y: 20, deltaY: -120, canScroll: true, modifiers: ['control'] });
+        } catch {
+          console.info('LOGIN_TEST_STAGE ctrl-wheel-zoom=send-failed'); app.exit(1); return;
+        }
+        setTimeout(() => {
+          if (testContents.isDestroyed()) return;
+          const after = testContents.getZoomLevel();
+          loginZoomTestPassed = after !== before;
+          console.info(`LOGIN_TEST_STAGE ctrl-wheel-zoom=${loginZoomTestPassed ? 'passed' : 'failed'} levelChanged=${loginZoomTestPassed}`);
+          testContents.setZoomFactor(1);
+          if (!loginZoomTestPassed) { app.exit(1); return; }
+          submitLoginFixture();
+        }, 80);
+        return;
+      }
       if (testContents.getURL().includes('/login') && !loginE2eFormSubmitted && !loginPromptWindow) {
-        loginE2eFormSubmitted = true;
-        setTimeout(() => { if (testContents.isDestroyed()) return; void testContents.executeJavaScript(`(() => { const u=document.querySelector('input[name="username"]'),p=document.querySelector('input[name="password"]'),f=document.querySelector('form'); if(!u||!p||!f||u.getBoundingClientRect().width===0||p.getBoundingClientRect().width===0)return false; u.value=${JSON.stringify(testUsername)};u.dispatchEvent(new Event('input',{bubbles:true}));p.value=${JSON.stringify(testPassword)};p.dispatchEvent(new Event('input',{bubbles:true}));f.requestSubmit();return true; })()`, true).then((submitted) => { if (!submitted) { console.info('LOGIN_TEST_RESULT submit=failed'); app.exit(1); } }).catch(() => { console.info('LOGIN_TEST_RESULT submit=failed'); app.exit(1); }); }, 500);
+        submitLoginFixture();
       }
     });
+    function submitLoginFixture() {
+      if (!loginZoomTestPassed || loginE2eFormSubmitted || loginPromptWindow) return;
+      loginE2eFormSubmitted = true;
+      setTimeout(() => { if (fixtureContents.isDestroyed()) return; void fixtureContents.executeJavaScript(`(() => { const u=document.querySelector('input[name="username"]'),p=document.querySelector('input[name="password"]'),f=document.querySelector('form'); if(!u||!p||!f||u.getBoundingClientRect().width===0||p.getBoundingClientRect().width===0)return false; u.value=${JSON.stringify(testUsername)};u.dispatchEvent(new Event('input',{bubbles:true}));p.value=${JSON.stringify(testPassword)};p.dispatchEvent(new Event('input',{bubbles:true}));f.requestSubmit();return true; })()`, true).then((submitted) => { if (!submitted) { console.info('LOGIN_TEST_RESULT submit=failed'); app.exit(1); } }).catch(() => { console.info('LOGIN_TEST_RESULT submit=failed'); app.exit(1); }); }, 500);
+    }
     const guard = setTimeout(() => { if (!loginE2eFinished) { loginE2eFinished = true; clearTimeout(timeout); console.info(`LOGIN_TEST_RESULT submit=not-observed started=${loginE2eSubmitted} finished=${loginE2eFormSubmitted}`); app.exit(1); } }, 8000);
     void guard;
   } else restoreStartupTabs();

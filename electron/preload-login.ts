@@ -38,6 +38,15 @@ function installPasswordHooks() {
   window.addEventListener('pagehide', () => observer.disconnect(), { once: true });
 }
 
+function installCtrlWheelZoomHook() {
+  window.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    if (event.deltaY === 0) return;
+    ipcRenderer.send('bagini:zoom-wheel', event.deltaY < 0 ? 'in' : 'out');
+  }, { passive: false, capture: true });
+}
+
 try {
   if (isLauncher()) {
     contextBridge.exposeInMainWorld('baginLauncher', {
@@ -51,6 +60,7 @@ try {
       },
     });
   }
+  installCtrlWheelZoomHook();
   installPasswordHooks();
   ipcRenderer.send('bagini:login-preload-ready');
 } catch (error) {
