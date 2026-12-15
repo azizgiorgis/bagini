@@ -29,6 +29,7 @@ const TOOLBAR_HEIGHT = 86;
 const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
 const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
+const loadingTabs = new Set<string>();
 type CertificateWarning = { tabId: string; url: string; error: string; host: string; fingerprint: string; previousUrl: string | null; kind: 'certificate' | 'connection' };
 type CertificateApproval = { fingerprint: string };
 const certificateWarnings = new Map<string, CertificateWarning>();
@@ -547,7 +548,11 @@ function screenshotBuffer(value: unknown): Buffer {
 function tabSnapshot() {
   const warning = activeTabId ? certificateWarnings.get(activeTabId) : null;
   return {
-    tabs: [...tabs.values()].map(({ info }) => info),
+    tabs: [...tabs.values()].map(({ info, view }) => ({
+      ...info,
+      zoom: view.webContents.isDestroyed() ? 100 : Math.round(view.webContents.getZoomFactor() * 100),
+      loading: loadingTabs.has(info.id),
+    })),
     activeId: activeTabId,
     securityWarning: warning ? {
       tabId: warning.tabId,
@@ -734,6 +739,7 @@ function setActivePageZoom(direction: -1 | 0 | 1): number {
       ? PAGE_ZOOM_LEVELS.find((level) => level > current + 0.005) ?? PAGE_ZOOM_LEVELS.at(-1)!
       : [...PAGE_ZOOM_LEVELS].reverse().find((level) => level < current - 0.005) ?? PAGE_ZOOM_LEVELS[0];
   contents.setZoomFactor(next);
+  emitTabs();
   return Math.round(next * 100);
 }
 
@@ -749,6 +755,7 @@ function changePageZoom(contents: Electron.WebContents, direction: -1 | 1) {
     ? PAGE_ZOOM_LEVELS.find((level) => level > current + 0.005) ?? PAGE_ZOOM_LEVELS.at(-1)!
     : [...PAGE_ZOOM_LEVELS].reverse().find((level) => level < current - 0.005) ?? PAGE_ZOOM_LEVELS[0];
   contents.setZoomFactor(next);
+  if (activeTabId && tabs.get(activeTabId)?.view.webContents === contents) emitTabs();
 }
 
 function insertTabAfter(id: string, sourceTabId?: string) {
@@ -1217,6 +1224,13 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   // Chromium's default mode shares zoom by origin, so the Settings control
   // and Ctrl/Cmd + wheel remain consistent across tabs on the same site.
   contents.setZoomMode('default');
+  contents.on('did-start-loading', () => {
+    loadingTabs.add(id);
+    emitTabs();
+  });
+  contents.on('did-stop-loading', () => {
+    if (loadingTabs.delete(id)) emitTabs();
+  });
   {
     contents.on('preload-error', (_event, _preloadPath, error) => {
       writeCrashDiagnostic('Preload', 'preload-error', error instanceof Error ? error.name : 'Error');
@@ -1255,6 +1269,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && key === '0') {
       event.preventDefault();
       contents.setZoomFactor(1);
+      if (activeTabId === id) emitTabs();
     } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && (key === '+' || key === '=' || key === 'add')) {
       event.preventDefault();
       changePageZoom(contents, 1);
@@ -1387,6 +1402,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     emitTabs();
   });
   contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
+    if (isMainFrame && code !== -3 && loadingTabs.delete(id)) emitTabs();
     if (code <= -100 && code > -300) writeCrashDiagnostic('Network', isMainFrame ? 'did-fail-load-main-frame' : 'did-fail-load-subresource', code);
     if (!isMainFrame || code === -3 || certificateWarnings.has(id)) return;
     // Keep network diagnostics inside Electron and show a local,
@@ -1427,6 +1443,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     const existing = tabs.get(id);
     if (!existing || existing.view.webContents !== contents) return;
     tabs.delete(id);
+    loadingTabs.delete(id);
     historyVisitByTab.delete(id);
     certificateWarnings.delete(id);
     certificateApprovals.delete(id);
@@ -1496,6 +1513,7 @@ function closeTab(id: string) {
     htmlFullscreenTabId = null;
   }
   tabs.delete(id);
+  loadingTabs.delete(id);
   historyVisitByTab.delete(id);
   if (wasActive && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && !item.view.webContents.isDestroyed()) {
     mainWindow.contentView.removeChildView(item.view);

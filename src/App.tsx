@@ -3,7 +3,7 @@ import { bookmarkInvoke, copyTextToClipboard, invoke, listen, type UnlistenFn } 
 import logo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 
-type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass' };
+type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean };
 type SecurityWarning = { tabId: string; url: string; error: string; kind?: 'certificate' | 'connection' };
 type Settings = {
   searchEngine: string;
@@ -871,7 +871,7 @@ function App() {
           <div className="navigation">
           <button className="icon-button" type="button" title={tr(settings.language, 'back')} aria-label={tr(settings.language, 'back')} disabled={!activeId} onClick={() => navigateAction('go_back')}><Icon name="back" /></button>
           <button className="icon-button" type="button" title={tr(settings.language, 'forward')} aria-label={tr(settings.language, 'forward')} disabled={!activeId} onClick={() => navigateAction('go_forward')}><Icon name="forward" /></button>
-          <button className="icon-button" type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')}><Icon name="reload" /></button>
+          <button className={`icon-button refresh-button${activeTab?.loading ? ' is-loading' : ''}`} type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')}><Icon name="reload" /></button>
           </div>
 
         <div className="address-area" data-no-drag ref={addressAreaRef}>
@@ -909,6 +909,13 @@ function App() {
               }}
               placeholder={tr(settings.language, 'address')}
             />
+            {!bookmarkPage && activeTab && (activeTab.zoom ?? 100) !== 100 && <button
+              className="address-zoom"
+              type="button"
+              title={settings.language === 'tr' ? `Yakınlaştırma: ${activeTab.zoom}% (sıfırlamak için tıkla)` : `Zoom: ${activeTab.zoom}% (click to reset)`}
+              aria-label={settings.language === 'tr' ? `Yakınlaştırma: ${activeTab.zoom}%, sıfırlamak için tıkla` : `Zoom: ${activeTab.zoom}%, click to reset`}
+              onClick={() => void invoke('reset_page_zoom').catch((error) => setNotice(String(error)))}
+            ><Icon name="search" /><span>{activeTab.zoom}%</span></button>}
             {url && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
           </form>
         </div>
