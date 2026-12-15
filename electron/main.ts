@@ -666,7 +666,7 @@ function persistOpenTabs() {
     database.saveOpenTabs(tabsBeforeRecordingPause);
     return;
   }
-  const visibleTabs = [...tabs.values()].filter(({ info }) => info.url === 'bagini://newtab' || Boolean(isWebUrl(info.url)));
+  const visibleTabs = [...tabs.values()].filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://settings'].includes(info.url) || Boolean(isWebUrl(info.url)));
   const activeIndex = visibleTabs.findIndex(({ info }) => info.id === activeTabId);
   database.saveOpenTabs(visibleTabs.map(({ info }, index) => ({ url: info.url, active: index === activeIndex })));
 }
@@ -680,7 +680,7 @@ function setRecordingPaused(paused: unknown) {
   if (paused === recordingPaused) return appSettings();
   if (paused) {
     tabsBeforeRecordingPause = [...tabs.values()]
-      .filter(({ info }) => info.url === 'bagini://newtab' || Boolean(isWebUrl(info.url)))
+      .filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://settings'].includes(info.url) || Boolean(isWebUrl(info.url)))
       .map(({ info }) => ({ url: info.url, active: info.id === activeTabId }));
     recordingPaused = true;
   } else {
@@ -1447,14 +1447,16 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const isSupportPage = input === 'bagini://support';
   const isAboutPage = input === 'bagini://about';
   const isNewTabPage = input === 'bagini://newtab';
-  const isInternalPage = isSupportPage || isAboutPage || isNewTabPage;
+  const isBookmarksPage = input === 'bagini://bookmarks';
+  const isSettingsPage = input === 'bagini://settings';
+  const isInternalPage = isSupportPage || isAboutPage || isNewTabPage || isBookmarksPage || isSettingsPage;
   const url = isInternalPage ? input : resolveInput(input);
   const loadUrl = options.viewSource ? `view-source:${url}` : url;
   const id = `page-${++nextTabId}`;
   const view = new WebContentsView({
     webPreferences: {
       session: getBrowserSession(),
-      preload: path.join(here, 'preload-login.cjs'),
+      preload: path.join(here, isSettingsPage ? 'preload.cjs' : 'preload-login.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -1466,7 +1468,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
   const info: TabInfo = {
     id,
-    title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : isNewTabPage ? 'Yeni sekme' : new URL(url).hostname,
+    title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : isNewTabPage ? 'Yeni sekme' : isBookmarksPage ? 'Yer imleri' : isSettingsPage ? 'Ayarlar' : new URL(url).hostname,
     url: loadUrl,
     security: isWebUrl(loadUrl)?.protocol === 'http:' ? 'insecure' : isWebUrl(loadUrl)?.protocol === 'https:' ? 'secure' : undefined,
   };
@@ -1737,8 +1739,10 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
         language: browserLanguage(),
         theme: database.settings().theme,
       } })
-      : isNewTabPage
+      : isNewTabPage || isBookmarksPage
         ? contents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage(), theme: database.settings().theme } })
+        : isSettingsPage
+          ? contents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'settings', fullpage: 'true', language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
         : contents.loadURL(loadUrl);
   void load.catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
   if (options.focusAddressBar && isNewTabPage) {

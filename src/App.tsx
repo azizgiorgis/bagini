@@ -411,6 +411,10 @@ function App() {
   }, [bookmarkPage, activeId, activeTab?.url, settingsLoaded, settings.setupComplete, securityInfoOpen, popupListOpen, settings.language]);
 
   useEffect(() => {
+    setBookmarkPage(activeTab?.url === 'bagini://bookmarks');
+  }, [activeId, activeTab?.url]);
+
+  useEffect(() => {
     if (!settingsLoaded) return;
     setSetupLanguage(settings.language);
     setSetupTheme(settings.theme);
@@ -605,12 +609,15 @@ function App() {
     }).catch((error) => setNotice(String(error)));
   };
 
-  const openBookmarksPage = () => {
+  const openBookmarksPage = () => void run(async () => {
     setPopover(null);
     setBookmarkPageSearch('');
     setSelectedBookmarkFolder(null);
-    setBookmarkPage(true);
-  };
+    const existing = tabs.find((tab) => tab.url === 'bagini://bookmarks');
+    if (existing) await invoke('activate_tab', { id: existing.id });
+    else await invoke('create_tab', { input: 'bagini://bookmarks' });
+    await refreshTabs();
+  });
 
   const openBookmarkUrl = (target: string) => void run(async () => {
     if (activeId) await invoke('navigate_tab', { id: activeId, input: target });
@@ -1058,7 +1065,7 @@ function App() {
             <button type="button" className="subtle-button" onClick={exportBookmarksHtml}>{tr(settings.language, 'exportHtml')}</button>
             <button type="button" className="subtle-button" onClick={() => createBookmarkFolder()}>{tr(settings.language, 'newFolder')}</button>
             <button type="button" className="primary-button" onClick={() => openBookmarkEditor()}><Icon name="plus" />{tr(settings.language, 'addBookmark')}</button>
-            <button type="button" className="icon-button bookmarks-return" title={tr(settings.language, 'backToPage')} aria-label={tr(settings.language, 'backToPage')} onClick={() => setBookmarkPage(false)}><Icon name="close" /></button>
+            <button type="button" className="icon-button bookmarks-return" title={tr(settings.language, 'backToPage')} aria-label={tr(settings.language, 'backToPage')} onClick={() => { if (activeId) void run(() => invoke('close_tab', { id: activeId }).then(() => refreshTabs())); }}><Icon name="close" /></button>
           </div>
         </header>
         <div className="bookmarks-page-tools">
