@@ -155,17 +155,25 @@ function externalUrlFromArgs(args: string[]): string | null {
   return null;
 }
 
-let pendingExternalUrl: string | null = null;
+const pendingExternalUrls: string[] = [];
+const initialExternalUrl = externalUrlFromArgs(process.argv);
+if (initialExternalUrl) pendingExternalUrls.push(initialExternalUrl);
+
 function openExternalUrl(value: string) {
   const target = isWebUrl(value);
   if (!target) return;
-  if (!database || !mainWindow) { pendingExternalUrl = target.toString(); return; }
-  const active = activeTabId ? tabs.get(activeTabId) : null;
-  if (active && !active.view.webContents.isDestroyed()) void active.view.webContents.loadURL(target.toString());
-  else createTab(target.toString());
+  if (!database || !mainWindow) { pendingExternalUrls.push(target.toString()); return; }
+  createTab(target.toString());
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+function openPendingExternalUrls() {
+  while (pendingExternalUrls.length) {
+    const target = pendingExternalUrls.shift();
+    if (target) openExternalUrl(target);
+  }
 }
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
@@ -811,7 +819,7 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'passwords' | 'screenshots' 
     }, 180);
   });
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, language: browserLanguage(), theme: database.settings().theme } })
+  void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
     .then(() => { if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) opened.show(); })
     .catch(() => { if (!opened.isDestroyed()) opened.close(); });
 }
@@ -2438,11 +2446,7 @@ app.whenReady().then(async () => {
   if (database.settings().checkUpdatesOnStartup) setTimeout(() => {
     if (app.isPackaged) void autoUpdater.checkForUpdates().catch((error) => emit('update-status', { state: 'error', message: String(error) }));
   }, 4500);
-  if (pendingExternalUrl) {
-    const target = pendingExternalUrl;
-    pendingExternalUrl = null;
-    setTimeout(() => openExternalUrl(target), 1200);
-  }
+  if (pendingExternalUrls.length) setTimeout(openPendingExternalUrls, 1200);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length !== 0) return;
     createMainWindow();

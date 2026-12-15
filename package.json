@@ -1,21 +1,12 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.32",
+  "version": "0.1.33",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
   "homepage": "https://azizgiorgis.github.io/bagini/",
   "repository": "github:azizgiorgis/bagini",
-  "protocols": [
-    {
-      "name": "Bagin HTTP links",
-      "schemes": [
-        "http",
-        "https"
-      ]
-    }
-  ],
   "main": "dist-electron/main.cjs",
   "type": "module",
   "scripts": {
@@ -57,6 +48,15 @@
     "appId": "app.bagin.browser",
     "productName": "Bagin",
     "copyright": "Copyright © 2026 Atilla Yılmaz",
+    "protocols": [
+      {
+        "name": "Bagin web links",
+        "schemes": [
+          "http",
+          "https"
+        ]
+      }
+    ],
     "files": [
       "dist/index.html",
       "dist/assets/**",
@@ -90,7 +90,16 @@
         "AppImage",
         "deb"
       ],
-      "category": "Network;WebBrowser;"
+      "category": "Network;WebBrowser;",
+      "mimeTypes": [
+        "x-scheme-handler/http",
+        "x-scheme-handler/https",
+        "text/html",
+        "application/xhtml+xml"
+      ],
+      "executableArgs": [
+        "%U"
+      ]
     },
     "win": {
       "icon": "build/icons/icon.ico",
@@ -98,6 +107,11 @@
       "target": [
         "nsis"
       ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "include": "build/installer.nsh"
     },
     "mac": {
       "icon": "build/icons/icon.icns",
