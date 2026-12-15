@@ -23,7 +23,7 @@ const chromeCompatibleUserAgent = `Mozilla/5.0 (${chromePlatformToken(process.pl
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
-  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html']
+  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html']
     .map((file) => path.resolve(here, `../electron/${file}`)),
 ]);
 const TOOLBAR_HEIGHT = 86;
@@ -65,6 +65,8 @@ const pendingLoginCandidates = new Map<string, { origin: string; username: strin
 let mainWindow: BrowserWindow | null = null;
 let historyWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
+let findBarWindow: BrowserWindow | null = null;
+let findBarTabId: string | null = null;
 let addressSuggestionsWindow: BrowserWindow | null = null;
 let certificateWindow: BrowserWindow | null = null;
 type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
@@ -398,13 +400,17 @@ function emit(channel: string, payload: unknown) {
   send(mainWindow);
   send(historyWindow);
   send(panelWindow);
+  send(findBarWindow);
   send(addressSuggestionsWindow);
   for (const browser of auxiliaryBrowsers.values()) {
     send(browser.window);
   }
-  if (channel === 'settings-changed') {
+  if (channel === 'settings-changed' || channel === 'update-status') {
     for (const tab of tabs.values()) {
-      if ((tab.info.url === 'bagini://newtab' || tab.info.url === 'bagini://settings') && !tab.view.webContents.isDestroyed()) {
+      const shouldSend = channel === 'settings-changed'
+        ? tab.info.url === 'bagini://newtab' || tab.info.url === 'bagini://settings'
+        : tab.info.url === 'bagini://settings';
+      if (shouldSend && !tab.view.webContents.isDestroyed()) {
         tab.view.webContents.send('bagini:event:settings-changed', payload);
       }
     }
@@ -780,6 +786,7 @@ function activateTab(id: string) {
   const next = tabs.get(id);
   if (!next || next.view.webContents.isDestroyed() || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Sekme bulunamadı.');
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
+  if (previous && previous.info.id !== id && findBarTabId === previous.info.id) closeFindBar();
   if (previous && previous.info.id !== id) cancelPermissionPromptForTab(previous.info.id);
   if (previous && previous !== next && !previous.view.webContents.isDestroyed()) mainWindow.contentView.removeChildView(previous.view);
   if (previous !== next) mainWindow.contentView.addChildView(next.view);
@@ -1073,6 +1080,68 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
   void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
     .then(() => { if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) opened.show(); })
     .catch(() => { if (!opened.isDestroyed()) opened.close(); });
+}
+
+function closeFindBar(clearSelection = true) {
+  const tabId = findBarTabId;
+  findBarTabId = null;
+  const contents = tabId ? tabs.get(tabId)?.view.webContents : null;
+  if (clearSelection && contents && !contents.isDestroyed()) contents.stopFindInPage('clearSelection');
+  if (findBarWindow && !findBarWindow.isDestroyed()) findBarWindow.close();
+}
+
+async function openFindBar() {
+  const tabId = activeTabId;
+  const contents = tabId ? tabs.get(tabId)?.view.webContents : null;
+  if (!tabId || !mainWindow || mainWindow.isDestroyed() || !contents || contents.isDestroyed()) return;
+  if (findBarWindow && !findBarWindow.isDestroyed() && findBarTabId === tabId) {
+    findBarWindow.show();
+    findBarWindow.focus();
+    return;
+  }
+  closeFindBar();
+  findBarTabId = tabId;
+  const parentBounds = mainWindow.getBounds();
+  const display = screen.getDisplayMatching(parentBounds);
+  const width = Math.min(480, Math.max(340, display.workArea.width - 24));
+  const height = 62;
+  const x = Math.max(display.workArea.x, Math.min(parentBounds.x + parentBounds.width - width - 14, display.workArea.x + display.workArea.width - width));
+  const y = Math.max(display.workArea.y, Math.min(parentBounds.y + TOOLBAR_HEIGHT + 8, display.workArea.y + display.workArea.height - height));
+  const opened = new BrowserWindow({
+    x, y, width, height, parent: mainWindow, frame: false, resizable: false, movable: false,
+    show: false, skipTaskbar: true, autoHideMenuBar: true, backgroundColor: resolvedColorTheme() === 'light' ? '#ffffff' : '#20232a',
+    webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
+  });
+  findBarWindow = opened;
+  opened.on('closed', () => {
+    if (findBarWindow === opened) findBarWindow = null;
+    if (findBarTabId === tabId) findBarTabId = null;
+  });
+  opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  opened.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  void opened.loadFile(path.join(here, '../electron/find.html'), { query: { language: browserLanguage(), theme: database.settings().theme, tabId } }).then(async () => {
+    if (opened.isDestroyed() || opened.webContents.isDestroyed() || contents.isDestroyed() || findBarTabId !== tabId) return;
+    opened.show();
+    opened.focus();
+    let selection = '';
+    try { selection = await contents.executeJavaScript('String(window.getSelection?.()?.toString() || "").slice(0, 200)'); } catch { /* pages without an accessible selection start empty */ }
+    if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) opened.webContents.send('bagini:event:find-init', { selection });
+  }).catch(() => { if (!opened.isDestroyed()) opened.close(); });
+}
+
+function stepFind(forward: boolean) {
+  if (!findBarWindow || findBarWindow.isDestroyed() || !findBarTabId) {
+    void openFindBar();
+    return;
+  }
+  if (!findBarWindow.webContents.isDestroyed()) findBarWindow.webContents.send('bagini:event:find-step', { forward });
+}
+
+function runPageFind(tabId: string, text: string, options: { matchCase?: boolean; forward?: boolean; findNext?: boolean }) {
+  const tab = tabs.get(tabId);
+  if (!tab || tabId !== findBarTabId || tabId !== activeTabId || tab.view.webContents.isDestroyed()) return null;
+  if (!text.trim()) { tab.view.webContents.stopFindInPage('clearSelection'); return null; }
+  return tab.view.webContents.findInPage(text, { matchCase: !!options.matchCase, forward: options.forward !== false, findNext: !!options.findNext });
 }
 
 function ensureDownloadsPanel() {
@@ -1383,8 +1452,8 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
   if (contents.isDestroyed()) return;
   const language = browserLanguage();
   const labels = language === 'tr'
-    ? { openTab: 'Bağlantıyı Yeni Sekmede Aç', openWindow: 'Bağlantıyı Yeni Pencerede Aç', copyLink: 'Bağlantı Adresini Kopyala', openImageTab: 'Görseli Yeni Sekmede Aç', saveImage: 'Görseli Farklı Kaydet…', copyImage: 'Görsel Adresini Kopyala', cut: 'Kes', copy: 'Kopyala', paste: 'Yapıştır', selectAll: 'Tümünü Seç', back: 'Geri', forward: 'İleri', reload: 'Yenile', print: 'Sayfayı Yazdır', source: 'Sayfa Kaynağını Görüntüle', inspect: 'İncele' }
-    : { openTab: 'Open Link in New Tab', openWindow: 'Open Link in New Window', copyLink: 'Copy Link Address', openImageTab: 'Open Image in New Tab', saveImage: 'Save Image As…', copyImage: 'Copy Image Address', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select All', back: 'Back', forward: 'Forward', reload: 'Reload', print: 'Print Page', source: 'View Page Source', inspect: 'Inspect' };
+    ? { openTab: 'Bağlantıyı Yeni Sekmede Aç', openWindow: 'Bağlantıyı Yeni Pencerede Aç', copyLink: 'Bağlantı Adresini Kopyala', openImageTab: 'Görseli Yeni Sekmede Aç', saveImage: 'Görseli Farklı Kaydet…', copyImage: 'Görsel Adresini Kopyala', cut: 'Kes', copy: 'Kopyala', paste: 'Yapıştır', selectAll: 'Tümünü Seç', back: 'Geri', forward: 'İleri', reload: 'Yenile', find: 'Bul…   Ctrl+F', print: 'Sayfayı Yazdır', source: 'Sayfa Kaynağını Görüntüle', inspect: 'İncele' }
+    : { openTab: 'Open Link in New Tab', openWindow: 'Open Link in New Window', copyLink: 'Copy Link Address', openImageTab: 'Open Image in New Tab', saveImage: 'Save Image As…', copyImage: 'Copy Image Address', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select All', back: 'Back', forward: 'Forward', reload: 'Reload', find: 'Find…   Ctrl+F', print: 'Print Page', source: 'View Page Source', inspect: 'Inspect' };
   const linkUrl = isWebUrl(params.linkURL)?.toString() ?? null;
   const imageUrl = params.mediaType === 'image' ? isWebUrl(params.srcURL)?.toString() ?? null : null;
   const selectedText = params.selectionText.trim().length > 0;
@@ -1427,6 +1496,7 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
     { label: labels.back, enabled: contents.canGoBack(), click: () => contents.goBack() },
     { label: labels.forward, enabled: contents.canGoForward(), click: () => contents.goForward() },
     { label: labels.reload, click: () => contents.reload() },
+    { label: labels.find, click: () => { if (activeTabId === tabId) void openFindBar(); } },
     { type: 'separator' },
     { label: labels.print, click: () => contents.print() },
     { label: labels.source, click: () => createSourceTab(location, tabId) },
@@ -1489,9 +1559,19 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       writeCrashDiagnostic('Preload', 'preload-error', error instanceof Error ? error.name : 'Error');
     });
   }
+  contents.on('found-in-page', (_event, result) => {
+    if (findBarTabId !== id || activeTabId !== id || !findBarWindow || findBarWindow.isDestroyed() || findBarWindow.webContents.isDestroyed()) return;
+    findBarWindow.webContents.send('bagini:event:find-result', {
+      requestId: result.requestId,
+      activeMatchOrdinal: result.activeMatchOrdinal,
+      matches: result.matches,
+      finalUpdate: result.finalUpdate,
+    });
+  });
 
   contents.on('did-start-navigation', (_event, _navigationUrl, _isInPlace, isMainFrame) => {
       if (isMainFrame) {
+        if (findBarTabId === id) closeFindBar();
         cancelPermissionPromptForTab(id);
         blockedPopupTargets.delete(id);
       }
@@ -1526,6 +1606,15 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     } else if ((inputEvent.control || inputEvent.meta) && key === ',') {
       event.preventDefault();
       openSettingsTab();
+    } else if ((inputEvent.control || inputEvent.meta) && key === 'f') {
+      event.preventDefault();
+      void openFindBar();
+    } else if (zoomKeyEvent && (inputEvent.key === 'F3' || ((inputEvent.control || inputEvent.meta) && key === 'g'))) {
+      event.preventDefault();
+      stepFind(!inputEvent.shift);
+    } else if (inputEvent.key === 'Escape' && findBarTabId === id) {
+      event.preventDefault();
+      closeFindBar();
     } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && key === '0') {
       event.preventDefault();
       contents.setZoomFactor(1);
@@ -1784,6 +1873,7 @@ function updateTabLocation(id: string, value: string) {
 function closeTab(id: string) {
   const item = tabs.get(id);
   if (!item) return null;
+  if (findBarTabId === id) closeFindBar();
   const wasActive = activeTabId === id;
   if (htmlFullscreenTabId === id) {
     htmlFullscreenTabId = null;
@@ -1964,6 +2054,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     ?? [...auxiliaryBrowsers.values()].find((browser) => browser.url === 'bagini://newtab' && browser.view.webContents === event.sender);
   const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => browser.window.webContents === event.sender);
   const settingsTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://settings' && tab.view.webContents === event.sender);
+  const findBar = findBarWindow?.webContents === event.sender;
   const suggestions = addressSuggestionsWindow?.webContents === event.sender;
   const senderKind = event.sender === mainWindow?.webContents ? 'main'
     : event.sender === historyWindow?.webContents ? 'history'
@@ -1973,7 +2064,8 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
           : settingsTab ? 'panel'
             : suggestions ? 'suggestions'
               : loginPrompt ? 'loginPrompt'
-                : launcherTab ? 'launcher' : null;
+                : findBar ? 'findBar'
+                  : launcherTab ? 'launcher' : null;
   if (!senderKind || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
     throw new Error('IPC çağrısı uygulamanın tanınan ana penceresinden gelmelidir.');
   }
@@ -1992,7 +2084,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
 
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
-      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab', 'open_settings_tab',
+      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab', 'open_settings_tab', 'open_find_bar', 'find_next_active',
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
@@ -2017,8 +2109,9 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
       'set_recording_paused',
       'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
-      'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel',
+      'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel', 'open_find_bar', 'find_next_active',
     ]),
+    findBar: new Set(['find_in_page', 'close_find_bar']),
     auxiliary: new Set(['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload']),
     loginPrompt: new Set(['login_save_confirm', 'login_save_dismiss']),
     suggestions: new Set(['choose_address_suggestion', 'dismiss_address_suggestions', 'address_suggestions_measured']),
@@ -2164,6 +2257,14 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return createTab(input, { focusAddressBar: input === 'bagini://newtab' });
     }
     case 'open_settings_tab': openSettingsTab(); return;
+    case 'open_find_bar': await openFindBar(); return;
+    case 'find_next_active': stepFind(args.forward !== false); return;
+    case 'find_in_page': {
+      const tabId = String(args.tabId ?? '');
+      const text = String(args.text ?? '').slice(0, 500);
+      return runPageFind(tabId, text, { matchCase: args.matchCase === true, forward: args.forward !== false, findNext: args.findNext === true });
+    }
+    case 'close_find_bar': closeFindBar(); return;
     case 'activate_tab': activateTab(String(args.id)); return;
     case 'close_tab': return closeTab(String(args.id));
     case 'reorder_tab': reorderTab(String(args.fromId), String(args.toId)); return;

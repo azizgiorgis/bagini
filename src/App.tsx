@@ -455,6 +455,14 @@ function App() {
         event.preventDefault();
         void invoke('open_settings_tab').catch((error) => setNotice(String(error)));
       }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        void invoke('open_find_bar').catch((error) => setNotice(String(error)));
+      }
+      if (event.key === 'F3' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'g')) {
+        event.preventDefault();
+        void invoke('find_next_active', { forward: !event.shiftKey }).catch((error) => setNotice(String(error)));
+      }
       if (((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') || (event.altKey && event.key.toLowerCase() === 'd')) {
         event.preventDefault();
         inputRef.current?.focus();
@@ -613,6 +621,7 @@ function App() {
     setPopover(null);
     setBookmarkPageSearch('');
     setSelectedBookmarkFolder(null);
+    setBookmarkPage(true);
     const existing = tabs.find((tab) => tab.url === 'bagini://bookmarks');
     if (existing) await invoke('activate_tab', { id: existing.id });
     else await invoke('create_tab', { input: 'bagini://bookmarks' });

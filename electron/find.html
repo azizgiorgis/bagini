@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bul</title>
+  <link rel="stylesheet" href="find.css">
+</head>
+<body>
+  <main class="find-bar" role="search" aria-label="Sayfada bul">
+    <input id="query" type="search" autocomplete="off" spellcheck="false" aria-label="Bul" placeholder="Bul…">
+    <output id="count" aria-live="polite"></output>
+    <button id="previous" type="button" aria-label="Önceki sonuç" title="Önceki sonuç">↑</button>
+    <button id="next" type="button" aria-label="Sonraki sonuç" title="Sonraki sonuç">↓</button>
+    <label class="case-toggle" title="Büyük/küçük harf"><input id="matchCase" type="checkbox"><span>Aa</span></label>
+    <button id="close" type="button" aria-label="Bul çubuğunu kapat" title="Kapat">×</button>
+  </main>
+  <script src="find.js"></script>
+</body>
+</html>
