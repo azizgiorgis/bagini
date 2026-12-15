@@ -451,6 +451,10 @@ function App() {
         event.preventDefault();
         void invoke<Tab>('create_tab', { input: 'bagini://newtab' }).then(() => refreshTabs()).then(() => requestAnimationFrame(() => inputRef.current?.focus())).catch((error) => setNotice(String(error)));
       }
+      if ((event.ctrlKey || event.metaKey) && event.key === ',') {
+        event.preventDefault();
+        void invoke('open_settings_tab').catch((error) => setNotice(String(error)));
+      }
       if (((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') || (event.altKey && event.key.toLowerCase() === 'd')) {
         event.preventDefault();
         inputRef.current?.focus();
@@ -602,11 +606,7 @@ function App() {
 
   const openSettingsPanel = () => {
     setPopover(null);
-    const rect = settingsButtonRef.current?.getBoundingClientRect();
-    void invoke('open_panel', {
-      mode: 'settings',
-      anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 80, width: 32 },
-    }).catch((error) => setNotice(String(error)));
+    void invoke('open_settings_tab').catch((error) => setNotice(String(error)));
   };
 
   const openBookmarksPage = () => void run(async () => {

@@ -404,7 +404,7 @@ function emit(channel: string, payload: unknown) {
   }
   if (channel === 'settings-changed') {
     for (const tab of tabs.values()) {
-      if (tab.info.url === 'bagini://newtab' && !tab.view.webContents.isDestroyed()) {
+      if ((tab.info.url === 'bagini://newtab' || tab.info.url === 'bagini://settings') && !tab.view.webContents.isDestroyed()) {
         tab.view.webContents.send('bagini:event:settings-changed', payload);
       }
     }
@@ -1284,6 +1284,12 @@ function createSourceTab(url: string, sourceTabId?: string) {
   createTab(source.toString(), { viewSource: true, insertAfterTabId: sourceTabId });
 }
 
+function openSettingsTab() {
+  const existing = [...tabs.values()].find((tab) => tab.info.url === 'bagini://settings');
+  if (existing) activateTab(existing.info.id);
+  else createTab('bagini://settings');
+}
+
 function openWebTargetAsTab(target: string, disposition: string, sourceTabId?: string) {
   const destination = isWebUrl(target);
   if (!destination) return;
@@ -1517,6 +1523,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     if ((inputEvent.control || inputEvent.meta) && key === 't') {
       event.preventDefault();
       createTab('bagini://newtab', { focusAddressBar: true });
+    } else if ((inputEvent.control || inputEvent.meta) && key === ',') {
+      event.preventDefault();
+      openSettingsTab();
     } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && key === '0') {
       event.preventDefault();
       contents.setZoomFactor(1);
@@ -1742,7 +1751,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       : isNewTabPage || isBookmarksPage
         ? contents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage(), theme: database.settings().theme } })
         : isSettingsPage
-          ? contents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'settings', fullpage: 'true', language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
+          ? contents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'settings', fullpage: 'true', tabId: id, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
         : contents.loadURL(loadUrl);
   void load.catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
   if (options.focusAddressBar && isNewTabPage) {
@@ -1954,12 +1963,14 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const launcherTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://newtab' && tab.view.webContents === event.sender)
     ?? [...auxiliaryBrowsers.values()].find((browser) => browser.url === 'bagini://newtab' && browser.view.webContents === event.sender);
   const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => browser.window.webContents === event.sender);
+  const settingsTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://settings' && tab.view.webContents === event.sender);
   const suggestions = addressSuggestionsWindow?.webContents === event.sender;
   const senderKind = event.sender === mainWindow?.webContents ? 'main'
     : event.sender === historyWindow?.webContents ? 'history'
       : event.sender === selectionWindow?.webContents ? 'selection'
         : event.sender === panelWindow?.webContents ? 'panel'
-          : auxiliary ? 'auxiliary'
+        : auxiliary ? 'auxiliary'
+          : settingsTab ? 'panel'
             : suggestions ? 'suggestions'
               : loginPrompt ? 'loginPrompt'
                 : launcherTab ? 'launcher' : null;
@@ -1981,7 +1992,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
 
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
-      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab',
+      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab', 'open_settings_tab',
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
@@ -2152,6 +2163,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const input = String(args.input ?? 'bagini://newtab');
       return createTab(input, { focusAddressBar: input === 'bagini://newtab' });
     }
+    case 'open_settings_tab': openSettingsTab(); return;
     case 'activate_tab': activateTab(String(args.id)); return;
     case 'close_tab': return closeTab(String(args.id));
     case 'reorder_tab': reorderTab(String(args.fromId), String(args.toId)); return;

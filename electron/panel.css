@@ -114,3 +114,32 @@ body { min-width: 300px; margin: 0; overflow: hidden; background: var(--surface-
 
 .progress.indeterminate span { animation: download-indeterminate 1.2s ease-in-out infinite alternate; }
 @keyframes download-indeterminate { from { transform: translateX(0); } to { transform: translateX(185%); } }
+
+/* Full tab settings page; the compact panel remains unchanged for other tools. */
+body:has(.settings-fullpage) { min-width: 0; overflow: auto; }
+.settings-fullpage { min-height: 100vh; height: auto; overflow: visible; border: 0; border-radius: 0; box-shadow: none; }
+.settings-fullpage > .head { position: sticky; z-index: 2; top: 0; padding: 22px clamp(18px, 4vw, 56px); background: var(--surface); }
+.settings-fullpage > .head h1 { font-size: 1.75rem; }
+.settings-fullpage > .body { overflow: visible; padding: 24px clamp(18px, 4vw, 56px) 48px; }
+.settings-layout { display: grid; grid-template-columns: minmax(190px, 240px) minmax(0, 820px); justify-content: center; align-items: start; gap: 28px; }
+.settings-nav { position: sticky; top: 108px; display: flex; flex-direction: column; gap: 4px; padding: 6px 0; }
+.settings-nav a { display: block; min-height: 40px; padding: 10px 12px; border-radius: 8px; color: var(--text-secondary); text-decoration: none; }
+.settings-nav a:hover, .settings-nav a:focus-visible { background: var(--surface-hover); color: var(--text); outline: 2px solid var(--accent); outline-offset: 1px; }
+.settings-content { display: flex; min-width: 0; flex-direction: column; gap: 16px; }
+.settings-card { scroll-margin-top: 86px; padding: 18px 22px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface); }
+.settings-card > h2 { margin: 0 0 12px; font-size: 1.125rem; }
+.settings-card > p { color: var(--text-secondary); }
+.settings-card > .button { margin: 4px 0 8px; }
+.settings-fullpage .setting { padding: 13px 3px; }
+.settings-fullpage .toolbar { flex-wrap: wrap; }
+.settings-fullpage .toolbar input { min-width: 170px; }
+.settings-fullpage .actions { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); padding-bottom: 0; }
+.settings-fullpage .actions kbd { margin-left: auto; color: var(--text-secondary); font-size: var(--fs-xs); }
+.settings-fullpage .danger { color: #b42332; }
+:root[data-color-mode="dark"] .settings-fullpage .danger { color: #ffb8be; }
+@media (max-width: 760px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .settings-nav { position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  .settings-fullpage > .head { position: static; }
+  .settings-card { padding: 15px; }
+}
