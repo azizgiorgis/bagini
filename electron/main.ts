@@ -7,9 +7,10 @@ import { connect as tlsConnect } from 'node:tls';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LocalDatabase, type HistoryEntry, type TabInfo } from './database.js';
+import { LocalDatabase, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
+import { defaultSitePermission, normalizePermissionOrigin, resolveSitePermission } from './site-permissions.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -754,6 +755,38 @@ function changePageZoom(contents: Electron.WebContents, direction: -1 | 1) {
     : [...PAGE_ZOOM_LEVELS].reverse().find((level) => level < current - 0.005) ?? PAGE_ZOOM_LEVELS[0];
   contents.setZoomFactor(next);
   if (activeTabId && tabs.get(activeTabId)?.view.webContents === contents) emitTabs();
+}
+
+function permissionNamesForRequest(permission: string, mediaTypes?: string[], mediaType?: string): SitePermissionName[] {
+  if (permission === 'media') {
+    const types = mediaTypes?.length ? mediaTypes : mediaType ? [mediaType] : [];
+    return types.flatMap((type) => type === 'video' ? ['camera' as const] : type === 'audio' ? ['microphone' as const] : []);
+  }
+  const names: Record<string, SitePermissionName> = {
+    notifications: 'notifications', geolocation: 'geolocation', 'geolocation-approximate': 'geolocation',
+    'clipboard-read': 'clipboard-read', 'clipboard-sanitized-write': 'clipboard-sanitized-write',
+    fullscreen: 'fullscreen', pointerLock: 'pointerLock', midi: 'midi', midiSysex: 'midi',
+    'idle-detection': 'idle-detection', 'window-management': 'window-management', 'display-capture': 'display-capture',
+  };
+  return names[permission] ? [names[permission]] : [];
+}
+
+function permissionOriginForRequest(contents: Electron.WebContents, details: { isMainFrame?: boolean; requestingUrl?: string; securityOrigin?: string }): string | null {
+  try {
+    const topUrl = details.isMainFrame ? details.requestingUrl : contents.mainFrame.url;
+    return normalizePermissionOrigin(topUrl || details.securityOrigin || '');
+  } catch {
+    return null;
+  }
+}
+
+function sitePermissionDecision(origin: string, permission: SitePermissionName): 'ask' | 'allow' | 'block' {
+  const stored = database.sitePermission(origin, permission);
+  return resolveSitePermission(origin, permission, stored);
+}
+
+function permissionsAllowed(origin: string, permissions: SitePermissionName[]): boolean {
+  return permissions.length > 0 && permissions.every((permission) => sitePermissionDecision(origin, permission) === 'allow');
 }
 
 function insertTabAfter(id: string, sourceTabId?: string) {
@@ -2374,21 +2407,51 @@ app.whenReady().then(async () => {
       callback(request.hostname === '127.0.0.1' ? 0 : -3);
     });
   }
-  // Keep site permissions denied by default, but allow a user-initiated HTML
-  // fullscreen request from the active HTTPS tab. Electron models fullscreen
-  // as a session permission; blanket denial disables every site's video button.
+  // Site permission decisions are scoped to the top-level origin. `ask` is
+  // denied until the browser-owned prompt is added by the permission UI stage.
   browserSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const requestDetails = details as Electron.PermissionRequest & Electron.MediaAccessPermissionRequest;
+    const origin = permissionOriginForRequest(contents, requestDetails);
+    const permissions = permissionNamesForRequest(permission, requestDetails.mediaTypes);
     const activeContents = activeTabId ? tabs.get(activeTabId)?.view.webContents : null;
-    const requestingUrl = 'requestingUrl' in details ? details.requestingUrl : undefined;
-    const allowFullscreen = permission === 'fullscreen' && contents === activeContents &&
-      typeof requestingUrl === 'string' && isWebUrl(requestingUrl)?.protocol === 'https:';
-    callback(allowFullscreen);
+    const activePage = contents === activeContents && !contents.isDestroyed() ? isWebUrl(contents.getURL()) : null;
+    const allowClipboardWrite = permission === 'clipboard-sanitized-write' && requestDetails.isMainFrame &&
+      !!origin && activePage?.protocol === 'https:' && origin === activePage.origin &&
+      sitePermissionDecision(origin, 'clipboard-sanitized-write') === 'allow';
+    const allowFullscreen = permission === 'fullscreen' && contents === activeContents && !!origin &&
+      activePage?.protocol === 'https:' && sitePermissionDecision(origin, 'fullscreen') === 'allow';
+    if (permission === 'clipboard-sanitized-write') callback(allowClipboardWrite);
+    else if (permission === 'fullscreen') callback(allowFullscreen);
+    else callback(!!origin && permissionsAllowed(origin, permissions));
   });
   browserSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
-    const activeContents = activeTabId ? tabs.get(activeTabId)?.view.webContents : null;
-    const requestingUrl = details.requestingUrl ?? requestingOrigin;
-    return permission === 'fullscreen' && contents === activeContents &&
-      typeof requestingUrl === 'string' && isWebUrl(requestingUrl)?.protocol === 'https:';
+    if (!contents || contents.isDestroyed()) return false;
+    const origin = permissionOriginForRequest(contents, {
+      isMainFrame: details.isMainFrame,
+      requestingUrl: details.requestingUrl ?? requestingOrigin,
+      securityOrigin: details.securityOrigin,
+    });
+    if (!origin) return false;
+    const permissions = permissionNamesForRequest(permission, undefined, details.mediaType);
+    if (permission === 'clipboard-sanitized-write') {
+      const activeContents = activeTabId ? tabs.get(activeTabId)?.view.webContents : null;
+      const activePage = contents === activeContents ? isWebUrl(contents.getURL()) : null;
+      return details.isMainFrame && activePage?.protocol === 'https:' && origin === activePage.origin &&
+        sitePermissionDecision(origin, 'clipboard-sanitized-write') === 'allow';
+    }
+    if (permission === 'fullscreen') {
+      const activeContents = activeTabId ? tabs.get(activeTabId)?.view.webContents : null;
+      const activePage = contents === activeContents ? isWebUrl(contents.getURL()) : null;
+      return activePage?.protocol === 'https:' && sitePermissionDecision(origin, 'fullscreen') === 'allow';
+    }
+    return permissionsAllowed(origin, permissions);
+  });
+  browserSession.setDisplayMediaRequestHandler((request, callback) => {
+    let origin: string | null = null;
+    try { origin = normalizePermissionOrigin(request.frame?.top?.url ?? request.securityOrigin); } catch { /* stale frame */ }
+    // A site decision alone must never select a display source implicitly.
+    if (origin) sitePermissionDecision(origin, 'display-capture');
+    callback(null);
   });
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;

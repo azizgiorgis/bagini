@@ -22,6 +22,9 @@ export type LoginCredentialRow = { id: number; origin: string; usernameCipher: U
 export type HistoryEntry = { id: number; title: string; url: string; visitedAt: string };
 export type LauncherShortcut = { id: number; title: string; url: string };
 export type SavedTab = { url: string; position: number; active: boolean };
+export type SitePermissionName = 'notifications' | 'geolocation' | 'camera' | 'microphone' | 'clipboard-read' | 'clipboard-sanitized-write' | 'fullscreen' | 'pointerLock' | 'midi' | 'idle-detection' | 'window-management' | 'display-capture' | 'popups';
+export type SitePermissionSetting = 'ask' | 'allow' | 'block';
+export type SitePermissionRow = { origin: string; permission: SitePermissionName; setting: SitePermissionSetting; updatedAt: string };
 
 const defaultEngines: SearchEngine[] = [
   { id: 'duckduckgo', name: 'DuckDuckGo', template: 'https://duckduckgo.com/?q={query}', builtIn: true },
@@ -68,6 +71,13 @@ export class LocalDatabase {
       CREATE INDEX IF NOT EXISTS login_credentials_origin_idx ON login_credentials(origin, last_used_at DESC);
       CREATE TABLE IF NOT EXISTS launcher_shortcuts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS saved_tabs (position INTEGER PRIMARY KEY, url TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS site_permissions (
+        origin TEXT NOT NULL,
+        permission TEXT NOT NULL,
+        setting TEXT NOT NULL CHECK(setting IN ('ask','allow','block')),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(origin, permission)
+      );
     `);
     const folderSchema = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='bookmark_folders'").get() as { sql?: string } | undefined;
     if (folderSchema?.sql && /name\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(folderSchema.sql)) {
@@ -508,6 +518,19 @@ export class LocalDatabase {
   }
 
   clearFinishedDownloads() { this.db.prepare("DELETE FROM downloads WHERE status != 'downloading'").run(); }
+  sitePermission(origin: string, permission: SitePermissionName): SitePermissionSetting | null {
+    const row = this.db.prepare('SELECT setting FROM site_permissions WHERE origin=? AND permission=?').get(origin, permission) as { setting: SitePermissionSetting } | undefined;
+    return row?.setting ?? null;
+  }
+  setSitePermission(origin: string, permission: SitePermissionName, setting: SitePermissionSetting): void {
+    this.db.prepare(`INSERT INTO site_permissions(origin,permission,setting,updated_at) VALUES(?,?,?,CURRENT_TIMESTAMP)
+      ON CONFLICT(origin,permission) DO UPDATE SET setting=excluded.setting,updated_at=excluded.updated_at`).run(origin, permission, setting);
+  }
+  sitePermissions(): SitePermissionRow[] {
+    return this.db.prepare('SELECT origin,permission,setting,updated_at AS updatedAt FROM site_permissions ORDER BY origin,permission').all() as SitePermissionRow[];
+  }
+  resetSitePermissions(origin: string): void { this.db.prepare('DELETE FROM site_permissions WHERE origin=?').run(origin); }
+  resetAllSitePermissions(): void { this.db.prepare('DELETE FROM site_permissions').run(); }
   recordVisit(title: string, url: string, record = true): number | null {
     if (!record) return null;
     const result = this.db.prepare('INSERT INTO history(title,url) VALUES (?,?)').run(title, url);
