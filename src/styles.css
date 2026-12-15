@@ -602,3 +602,31 @@ button { color: inherit; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-folder-inline-form input { border-color: #cbd2dd; background: #fff; color: #20232a; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-create-folder-inline button,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-folder-inline-form button { border-color: #cbd2dd; background: #fff; color: #354052; }
+.site-permission-prompt {
+  position: fixed;
+  z-index: 10000;
+  top: var(--toolbar-height, 92px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(760px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 16px;
+  color: var(--text, #f4f4f5);
+  background: var(--surface, #202127);
+  border: 1px solid var(--border, #51535b);
+  border-radius: 12px;
+  box-shadow: 0 12px 36px #0008;
+}
+.site-permission-prompt p { margin: 6px 0 0; }
+.site-permission-actions, .display-source-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.site-permission-prompt button { min-height: 36px; padding: 6px 12px; border-radius: 8px; }
+.display-source-prompt { align-items: flex-start; }
+.display-source-list { margin-top: 12px; }
+.site-permission-prompt :focus-visible { outline: 2px solid #6c9cff; outline-offset: 2px; }
+.permission-indicator { color: #f0bb5e; }
+.permission-pending { animation: permission-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes permission-pulse { to { background: #6c4f1c55; } }
+@media (prefers-reduced-motion: reduce) { .permission-pending { animation: none; } }

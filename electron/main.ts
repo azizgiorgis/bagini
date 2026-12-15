@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
-import { defaultSitePermission, normalizePermissionOrigin, resolveSitePermission } from './site-permissions.js';
+import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission } from './site-permissions.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -76,6 +76,13 @@ let selectedAddressSuggestion = -1;
 let panelDialogOpen = false;
 let browserSession: Electron.Session | null = null;
 let activeTabId: string | null = null;
+let permissionPromptOpen = false;
+type PendingPermissionRequest = { tabId: string; asked: SitePermissionName[]; callback: (allowed: boolean) => void };
+type PendingPermissionPrompt = { id: string; origin: string; permissions: Set<SitePermissionName>; requests: PendingPermissionRequest[] };
+const pendingPermissionPrompts = new Map<string, PendingPermissionPrompt>();
+const permissionPromptCounts = new Map<string, number>();
+type PendingDisplaySourceSelection = { tabId: string; sources: Electron.DesktopCapturerSource[]; callback: (streams: Electron.Streams | null) => void };
+const pendingDisplaySourceSelections = new Map<string, PendingDisplaySourceSelection>();
 let htmlFullscreenTabId: string | null = null;
 let panelHeight = TOOLBAR_HEIGHT;
 let nextTabId = 0;
@@ -547,10 +554,13 @@ function screenshotBuffer(value: unknown): Buffer {
 
 function tabSnapshot() {
   const warning = activeTabId ? certificateWarnings.get(activeTabId) : null;
+  const storedPermissions = database.sitePermissions();
   return {
     tabs: [...tabs.values()].map(({ info, view }) => ({
       ...info,
       zoom: view.webContents.isDestroyed() ? 100 : Math.round(view.webContents.getZoomFactor() * 100),
+      permissionPending: !!normalizePermissionOrigin(info.url) && pendingPermissionPrompts.has(normalizePermissionOrigin(info.url)!),
+      permissionBlocked: storedPermissions.some((item) => item.origin === normalizePermissionOrigin(info.url) && item.setting === 'block'),
     })),
     activeId: activeTabId,
     securityWarning: warning ? {
@@ -576,7 +586,7 @@ function layoutTabs() {
   const fullscreen = htmlFullscreenTabId === activeTabId;
   active.view.setBounds({ x: 0, y: fullscreen ? 0 : panelHeight, width: Math.max(1, width), height: Math.max(1, height - (fullscreen ? 0 : panelHeight)) });
   const warningActive = certificateWarnings.has(activeTabId);
-  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !warningActive && !blockedCertificateTabs.has(activeTabId));
+  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !permissionPromptOpen && !warningActive && !blockedCertificateTabs.has(activeTabId));
 }
 
 function requestAddressBarFocus(select = true) {
@@ -710,6 +720,7 @@ function activateTab(id: string) {
   const next = tabs.get(id);
   if (!next || next.view.webContents.isDestroyed() || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Sekme bulunamadı.');
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
+  if (previous && previous.info.id !== id) cancelPermissionPromptForTab(previous.info.id);
   if (previous && previous !== next && !previous.view.webContents.isDestroyed()) mainWindow.contentView.removeChildView(previous.view);
   if (previous !== next) mainWindow.contentView.addChildView(next.view);
   if (previous && previous.info.id !== id) {
@@ -748,15 +759,6 @@ function getActivePageZoom(): number {
   return Math.round(active.view.webContents.getZoomFactor() * 100);
 }
 
-function changePageZoom(contents: Electron.WebContents, direction: -1 | 1) {
-  const current = contents.getZoomFactor();
-  const next = direction > 0
-    ? PAGE_ZOOM_LEVELS.find((level) => level > current + 0.005) ?? PAGE_ZOOM_LEVELS.at(-1)!
-    : [...PAGE_ZOOM_LEVELS].reverse().find((level) => level < current - 0.005) ?? PAGE_ZOOM_LEVELS[0];
-  contents.setZoomFactor(next);
-  if (activeTabId && tabs.get(activeTabId)?.view.webContents === contents) emitTabs();
-}
-
 function permissionNamesForRequest(permission: string, mediaTypes?: string[], mediaType?: string): SitePermissionName[] {
   if (permission === 'media') {
     const types = mediaTypes?.length ? mediaTypes : mediaType ? [mediaType] : [];
@@ -787,6 +789,133 @@ function sitePermissionDecision(origin: string, permission: SitePermissionName):
 
 function permissionsAllowed(origin: string, permissions: SitePermissionName[]): boolean {
   return permissions.length > 0 && permissions.every((permission) => sitePermissionDecision(origin, permission) === 'allow');
+}
+
+function permissionPromptPayload(prompt: PendingPermissionPrompt) {
+  const oneTimePermissions = new Set<SitePermissionName>(['camera', 'microphone', 'geolocation']);
+  return {
+    id: prompt.id,
+    origin: prompt.origin,
+    permissions: [...prompt.permissions],
+    allowOnce: [...prompt.permissions].every((permission) => oneTimePermissions.has(permission)),
+  };
+}
+
+function publishPermissionPrompt(prompt: PendingPermissionPrompt | null) {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+  permissionPromptOpen = !!prompt;
+  layoutTabs();
+  mainWindow.webContents.send('bagini:event:site-permission-prompt', prompt ? permissionPromptPayload(prompt) : null);
+}
+
+function cancelPermissionPromptForTab(tabId: string) {
+  for (const [origin, prompt] of pendingPermissionPrompts) {
+    const kept: PendingPermissionRequest[] = [];
+    for (const request of prompt.requests) {
+      if (request.tabId === tabId) request.callback(false);
+      else kept.push(request);
+    }
+    if (kept.length === prompt.requests.length) continue;
+    prompt.requests = kept;
+    prompt.permissions = new Set(kept.flatMap((request) => request.asked));
+    if (!kept.length) pendingPermissionPrompts.delete(origin);
+  }
+  for (const [id, selection] of pendingDisplaySourceSelections) {
+    if (selection.tabId !== tabId) continue;
+    pendingDisplaySourceSelections.delete(id);
+    selection.callback(null);
+  }
+  publishPermissionPrompt(activeTabId ? pendingPermissionPrompts.get(normalizePermissionOrigin(tabs.get(activeTabId)?.info.url ?? '') ?? '') ?? null : null);
+  mainWindow?.webContents.send('bagini:event:display-source-prompt', null);
+}
+
+async function requestDisplaySourceSelection(contents: Electron.WebContents, origin: string, request: Electron.DisplayMediaRequestHandlerHandlerRequest, callback: (streams: Electron.Streams | null) => void) {
+  askForSitePermissions(contents, origin, ['display-capture'], (allowed) => {
+    if (!allowed || contents.isDestroyed() || contents !== tabs.get(activeTabId ?? '')?.view.webContents) { callback(null); return; }
+    void desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } }).then((sources) => {
+      if (!sources.length || contents.isDestroyed() || contents !== tabs.get(activeTabId ?? '')?.view.webContents || !mainWindow || mainWindow.isDestroyed()) { callback(null); return; }
+      const id = randomUUID();
+      const tabId = activeTabId!;
+      pendingDisplaySourceSelections.set(id, { tabId, sources, callback });
+      permissionPromptOpen = true;
+      layoutTabs();
+      mainWindow.webContents.send('bagini:event:display-source-prompt', {
+        id, origin, audioRequested: request.audioRequested,
+        sources: sources.map((source, index) => ({ index, name: source.name.slice(0, 120) })),
+      });
+    }).catch(() => callback(null));
+  });
+}
+
+function respondToDisplaySource(id: unknown, index: unknown) {
+  const selection = typeof id === 'string' ? pendingDisplaySourceSelections.get(id) : undefined;
+  if (!selection || !Number.isSafeInteger(index) || selection.tabId !== activeTabId) return;
+  pendingDisplaySourceSelections.delete(id as string);
+  if (Number(index) < 0 || Number(index) >= selection.sources.length) {
+    try { selection.callback(null); } catch { /* Chromium may cancel the frame during selection. */ }
+    permissionPromptOpen = false;
+    layoutTabs();
+    mainWindow?.webContents.send('bagini:event:display-source-prompt', null);
+    return;
+  }
+  const source = selection.sources[Number(index)];
+  try { selection.callback({ video: source }); } catch { /* Chromium may cancel the frame during selection. */ }
+  permissionPromptOpen = false;
+  layoutTabs();
+  mainWindow?.webContents.send('bagini:event:display-source-prompt', null);
+}
+
+function askForSitePermissions(contents: Electron.WebContents, origin: string, permissions: SitePermissionName[], callback: (allowed: boolean) => void) {
+  const decisions = permissions.map((permission) => ({ permission, setting: sitePermissionDecision(origin, permission) }));
+  if (decisions.some(({ setting }) => setting === 'block')) { callback(false); return; }
+  const asked = decisions.filter(({ setting }) => setting === 'ask').map(({ permission }) => permission);
+  if (!asked.length) { callback(true); return; }
+  const tab = [...tabs.values()].find(({ view }) => view.webContents === contents);
+  if (!tab || tab.info.id !== activeTabId || contents.isDestroyed()) { callback(false); return; }
+  let prompt = pendingPermissionPrompts.get(origin);
+  const newAsked = asked.filter((permission) => !prompt?.permissions.has(permission));
+  if (newAsked.some((permission) => (permissionPromptCounts.get(`${origin}\n${permission}`) ?? 0) >= 3)) { callback(false); return; }
+  if (!prompt) {
+    if (pendingPermissionPrompts.size) {
+      for (const existing of pendingPermissionPrompts.values()) for (const request of existing.requests) request.callback(false);
+      pendingPermissionPrompts.clear();
+    }
+    prompt = { id: randomUUID(), origin, permissions: new Set(), requests: [] };
+    pendingPermissionPrompts.set(origin, prompt);
+  }
+  for (const permission of newAsked) {
+    const countKey = `${origin}\n${permission}`;
+    const count = permissionPromptCounts.get(countKey) ?? 0;
+    permissionPromptCounts.set(countKey, count + 1);
+    prompt.permissions.add(permission);
+  }
+  prompt.requests.push({ tabId: tab.info.id, asked, callback });
+  publishPermissionPrompt(prompt);
+}
+
+function respondToSitePermissionPrompt(id: unknown, choice: unknown) {
+  const prompt = [...pendingPermissionPrompts.values()].find((candidate) => candidate.id === id);
+  if (!prompt || !['allow', 'block', 'once', 'dismiss'].includes(String(choice))) return;
+  const decision = choice as 'allow' | 'block' | 'once' | 'dismiss';
+  if (decision === 'allow' || decision === 'block') {
+    for (const permission of prompt.permissions) database.setSitePermission(prompt.origin, permission, decision);
+  }
+  pendingPermissionPrompts.delete(prompt.origin);
+  for (const request of prompt.requests) {
+    const onceAllowed = decision === 'once' && request.asked.every((permission) => ['camera', 'microphone', 'geolocation'].includes(permission));
+    request.callback(decision === 'allow' || onceAllowed);
+  }
+  publishPermissionPrompt(null);
+  emitTabs();
+}
+
+function changePageZoom(contents: Electron.WebContents, direction: -1 | 1) {
+  const current = contents.getZoomFactor();
+  const next = direction > 0
+    ? PAGE_ZOOM_LEVELS.find((level) => level > current + 0.005) ?? PAGE_ZOOM_LEVELS.at(-1)!
+    : [...PAGE_ZOOM_LEVELS].reverse().find((level) => level < current - 0.005) ?? PAGE_ZOOM_LEVELS[0];
+  contents.setZoomFactor(next);
+  if (activeTabId && tabs.get(activeTabId)?.view.webContents === contents) emitTabs();
 }
 
 function insertTabAfter(id: string, sourceTabId?: string) {
@@ -1262,7 +1391,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   }
 
   contents.on('did-start-navigation', (_event, _navigationUrl, _isInPlace, isMainFrame) => {
-    void isMainFrame;
+    if (isMainFrame) cancelPermissionPromptForTab(id);
   });
 
   // Do not attach a certificate-error callback to individual WebContents.
@@ -1466,6 +1595,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     const existing = tabs.get(id);
     if (!existing || existing.view.webContents !== contents) return;
     tabs.delete(id);
+    cancelPermissionPromptForTab(id);
     historyVisitByTab.delete(id);
     certificateWarnings.delete(id);
     certificateApprovals.delete(id);
@@ -1535,6 +1665,7 @@ function closeTab(id: string) {
     htmlFullscreenTabId = null;
   }
   tabs.delete(id);
+  cancelPermissionPromptForTab(id);
   historyVisitByTab.delete(id);
   if (wasActive && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && !item.view.webContents.isDestroyed()) {
     mainWindow.contentView.removeChildView(item.view);
@@ -1732,7 +1863,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
 
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
-      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab',
+      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab',
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
@@ -1833,6 +1964,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     case 'window:close': if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); return;
     case 'list_tabs': return tabSnapshot();
+    case 'respond_site_permission_prompt': respondToSitePermissionPrompt(args.id, args.choice); return;
+    case 'respond_display_source': respondToDisplaySource(args.id, args.index); return;
     case 'create_tab': {
       const input = String(args.input ?? 'bagini://newtab');
       return createTab(input, { focusAddressBar: input === 'bagini://newtab' });
@@ -2407,8 +2540,8 @@ app.whenReady().then(async () => {
       callback(request.hostname === '127.0.0.1' ? 0 : -3);
     });
   }
-  // Site permission decisions are scoped to the top-level origin. `ask` is
-  // denied until the browser-owned prompt is added by the permission UI stage.
+  // Site permission decisions are scoped to the top-level origin and prompts
+  // are rendered only in the trusted browser chrome.
   browserSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const requestDetails = details as Electron.PermissionRequest & Electron.MediaAccessPermissionRequest;
     const origin = permissionOriginForRequest(contents, requestDetails);
@@ -2422,7 +2555,10 @@ app.whenReady().then(async () => {
       activePage?.protocol === 'https:' && sitePermissionDecision(origin, 'fullscreen') === 'allow';
     if (permission === 'clipboard-sanitized-write') callback(allowClipboardWrite);
     else if (permission === 'fullscreen') callback(allowFullscreen);
-    else callback(!!origin && permissionsAllowed(origin, permissions));
+    else if (!origin || !permissions.length) callback(false);
+    else if (permission === 'display-capture') callback(isSecurePermissionOrigin(origin) && sitePermissionDecision(origin, 'display-capture') !== 'block');
+    else if (permissionsAllowed(origin, permissions)) callback(true);
+    else askForSitePermissions(contents, origin, permissions, callback);
   });
   browserSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
     if (!contents || contents.isDestroyed()) return false;
@@ -2433,6 +2569,7 @@ app.whenReady().then(async () => {
     });
     if (!origin) return false;
     const permissions = permissionNamesForRequest(permission, undefined, details.mediaType);
+    if (permission === 'display-capture') return isSecurePermissionOrigin(origin) && sitePermissionDecision(origin, 'display-capture') !== 'block';
     if (permission === 'clipboard-sanitized-write') {
       const activeContents = activeTabId ? tabs.get(activeTabId)?.view.webContents : null;
       const activePage = contents === activeContents ? isWebUrl(contents.getURL()) : null;
@@ -2448,10 +2585,11 @@ app.whenReady().then(async () => {
   });
   browserSession.setDisplayMediaRequestHandler((request, callback) => {
     let origin: string | null = null;
-    try { origin = normalizePermissionOrigin(request.frame?.top?.url ?? request.securityOrigin); } catch { /* stale frame */ }
-    // A site decision alone must never select a display source implicitly.
-    if (origin) sitePermissionDecision(origin, 'display-capture');
-    callback(null);
+    let topFrame: Electron.WebFrameMain | null = null;
+    try { topFrame = request.frame?.top ?? null; origin = normalizePermissionOrigin(topFrame?.url ?? request.securityOrigin); } catch { /* stale frame */ }
+    const owner = topFrame ? [...tabs.values()].find(({ view }) => !view.webContents.isDestroyed() && view.webContents.mainFrame === topFrame) : undefined;
+    if (!origin || !owner || !isSecurePermissionOrigin(origin)) { callback(null); return; }
+    requestDisplaySourceSelection(owner.view.webContents, origin, request, callback);
   });
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;

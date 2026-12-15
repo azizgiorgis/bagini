@@ -3,7 +3,9 @@ import { bookmarkInvoke, copyTextToClipboard, invoke, listen, type UnlistenFn } 
 import logo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 
-type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number };
+type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; permissionPending?: boolean; permissionBlocked?: boolean };
+type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
+type DisplaySourcePrompt = { id: string; origin: string; audioRequested: boolean; sources: { index: number; name: string }[] };
 type SecurityWarning = { tabId: string; url: string; error: string; kind?: 'certificate' | 'connection' };
 type Settings = {
   searchEngine: string;
@@ -141,6 +143,9 @@ function App() {
   const [notice, setNotice] = useState('');
   const [securityWarning, setSecurityWarning] = useState<SecurityWarning | null>(null);
   const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
+  const [sitePermissionPrompt, setSitePermissionPrompt] = useState<SitePermissionPrompt | null>(null);
+  const [displaySourcePrompt, setDisplaySourcePrompt] = useState<DisplaySourcePrompt | null>(null);
+  const [siteInfoOpen, setSiteInfoOpen] = useState(false);
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
   const closeCapturePreview = useCallback(() => {
     setCapturePreview(null);
@@ -883,6 +888,7 @@ function App() {
                 : !bookmarkPage && activeTab?.url.startsWith('https:')
               ? <button className="address-security" type="button" title={tr(settings.language, 'sslInfo')} aria-label={tr(settings.language, 'sslInfo')} onClick={inspectCertificate}><Icon name="lock" /></button>
               : <Icon name="search" className="address-state" />}
+            {!bookmarkPage && activeTab && (activeTab.permissionPending || activeTab.permissionBlocked) && <button className={`address-security permission-indicator ${activeTab.permissionPending ? 'permission-pending' : ''}`} type="button" title={settings.language === 'tr' ? activeTab.permissionPending ? 'Bekleyen site izni' : 'Engellenen site izni' : activeTab.permissionPending ? 'Pending site permission' : 'Blocked site permission'} aria-label={settings.language === 'tr' ? 'Site bilgisi ve izinler' : 'Site information and permissions'} onClick={() => setSiteInfoOpen(true)}><Icon name={activeTab.permissionPending ? 'warning' : 'shield'} /></button>}
             <input
               ref={inputRef}
               aria-label={tr(settings.language, 'address')}
@@ -969,6 +975,12 @@ function App() {
           </div>
         )}
       </header>
+      {sitePermissionPrompt && <section className="site-permission-prompt" role="alertdialog" aria-modal="true" aria-labelledby="permission-prompt-title">
+        <div><strong id="permission-prompt-title">{sitePermissionPrompt.origin}</strong><p>{settings.language === 'tr' ? 'şunu yapmak istiyor:' : 'wants to:'} {sitePermissionPrompt.permissions.map((permission) => ({ notifications: settings.language === 'tr' ? 'bildirim göndermek' : 'send notifications', geolocation: settings.language === 'tr' ? 'konumunuzu görmek' : 'access your location', camera: settings.language === 'tr' ? 'kamerayı kullanmak' : 'use the camera', microphone: settings.language === 'tr' ? 'mikrofonu kullanmak' : 'use the microphone', 'clipboard-read': settings.language === 'tr' ? 'panoyu okumak' : 'read the clipboard', midi: 'MIDI', 'display-capture': settings.language === 'tr' ? 'ekranı paylaşmak' : 'share your screen' } as Record<string, string>)[permission] ?? permission).join(', ')}</p></div>
+        <div className="site-permission-actions"><button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'block' })}>{settings.language === 'tr' ? 'Engelle' : 'Block'}</button>{sitePermissionPrompt.allowOnce && <button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'once' })}>{settings.language === 'tr' ? 'Bu sefer izin ver' : 'Allow this time'}</button>}<button type="button" className="primary-button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'allow' })}>{settings.language === 'tr' ? 'İzin ver' : 'Allow'}</button><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'dismiss' })}>×</button></div>
+      </section>}
+      {displaySourcePrompt && <section className="site-permission-prompt display-source-prompt" role="dialog" aria-modal="true" aria-labelledby="display-source-title"><div><strong id="display-source-title">{displaySourcePrompt.origin} — {settings.language === 'tr' ? 'paylaşılacak ekranı seçin' : 'choose a screen to share'}</strong><div className="display-source-list">{displaySourcePrompt.sources.map((source) => <button key={source.index} type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: source.index })}>{source.name}</button>)}</div></div><button type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: -1 })}>{settings.language === 'tr' ? 'İptal' : 'Cancel'}</button></section>}
+      {siteInfoOpen && <section className="site-permission-prompt" role="dialog" aria-modal="true" aria-labelledby="site-info-title"><div><strong id="site-info-title">{activeTab?.url ? (() => { try { return new URL(activeTab.url).origin; } catch { return ''; } })() : ''}</strong><p>{activeTab?.permissionPending ? (settings.language === 'tr' ? 'Bu site için bir izin isteği bekliyor.' : 'A permission request is pending for this site.') : (settings.language === 'tr' ? 'Bu site için engellenen izinler var.' : 'This site has blocked permissions.')}</p></div><button type="button" onClick={() => setSiteInfoOpen(false)}>{settings.language === 'tr' ? 'Kapat' : 'Close'}</button></section>}
       {settingsLoaded && !settings.setupComplete && <div className="first-run-backdrop">
         <section className="first-run-dialog" role="dialog" aria-modal="true" aria-labelledby="first-run-title">
           <div className="first-run-brand"><img src={logo} alt="Bagin" /><span>Bagin</span></div>
