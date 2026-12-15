@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.34",
+  "version": "0.1.35",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -77,6 +77,8 @@
       "electron/support.html",
       "electron/suggestions.html",
       "src/assets/bagin-logo.png",
+      "src/assets/bagin-logo-black.png",
+      "src/assets/bagin-logo-white.png",
       "package.json",
       "electron/login-save.html"
     ],

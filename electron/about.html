@@ -6,27 +6,31 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Bagin — Hakkında</title>
     <style>
-      :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background: #111318; color: #f3f4f6; }
+      :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background: #111318; color: #f3f4f6; --page: #111318; --card: #181a20; --border: #2d3038; --line: #30333b; --text: #f3f4f6; --muted: #b8bbc4; --subtle: #aeb3bd; --quiet: #9499a4; --button: #242730; --button-border: #41454f; --button-text: #e7e9ee; }
+      :root[data-color-mode="light"] { color-scheme: light; background: #f3f5f8; color: #20232a; --page: #f3f5f8; --card: #ffffff; --border: #d7dce5; --line: #e0e4eb; --text: #20232a; --muted: #4d5562; --subtle: #566170; --quiet: #606a78; --button: #f4f6f9; --button-border: #cbd2dc; --button-text: #20232a; }
       * { box-sizing: border-box; }
-      body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 32px; }
-      main { width: min(100%, 650px); padding: 40px; border: 1px solid #2d3038; border-radius: 18px; background: #181a20; }
+      body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 32px; background: var(--page); color: var(--text); }
+      main { width: min(100%, 650px); padding: 40px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
       .mark { display: block; width: 56px; height: 56px; border-radius: 14px; object-fit: cover; }
+      .theme-mark { display: grid; width: 56px; height: 56px; }
+      .theme-mark img { grid-area: 1 / 1; width: 100%; height: 100%; object-fit: contain; }
+      html[data-color-mode="light"] .theme-mark .dark-logo, html[data-color-mode="dark"] .theme-mark .light-logo { display: none; }
       h1 { margin: 24px 0 4px; font-size: clamp(26px, 5vw, 34px); letter-spacing: -.04em; }
-      .version { margin: 0; color: #aeb3bd; font-size: 14px; }
-      p { color: #b8bbc4; line-height: 1.7; }
-      dl { display: grid; gap: 11px; margin: 24px 0; padding: 18px 0; border-top: 1px solid #30333b; border-bottom: 1px solid #30333b; }
+      .version { margin: 0; color: var(--subtle); font-size: 14px; }
+      p { color: var(--muted); line-height: 1.7; }
+      dl { display: grid; gap: 11px; margin: 24px 0; padding: 18px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
       dl div { display: flex; justify-content: space-between; gap: 18px; }
-      dt { color: #9499a4; }
-      dd { max-width: 70%; margin: 0; color: #e6e8ed; text-align: right; overflow-wrap: anywhere; }
+      dt { color: var(--quiet); }
+      dd { max-width: 70%; margin: 0; color: var(--text); text-align: right; overflow-wrap: anywhere; }
       .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
-      a { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 15px; border: 1px solid #41454f; border-radius: 9px; background: #242730; color: #e7e9ee; font-weight: 620; text-decoration: none; }
+      a { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 15px; border: 1px solid var(--button-border); border-radius: 9px; background: var(--button); color: var(--button-text); font-weight: 620; text-decoration: none; }
       a.primary { border-color: #59c9c4; background: #65d6d0; color: #101517; }
       a:hover { filter: brightness(1.12); }
     </style>
   </head>
   <body>
     <main>
-      <img class="mark" src="../src/assets/bagin-logo.png" alt="Bagin logosu" />
+      <span class="theme-mark" role="img" aria-label="Bagin logosu"><img class="light-logo" src="../src/assets/bagin-logo-black.png" alt="" /><img class="dark-logo" src="../src/assets/bagin-logo-white.png" alt="" /></span>
       <h1 id="app-name">Bagin</h1>
       <p class="version"><span id="version-label">Sürüm</span> <span id="version"></span></p>
       <p id="summary">Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları sunar.</p>
@@ -42,6 +46,15 @@
     </main>
     <script>
       const query = new URLSearchParams(location.search);
+      const theme = query.get('theme') || 'system';
+      const media = matchMedia('(prefers-color-scheme: light)');
+      const applyTheme = () => {
+        const resolved = theme === 'system' ? (media.matches ? 'light' : 'dark') : theme;
+        document.documentElement.dataset.colorMode = resolved;
+        document.documentElement.style.colorScheme = resolved;
+      };
+      applyTheme();
+      if (theme === 'system') media.addEventListener('change', applyTheme);
       const language = query.get('language') === 'en' ? 'en' : 'tr';
       const labels = language === 'en'
         ? { title: 'About', version: 'Version', developer: 'Developer', summary: 'Bagin is a Chromium-based desktop web browser. It includes tabs, bookmarks, downloads and screenshot tools.', pages: 'GitHub Pages', support: 'Support Bagin' }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { bookmarkInvoke, invoke, listen, type UnlistenFn } from './lib/desktop';
-import logo from './assets/bagin-logo.png';
+import blackLogo from './assets/bagin-logo-black.png';
+import whiteLogo from './assets/bagin-logo-white.png';
 import { Icon } from './components/Icon';
 
 type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[] };
@@ -27,6 +28,13 @@ type SearchEngine = { id: string; name: string; template: string; builtIn: boole
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
 type TabSnapshot = { tabs: Tab[]; activeId: string | null; securityWarning: SecurityWarning | null };
 type Popover = 'bookmarks' | null;
+
+function ThemeLogo({ className = '', alt = '' }: { className?: string; alt?: string }) {
+  return <span className={`theme-logo ${className}`} role={alt ? 'img' : undefined} aria-label={alt || undefined} aria-hidden={alt ? undefined : true}>
+    <img className="theme-logo-light" src={blackLogo} alt="" />
+    <img className="theme-logo-dark" src={whiteLogo} alt="" />
+  </span>;
+}
 
 const defaults: Settings = {
   searchEngine: 'duckduckgo',
@@ -981,7 +989,7 @@ function App() {
             <Icon name="bookmark" />
           </button>
           <button ref={settingsButtonRef} className="icon-button" type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} onClick={openSettingsPanel}>
-            <img className="brand-mark" src={logo} alt="Bagin" />
+            <ThemeLogo className="brand-mark" alt="Bagin" />
           </button>
         </div>
 
@@ -1024,7 +1032,7 @@ function App() {
       {popupListOpen && activeTab?.blockedPopupTargets?.length ? <aside className="popup-list-panel" role="dialog" aria-modal="true" aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'}><header><strong>{settings.language === 'tr' ? 'Açılır pencere engellendi' : 'Pop-up blocked'}</strong><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => setPopupListOpen(false)}>×</button></header><p>{settings.language === 'tr' ? 'Açılmayan bağlantılar:' : 'Blocked links:'}</p>{activeTab.blockedPopupTargets.map((target) => <div className="popup-target" key={target}><span title={target}>{target}</span><button type="button" onClick={() => void invoke('open_blocked_popup', { tabId: activeTab.id, url: target }).then(() => { setPopupListOpen(false); return refreshTabs(); }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bir kez aç' : 'Open once'}</button></div>)}<button type="button" onClick={() => void invoke('allow_site_popups').then(refreshTabs).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bu sitenin açılır pencerelerine her zaman izin ver' : 'Always allow pop-ups from this site'}</button></aside> : null}
       {settingsLoaded && !settings.setupComplete && <div className="first-run-backdrop">
         <section className="first-run-dialog" role="dialog" aria-modal="true" aria-labelledby="first-run-title">
-          <div className="first-run-brand"><img src={logo} alt="Bagin" /><span>Bagin</span></div>
+          <div className="first-run-brand"><ThemeLogo alt="Bagin" /><span>Bagin</span></div>
           <h1 id="first-run-title">{tr(setupLanguage, 'setupTitle')}</h1>
           <p className="first-run-intro">{tr(setupLanguage, 'setupIntro')}</p>
           <label className="setup-language"><span>{tr(setupLanguage, 'language')}</span><select value={setupLanguage} onChange={(event) => setSetupLanguage(event.target.value as Settings['language'])}><option value="tr">Türkçe</option><option value="en">English</option></select></label>
@@ -1136,7 +1144,7 @@ function App() {
       </div>}
       {!tabs.length && (
         <section className="welcome" aria-label="Bagin başlangıç ekranı">
-          <img className="welcome-mark" src={logo} alt="" />
+          <ThemeLogo className="welcome-mark" />
           <h1>Bagin</h1>
           <p>{tr(settings.language, 'welcome')}</p>
           <button type="button" onClick={() => { inputRef.current?.focus(); inputRef.current?.select(); }}>

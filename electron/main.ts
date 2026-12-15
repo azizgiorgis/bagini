@@ -616,7 +616,15 @@ function resolvedColorTheme(): 'light' | 'dark' {
   return theme === 'light' || theme === 'dark' ? theme : nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
 }
 
+function syncThemeLogo() {
+  const logoPath = path.join(here, `../src/assets/bagin-logo-${resolvedColorTheme() === 'light' ? 'black' : 'white'}.png`);
+  const logo = nativeImage.createFromPath(logoPath);
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setIcon(logo);
+  if (process.platform === 'darwin' && app.dock) app.dock.setIcon(logo);
+}
+
 function syncAddressSuggestionsTheme() {
+  syncThemeLogo();
   if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed() && !addressSuggestionsWindow.webContents.isDestroyed()) {
     addressSuggestionsWindow.webContents.send('bagini:event:address-suggestions-theme', resolvedColorTheme());
   }
@@ -2550,7 +2558,7 @@ function createMainWindow() {
     minWidth: 760,
     minHeight: 520,
     title: 'Bagin',
-    icon: path.join(here, '../src/assets/bagin-logo.png'),
+    icon: nativeImage.createFromPath(path.join(here, `../src/assets/bagin-logo-${resolvedColorTheme() === 'light' ? 'black' : 'white'}.png`)),
     frame: false,
     autoHideMenuBar: true,
     webPreferences: {
