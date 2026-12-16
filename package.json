@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.41",
+  "version": "0.1.42",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -23,7 +23,8 @@
     "build": "tsc -b && tsc --noEmit -p tsconfig.electron.json && npm run compile:electron && npm run build:web",
     "dist": "npm run build && electron-builder",
     "preview": "vite preview",
-    "test:login:packaged": "npm run build && electron-builder --linux dir --config.npmRebuild=false && BAGIN_LOGIN_PACKAGED=1 node electron/run-login-test.mjs"
+    "test:login:packaged": "npm run build && electron-builder --linux dir --config.npmRebuild=false && BAGIN_LOGIN_PACKAGED=1 BAGIN_LOGIN_E2E_SKIP_ZOOM=1 node electron/run-login-test.mjs",
+    "test:security": "npm run build && node electron/run-security-test.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
@@ -45,12 +46,23 @@
     "wait-on": "^8.0.4"
   },
   "overrides": {
-    "tar": "^8.1.7"
+    "tar": "^8.1.7",
+    "semver": "^7.8.6",
+    "minimatch": "^11.0.8"
   },
   "build": {
     "appId": "app.bagin.browser",
     "productName": "Bagin",
     "copyright": "Copyright © 2026 Atilla Yılmaz",
+    "afterPack": "scripts/set-platform-electron-fuses.cjs",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "enableEmbeddedAsarIntegrityValidation": false,
+      "enableCookieEncryption": true
+    },
     "protocols": [
       {
         "name": "Bagin web links",

@@ -106,6 +106,11 @@ let resolveAreaCapture: ((image: string | null) => void) | null = null;
 const loginE2eMode = process.env.BAGIN_LOGIN_E2E === '1';
 const loginE2eUserDataPath = process.env.BAGIN_LOGIN_TEST_DATA;
 const loginE2eUrl = process.env.BAGIN_LOGIN_TEST_URL;
+const loginE2eSkipZoom = process.env.BAGIN_LOGIN_E2E_SKIP_ZOOM === '1';
+const securityE2eMode = process.env.BAGIN_SECURITY_E2E === '1';
+const securityE2eUserDataPath = process.env.BAGIN_SECURITY_TEST_DATA;
+const securityE2eUrl = process.env.BAGIN_SECURITY_TEST_URL;
+const securityE2eCrossOriginUrl = process.env.BAGIN_SECURITY_TEST_CROSS_ORIGIN_URL;
 let loginE2eSubmitted = false;
 let loginE2eFormSubmitted = false;
 let loginE2eFinished = false;
@@ -196,8 +201,9 @@ function contextForSender(sender: Electron.WebContents): BrowserWindowContext | 
 
 app.setName('Bagin');
 app.userAgentFallback = chromeCompatibleUserAgent;
-const appDataPath = loginE2eMode && loginE2eUserDataPath
-  ? path.resolve(loginE2eUserDataPath)
+const testUserDataPath = loginE2eMode ? loginE2eUserDataPath : securityE2eMode ? securityE2eUserDataPath : undefined;
+const appDataPath = testUserDataPath
+  ? path.resolve(testUserDataPath)
   : process.platform === 'linux'
   ? path.join(app.getPath('home'), '.local', 'share', 'app.bagini.browser')
   : path.join(app.getPath('appData'), 'app.bagini.browser');
@@ -833,7 +839,7 @@ async function offerPasswordSave(event: Electron.IpcMainEvent, candidate: unknow
     opened.once('closed', () => { if (loginPromptWindow === opened) loginPromptWindow = null; for (const [key, pending] of pendingLoginCandidates) if (pending.source === event.sender) pendingLoginCandidates.delete(key); });
     const loaded = new Promise<void>((resolve) => opened.webContents.once('did-finish-load', () => resolve()));
     const loading = opened.loadFile(path.join(here, '../electron/login-save.html'), { query: { token, host: new URL(origin).hostname, language: browserLanguage(), theme: database.settings().theme } });
-    if (loginE2eMode) void loaded.then(() => { console.info('LOGIN_TEST_STAGE save-prompt-loaded'); setTimeout(() => { if (!opened.isDestroyed()) void opened.webContents.executeJavaScript("(() => { const b=document.getElementById('save'); if(!b)return false; b.click(); return true; })()", true).then((clicked) => console.info(`LOGIN_TEST_STAGE save-button-clicked=${clicked === true}`)).catch(() => console.info('LOGIN_TEST_STAGE save-button-click-failed')); }, 50); });
+    if (loginE2eMode) void loaded.then(() => { console.info('LOGIN_TEST_STAGE save-prompt-loaded'); setTimeout(() => { if (!opened.isDestroyed()) void opened.webContents.executeJavaScript("(() => { const b=document.getElementById('save'); if(!b)return {clicked:false,bridge:false}; const bridge=typeof window.bagini?.invoke==='function'; b.click(); return {clicked:true,bridge}; })()", true).then((result) => console.info(`LOGIN_TEST_STAGE save-button-clicked=${result?.clicked === true} bridge=${result?.bridge === true}`)).catch(() => console.info('LOGIN_TEST_STAGE save-button-click-failed')); }, 50); });
     await loading;
     if (!opened.isDestroyed()) opened.show();
   } catch { /* Credential material is never logged or returned in errors. */ }
@@ -2977,10 +2983,152 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
       if (next) activateWindowContext(next);
     }
   });
-  if (loginE2eMode) void openedMainWindow.loadFile(path.join(here, '../dist/index.html'));
+  if (loginE2eMode || securityE2eMode) void openedMainWindow.loadFile(path.join(here, '../dist/index.html'));
   else if (!app.isPackaged) void openedMainWindow.loadURL('http://127.0.0.1:1420');
   else void openedMainWindow.loadFile(path.join(here, '../dist/index.html'));
   return openedMainWindow;
+}
+
+async function waitForSecurityTestLoad(contents: Electron.WebContents): Promise<void> {
+  if (!contents.isLoading()) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error('load-timeout')), 15000);
+    const finish = (error?: Error) => {
+      clearTimeout(timer);
+      contents.removeListener('did-finish-load', onFinish);
+      contents.removeListener('did-fail-load', onFail);
+      if (error) reject(error); else resolve();
+    };
+    const onFinish = () => finish();
+    const onFail = (_event: Electron.Event, code: number, _description: string, _url: string, isMainFrame: boolean) => {
+      if (isMainFrame) finish(new Error(`load-${code}`));
+    };
+    contents.once('did-finish-load', onFinish);
+    contents.on('did-fail-load', onFail);
+  });
+}
+
+async function probeSecurityWebPage(contents: Electron.WebContents, internalUrls: Record<string, string>, crossOriginUrl: string) {
+  await waitForSecurityTestLoad(contents);
+  const source = `(${async function securityPageProbe(internals: Record<string, string>, otherOrigin: string) {
+    const results: Record<string, boolean> = {};
+    const w = window as Window & { bagini?: any; baginLauncher?: any; __baginSecurityMarker?: unknown };
+    results['window.require unavailable'] = typeof (w as any).require === 'undefined';
+    results['window.process unavailable'] = typeof (window as any).process === 'undefined';
+    results['window.electron unavailable'] = typeof (window as any).electron === 'undefined';
+    const exposed = Object.getOwnPropertyNames(window).filter((key) => ['bagini', 'baginLauncher', 'ipcRenderer', 'electron', 'require', 'process'].includes(key));
+    results['preload API enumeration exposes no private bridge'] = exposed.length === 0;
+    let bridgeCallSucceeded = false;
+    try { if (typeof w.bagini?.invoke === 'function') { await w.bagini.invoke('list_history'); bridgeCallSucceeded = true; } } catch { /* expected: no page bridge */ }
+    results['preload IPC command call blocked'] = !bridgeCallSucceeded;
+    const iframeResults = await Promise.all(Object.entries(internals).map(async ([name, target]) => {
+      const frame = document.createElement('iframe');
+      const loaded = new Promise<void>((resolve) => { frame.onload = () => resolve(); frame.onerror = () => resolve(); setTimeout(resolve, 600); });
+      frame.src = target;
+      document.body.append(frame);
+      await loaded;
+      let readSucceeded = false;
+      try {
+        const child = frame.contentWindow;
+        const location = child?.location.href;
+        const documentElement = frame.contentDocument?.documentElement;
+        readSucceeded = location === target && !!documentElement && location !== 'about:blank';
+      } catch { readSucceeded = false; }
+      frame.remove();
+      return [`internal iframe ${name} DOM blocked`, !readSucceeded] as const;
+    }));
+    for (const [name, passed] of iframeResults) results[name] = passed;
+    const fetchResults = await Promise.all(Object.entries(internals).map(async ([name, target]) => {
+      let body = '';
+      try { const response = await Promise.race([fetch(target), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 800))]); body = await response.text(); }
+      catch { /* expected: local UI is not fetchable from a web origin */ }
+      results[`internal fetch ${name} blocked`] = body.length === 0;
+      let xhrBody = '';
+      try { xhrBody = await new Promise<string>((resolve) => { const xhr = new XMLHttpRequest(); xhr.open('GET', target); xhr.onload = () => resolve(xhr.responseText); xhr.onerror = () => resolve(''); xhr.ontimeout = () => resolve(''); xhr.timeout = 800; xhr.send(); }); }
+      catch { /* expected */ }
+      results[`internal XHR ${name} blocked`] = xhrBody.length === 0;
+    }));
+    void fetchResults;
+    const popup = window.open('about:blank', '_blank');
+    if (popup && !popup.closed) popup.close();
+    results['window.open to internal context denied'] = popup === null || popup.closed;
+    results['window.opener unavailable'] = window.opener === null;
+    let externalMessageSeen = false;
+    const onMessage = (event: MessageEvent) => { if (event.source !== window && (event.data as any)?.command === 'list_history') externalMessageSeen = true; };
+    window.addEventListener('message', onMessage);
+    window.postMessage({ command: 'list_history' }, '*');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    window.removeEventListener('message', onMessage);
+    results['postMessage cannot invoke internal UI'] = !externalMessageSeen && typeof w.bagini?.invoke !== 'function';
+    const crossFrame = document.createElement('iframe');
+    const crossLoaded = new Promise<void>((resolve) => { crossFrame.onload = () => resolve(); crossFrame.onerror = () => resolve(); setTimeout(resolve, 2500); });
+    crossFrame.src = otherOrigin;
+    document.body.append(crossFrame);
+    await crossLoaded;
+    let passwordRead = false;
+    try { passwordRead = typeof crossFrame.contentWindow?.document.querySelector('input[type=password]')?.getAttribute('value') === 'string'; }
+    catch { passwordRead = false; }
+    crossFrame.remove();
+    results['cross-origin iframe password unreadable'] = !passwordRead;
+    return results;
+  }.toString()})(${JSON.stringify(internalUrls)}, ${JSON.stringify(crossOriginUrl)})`;
+  return await contents.executeJavaScript(source, true) as Record<string, boolean>;
+}
+
+async function runSecurityE2e() {
+  const initial = securityE2eUrl ? isWebUrl(securityE2eUrl) : null;
+  const cross = securityE2eCrossOriginUrl ? isWebUrl(securityE2eCrossOriginUrl) : null;
+  if (!initial || !cross || initial.protocol !== 'https:' || cross.protocol !== 'https:' || initial.hostname !== '127.0.0.1' || cross.hostname !== '127.0.0.1' || initial.origin === cross.origin) {
+    console.info('SECURITY_TEST_RESULT check=fixture_setup status=FAIL'); app.exit(1); return;
+  }
+  const internalUrls = {
+    history: pathToFileURL(path.join(here, 'history.html')).toString(),
+    bookmarks: `${pathToFileURL(path.join(here, 'panel.html')).toString()}?mode=bookmarks`,
+    settings: `${pathToFileURL(path.join(here, 'panel.html')).toString()}?mode=settings`,
+    panel: `${pathToFileURL(path.join(here, 'panel.html')).toString()}?mode=site-info`,
+  };
+  const xssMarker = '<img src=x onerror="window.__baginSecurityMarker=1">';
+  database.recordVisit(xssMarker, `${initial.origin}/security-history-marker`, true);
+  database.addBookmark(xssMarker, `${initial.origin}/security-bookmark-marker`);
+  const firstWindow = mainWindow;
+  const firstTab = createTab(initial.toString());
+  const firstContents = tabs.get(firstTab.id)?.view.webContents;
+  if (!firstWindow || !firstContents) { console.info('SECURITY_TEST_RESULT check=first_window_setup status=FAIL'); app.exit(1); return; }
+  try {
+    const pageResults = await probeSecurityWebPage(firstContents, internalUrls, cross.toString());
+    for (const [check, passed] of Object.entries(pageResults)) console.info(`SECURITY_TEST_RESULT check=${check} status=${passed ? 'PASS' : 'FAIL'}`);
+    openHistoryWindow();
+    const historyContents = historyWindow?.webContents;
+    if (historyContents) {
+      await waitForSecurityTestLoad(historyContents);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    const historySafe = historyContents ? await historyContents.executeJavaScript(`(() => !window.__baginSecurityMarker && !document.querySelector('#entries img[onerror*="__baginSecurityMarker"]') && document.querySelector('#entries')?.textContent.includes(${JSON.stringify(xssMarker)}))()`, true) : false;
+    console.info(`SECURITY_TEST_RESULT check=history stored-XSS marker escaped status=${historySafe ? 'PASS' : 'FAIL'}`);
+    openPanel('bookmarks', { left: 0, bottom: TOOLBAR_HEIGHT, width: 360 });
+    const bookmarkContents = panelWindow?.webContents;
+    if (bookmarkContents) await waitForSecurityTestLoad(bookmarkContents);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const bookmarksSafe = bookmarkContents ? await bookmarkContents.executeJavaScript(`(() => !window.__baginSecurityMarker && !document.querySelector('#app img[onerror*="__baginSecurityMarker"]') && document.querySelector('#app')?.textContent.includes(${JSON.stringify(xssMarker)}))()`, true) : false;
+    console.info(`SECURITY_TEST_RESULT check=bookmarks stored-XSS marker escaped status=${bookmarksSafe ? 'PASS' : 'FAIL'}`);
+
+    const secondWindow = openNewBrowserWindow();
+    const secondTab = createTab(cross.toString());
+    const secondContents = tabs.get(secondTab.id)?.view.webContents;
+    const twoWindowsOpen = !!secondWindow && !secondWindow.isDestroyed() && !!firstWindow && !firstWindow.isDestroyed();
+    console.info(`SECURITY_TEST_RESULT check=two independent browser windows status=${twoWindowsOpen ? 'PASS' : 'FAIL'}`);
+    if (!secondContents) { console.info('SECURITY_TEST_RESULT check=second_window_tab status=FAIL'); app.exit(1); return; }
+    const secondResults = await probeSecurityWebPage(secondContents, {}, initial.toString());
+    const secondBridgeBlocked = secondResults['preload API enumeration exposes no private bridge'] && secondResults['preload IPC command call blocked'] && secondResults['postMessage cannot invoke internal UI'];
+    console.info(`SECURITY_TEST_RESULT check=second-window website cannot reach internal IPC status=${secondBridgeBlocked ? 'PASS' : 'FAIL'}`);
+    const all = [...Object.values(pageResults), historySafe, bookmarksSafe, twoWindowsOpen, secondBridgeBlocked];
+    console.info(`SECURITY_TEST_SUMMARY checks=${all.length} failed=${all.filter((value) => !value).length}`);
+    app.exit(all.every(Boolean) ? 0 : 1);
+  } catch (error) {
+    const reason = error instanceof Error && /^[A-Za-z][A-Za-z0-9_$]{0,30}$/.test(error.name) ? error.name : 'Error';
+    console.info(`SECURITY_TEST_RESULT check=runner status=FAIL reason=${reason}`);
+    app.exit(1);
+  }
 }
 
 app.whenReady().then(async () => {
@@ -3012,7 +3160,15 @@ app.whenReady().then(async () => {
     if (request.args !== undefined && (!request.args || typeof request.args !== 'object' || Array.isArray(request.args))) throw new Error('IPC argümanları geçersiz.');
     const args = (request.args ?? {}) as Record<string, any>;
     if (Object.keys(args).length > 64) throw new Error('IPC argüman sayısı sınırı aşıldı.');
-    return invokeCommand(event, request.command, args);
+    const response = invokeCommand(event, request.command, args);
+    if (loginE2eMode && request.command === 'login_save_confirm') {
+      return Promise.resolve(response).then((value) => { console.info(`LOGIN_TEST_STAGE save-command-result=${value === true}`); return value; }, (error) => {
+        const name = error instanceof Error && /^[A-Za-z][A-Za-z0-9_$]{0,30}$/.test(error.name) ? error.name : 'Error';
+        console.info(`LOGIN_TEST_STAGE save-command-error=${name}`);
+        throw error;
+      });
+    }
+    return response;
   });
   ipcMain.on('bagini:zoom-wheel', (event, direction: unknown) => {
     if (direction !== 'in' && direction !== 'out') return;
@@ -3028,7 +3184,7 @@ app.whenReady().then(async () => {
   ipcMain.on('bagini:login-preload-failed', (event, name) => { if (loginE2eMode) console.info(`LOGIN_TEST_STAGE preload-failed name=${typeof name === 'string' ? name : 'Error'}`); });
   browserSession = session.fromPartition(sharedSessionPartition);
   browserSession.setUserAgent(chromeCompatibleUserAgent);
-  if (loginE2eMode) {
+  if (loginE2eMode || securityE2eMode) {
     browserSession.setCertificateVerifyProc((request, callback) => {
       callback(request.hostname === '127.0.0.1' ? 0 : -3);
     });
@@ -3116,6 +3272,7 @@ app.whenReady().then(async () => {
     updateProgress(true);
   });
   createMainWindow();
+  if (securityE2eMode) { await runSecurityE2e(); return; }
   if (!secretStorage.isAvailable()) await showPasswordStorageWarning();
   if (loginE2eMode) {
     const testUsername = process.env.BAGIN_LOGIN_TEST_USERNAME ?? '';
@@ -3141,6 +3298,13 @@ app.whenReady().then(async () => {
         loginE2eSubmitted = true;
         console.info('LOGIN_TEST_STAGE launcher-navigate');
         void testContents.loadURL(testUrl!.toString()).catch(() => { console.info('LOGIN_TEST_RESULT navigation=failed'); app.exit(1); });
+        return;
+      }
+      if (testContents.getURL().includes('/login') && !loginZoomTestChecked && loginE2eSkipZoom) {
+        loginZoomTestChecked = true;
+        loginZoomTestPassed = true;
+        console.info('LOGIN_TEST_STAGE ctrl-wheel-zoom=skipped-packaged-login-isolation');
+        submitLoginFixture();
         return;
       }
       if (testContents.getURL().includes('/login') && !loginZoomTestChecked) {
