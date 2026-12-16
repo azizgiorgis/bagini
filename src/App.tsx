@@ -155,6 +155,7 @@ function App() {
   const [displaySourcePrompt, setDisplaySourcePrompt] = useState<DisplaySourcePrompt | null>(null);
   const [popupListOpen, setPopupListOpen] = useState(false);
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
+  const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number } | null>(null);
   const closeCapturePreview = useCallback(() => {
     setCapturePreview(null);
     void invoke('set_capture_preview', { visible: false }).catch((error) => setNotice(String(error)));
@@ -406,7 +407,7 @@ function App() {
     if (bookmarkPage) {
       setUrl('bagini://bookmarks');
       void Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]).catch((error) => setNotice(String(error)));
-    } else if (activeTab && (activeChanged || !addressEditingRef.current)) setUrl(addressDisplay(activeTab.url));
+    } else if (activeTab && (activeChanged || !addressEditingRef.current)) setUrl(activeTab.url === 'bagini://settings' ? activeTab.url : addressDisplay(activeTab.url));
     else if (!activeTab && !addressEditingRef.current) setUrl('');
   }, [bookmarkPage, activeId, activeTab?.url, settingsLoaded, settings.setupComplete, securityInfoOpen, popupListOpen, settings.language]);
 
@@ -450,6 +451,10 @@ function App() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 't') {
         event.preventDefault();
         void invoke<Tab>('create_tab', { input: 'bagini://newtab' }).then(() => refreshTabs()).then(() => requestAnimationFrame(() => inputRef.current?.focus())).catch((error) => setNotice(String(error)));
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        void invoke('open_new_window').catch((error) => setNotice(String(error)));
       }
       if ((event.ctrlKey || event.metaKey) && event.key === ',') {
         event.preventDefault();
@@ -566,6 +571,15 @@ function App() {
   };
 
   const openNewWindow = () => void run(() => invoke('open_new_window').then(() => undefined));
+
+  useEffect(() => {
+    if (!tabContextMenu) return;
+    const dismiss = () => setTabContextMenu(null);
+    const keydown = (event: KeyboardEvent) => { if (event.key === 'Escape') dismiss(); };
+    window.addEventListener('pointerdown', dismiss);
+    window.addEventListener('keydown', keydown);
+    return () => { window.removeEventListener('pointerdown', dismiss); window.removeEventListener('keydown', keydown); };
+  }, [tabContextMenu]);
 
   const activateTab = (id: string) => void run(async () => {
     setBookmarkPage(false);
@@ -909,7 +923,7 @@ function App() {
     <main className="app-shell">
       <header className="topbar" aria-label={settings.language === 'tr' ? 'Tarayıcı araç çubuğu' : 'Browser toolbar'}>
         <div className="toolbar-row tab-row">
-          <nav className="tabs" aria-label={tr(settings.language, 'tabs')}>
+          <nav className="tabs" aria-label={tr(settings.language, 'tabs')} onContextMenu={(event) => { event.preventDefault(); setTabContextMenu({ x: event.clientX, y: event.clientY }); }}>
             {tabs.map((tab) => (
               <div className={`tab ${tab.id === activeId ? 'tab-active' : ''} ${draggingTab === tab.id ? 'tab-dragging' : ''}`} key={tab.id}
                 draggable onDragStart={(event) => { setDraggingTab(tab.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', tab.id); }}
@@ -924,6 +938,10 @@ function App() {
             ))}
             <button className="icon-button new-tab" type="button" title={tr(settings.language, 'newTab')} aria-label={tr(settings.language, 'newTab')} onClick={createTab}><Icon name="plus" /></button>
           </nav>
+          {tabContextMenu && <div className="tab-context-menu" role="menu" style={{ left: Math.min(tabContextMenu.x, window.innerWidth - 220), top: Math.min(tabContextMenu.y, window.innerHeight - 100) }} onPointerDown={(event) => event.stopPropagation()}>
+            <button type="button" role="menuitem" onClick={() => { setTabContextMenu(null); createTab(); }}>{tr(settings.language, 'newTab')}</button>
+            <button type="button" role="menuitem" onClick={() => { setTabContextMenu(null); openNewWindow(); }}>{tr(settings.language, 'newWindow')} <kbd>{navigator.platform.includes('Mac') ? '⌘N' : 'Ctrl+N'}</kbd></button>
+          </div>}
           <div className="window-controls">
             <button className="window-button" type="button" title={tr(settings.language, 'minimizeWindow')} aria-label={tr(settings.language, 'minimizeWindow')} onClick={() => void invoke('window:minimize')}><Icon name="minus" /></button>
             <button className="window-button" type="button" title={tr(settings.language, 'maximizeWindow')} aria-label={tr(settings.language, 'maximizeWindow')} onClick={() => void invoke('window:toggle-maximize')}><Icon name="maximize" /></button>

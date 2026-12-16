@@ -48,6 +48,10 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .brand-mark { display: grid; width: 20px; height: 20px; }
 .tabs { display: flex; align-items: center; gap: 3px; height: 34px; min-width: 0; flex: 1 1 auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
+.tab-context-menu { position: fixed; z-index: 500; display: flex; width: 210px; flex-direction: column; padding: 5px; border: 1px solid var(--border-subtle, #343741); border-radius: 9px; background: var(--surface, #202229); color: var(--text, #e7e9ee); box-shadow: 0 8px 24px #0005; }
+.tab-context-menu button { display: flex; align-items: center; gap: 14px; min-height: 36px; padding: 6px 9px; border: 0; border-radius: 5px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.tab-context-menu button:hover, .tab-context-menu button:focus-visible { background: var(--surface-hover, #292c34); outline: none; }
+.tab-context-menu kbd { margin-left: auto; color: var(--text-secondary, #b7bdc7); font-size: var(--fs-xs); }
 .tab { display: inline-flex; align-items: center; gap: 1px; height: 32px; min-width: 54px; max-width: 210px; flex: 1 1 0; padding: 0 5px 0 7px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #9297a2; }
 .tab[draggable="true"] { cursor: grab; }
 .tab-dragging { opacity: .42; }

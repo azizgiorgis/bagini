@@ -195,11 +195,16 @@ if (!hasSingleInstanceLock) app.quit();
 app.on('second-instance', (_event, argv) => {
   if (argv.includes('--new-window')) {
     if (!database || !mainWindow) pendingNewWindowRequests++;
-    else createAuxiliaryWindow('bagini://newtab')?.focus();
+    else openNewBrowserWindow();
     return;
   }
   const target = externalUrlFromArgs(argv);
   if (target) openExternalUrl(target);
+  else if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
 });
 app.on('open-url', (event, value) => {
   event.preventDefault();
@@ -1347,6 +1352,16 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
   return child;
 }
 
+function openNewBrowserWindow(): BrowserWindow | null {
+  const window = createAuxiliaryWindow('bagini://newtab');
+  if (window && !window.isDestroyed()) {
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  }
+  return window;
+}
+
 function createSourceTab(url: string, sourceTabId?: string) {
   const source = isWebUrl(url);
   if (!source) return;
@@ -1603,6 +1618,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     if ((inputEvent.control || inputEvent.meta) && key === 't') {
       event.preventDefault();
       createTab('bagini://newtab', { focusAddressBar: true });
+    } else if ((inputEvent.control || inputEvent.meta) && key === 'n') {
+      event.preventDefault();
+      openNewBrowserWindow();
     } else if ((inputEvent.control || inputEvent.meta) && key === ',') {
       event.preventDefault();
       openSettingsTab();
@@ -1758,7 +1776,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.on('page-title-updated', (_event, title) => {
     const tab = tabs.get(id);
     if (!tab) return;
-    tab.info.title = title.slice(0, 160) || new URL(tab.info.url).hostname;
+    const internalTitle = tab.info.url === 'bagini://settings' ? (browserLanguage() === 'tr' ? 'Ayarlar' : 'Settings') : null;
+    tab.info.title = internalTitle ?? (title.slice(0, 160) || new URL(tab.info.url).hostname);
     database.updateVisitTitle(historyVisitByTab.get(id) ?? null, tab.info.title);
     emit('history-changed', null);
     emitTabs();
@@ -2326,7 +2345,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'open_new_window': {
       const input = String(args.input ?? 'bagini://newtab');
-      return createAuxiliaryWindow(input === 'bagini://newtab' ? input : resolveInput(input))?.id ?? null;
+      const window = input === 'bagini://newtab' ? openNewBrowserWindow() : createAuxiliaryWindow(resolveInput(input));
+      return window?.id ?? null;
     }
     case 'open_default_browser_settings': return setDefaultBrowser();
     case 'is_default_browser': return isDefaultBrowser();
@@ -2800,6 +2820,12 @@ function createMainWindow() {
 }
 
 app.whenReady().then(async () => {
+  if (process.platform === 'win32') {
+    app.setUserTasks([{ program: process.execPath, arguments: '--new-window', iconPath: process.execPath, iconIndex: 0, title: 'Yeni pencere', description: 'Yeni Bagin penceresi aç' }]);
+  }
+  if (process.platform === 'darwin' && app.dock) {
+    app.dock.setMenu(Menu.buildFromTemplate([{ label: 'Yeni pencere', click: () => { openNewBrowserWindow(); } }]));
+  }
   cleanupLegacyCaptureFiles();
   database = new LocalDatabase(app.getPath('userData'));
   const savedTheme = database.settings().theme;
@@ -2986,7 +3012,7 @@ app.whenReady().then(async () => {
   } else restoreStartupTabs();
   while (pendingNewWindowRequests > 0) {
     pendingNewWindowRequests--;
-    createAuxiliaryWindow('bagini://newtab')?.focus();
+    openNewBrowserWindow();
   }
   if (database.settings().checkUpdatesOnStartup) setTimeout(() => {
     if (app.isPackaged) void autoUpdater.checkForUpdates().catch((error) => emit('update-status', { state: 'error', message: String(error) }));
