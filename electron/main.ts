@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
 import { DownloadProgressThrottle } from './download-progress.js';
 import { downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
-import { buildUserAgentMetadata } from './user-agent-metadata.js';
+import { acceptLanguagesForLocale, buildUserAgentMetadata, serializeLowEntropyClientHints } from './user-agent-metadata.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
@@ -602,14 +602,27 @@ function installAdBlocker() {
     callback({ cancel: blocked });
   });
   webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
-    if (!thirdPartyCookiesBlockedEnabled || !details.initiatorOrigin) { callback({ requestHeaders: details.requestHeaders }); return; }
-    const initiator = cookieSiteKey(details.initiatorOrigin);
-    const destination = cookieSiteKey(details.url);
-    if (initiator && destination && initiator !== destination) {
-      const headers = { ...details.requestHeaders };
-      for (const key of Object.keys(headers)) if (key.toLowerCase() === 'cookie') delete headers[key];
-      callback({ requestHeaders: headers });
-    } else callback({ requestHeaders: details.requestHeaders });
+    const headers = { ...details.requestHeaders };
+    if (details.url.startsWith('https://')) {
+      const metadata = buildUserAgentMetadata({
+        chromeVersion: process.versions.chrome,
+        appVersion: packageInfo.version ?? app.getVersion(),
+        platform: process.platform,
+        arch: process.arch,
+      }).userAgentMetadata;
+      for (const [name, value] of Object.entries(serializeLowEntropyClientHints(metadata))) {
+        for (const existing of Object.keys(headers)) if (existing.toLowerCase() === name.toLowerCase()) delete headers[existing];
+        headers[name] = value;
+      }
+    }
+    if (thirdPartyCookiesBlockedEnabled && details.initiatorOrigin) {
+      const initiator = cookieSiteKey(details.initiatorOrigin);
+      const destination = cookieSiteKey(details.url);
+      if (initiator && destination && initiator !== destination) {
+        for (const key of Object.keys(headers)) if (key.toLowerCase() === 'cookie') delete headers[key];
+      }
+    }
+    callback({ requestHeaders: headers });
   });
   webRequest.onHeadersReceived({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
     if (!thirdPartyCookiesBlockedEnabled || !details.initiatorOrigin) { callback({ responseHeaders: details.responseHeaders }); return; }
@@ -3340,7 +3353,7 @@ app.whenReady().then(async () => {
   ipcMain.on('bagini:login-preload-ready', () => { if (loginE2eMode) console.info('LOGIN_TEST_STAGE preload-ready'); });
   ipcMain.on('bagini:login-preload-failed', (event, name) => { if (loginE2eMode) console.info(`LOGIN_TEST_STAGE preload-failed name=${typeof name === 'string' ? name : 'Error'}`); });
   browserSession = session.fromPartition(sharedSessionPartition);
-  browserSession.setUserAgent(chromeCompatibleUserAgent);
+  browserSession.setUserAgent(chromeCompatibleUserAgent, acceptLanguagesForLocale(app.getLocale()));
   if (loginE2eMode || securityE2eMode) {
     browserSession.setCertificateVerifyProc((request, callback) => {
       callback(request.hostname === '127.0.0.1' ? 0 : -3);

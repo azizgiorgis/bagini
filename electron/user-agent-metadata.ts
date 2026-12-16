@@ -41,3 +41,27 @@ export function buildUserAgentMetadata(input: UserAgentMetadataInput) {
     },
   };
 }
+
+export function serializeLowEntropyClientHints(metadata: ReturnType<typeof buildUserAgentMetadata>['userAgentMetadata']) {
+  const quote = (value: string) => `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+  return {
+    'Sec-CH-UA': metadata.brands.map(({ brand, version }) => `${quote(brand)};v=${quote(version)}`).join(', '),
+    'Sec-CH-UA-Mobile': metadata.mobile ? '?1' : '?0',
+    'Sec-CH-UA-Platform': quote(metadata.platform),
+  };
+}
+
+export function acceptLanguagesForLocale(localeInput: string) {
+  let locale = 'en-US';
+  try { locale = Intl.getCanonicalLocales(localeInput)[0] || locale; } catch { /* use a stable system-language fallback */ }
+  const language = locale.split('-')[0].toLowerCase();
+  if (locale === language) locale = language === 'tr' ? 'tr-TR' : language === 'en' ? 'en-US' : locale;
+  const candidates = [`${locale}`, `${language};q=0.9`, 'en-US;q=0.8', 'en;q=0.7'];
+  const seen = new Set<string>();
+  return candidates.filter((item) => {
+    const base = item.split(';')[0].toLowerCase();
+    if (seen.has(base)) return false;
+    seen.add(base);
+    return true;
+  }).join(',');
+}
