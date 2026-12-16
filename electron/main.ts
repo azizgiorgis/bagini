@@ -11,7 +11,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
 import { DownloadProgressThrottle } from './download-progress.js';
 import { downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
-import { acceptLanguagesForLocale, buildUserAgentMetadata, serializeLowEntropyClientHints } from './user-agent-metadata.js';
+import { acceptLanguagesForLocale } from './user-agent-metadata.js';
+import { clientIdentityForUrl, metadataForIdentity, requestHeadersForIdentity } from './google-user-agent.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
@@ -24,6 +25,7 @@ function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
   return 'X11; Linux x86_64';
 }
 const chromeCompatibleUserAgent = `Mozilla/5.0 (${chromePlatformToken(process.platform, process.arch)}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
+const electronDefaultUserAgent = app.userAgentFallback;
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
@@ -62,7 +64,7 @@ const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.jso
   version?: string;
   author?: string;
 };
-const clientHintOverrides = new WeakSet<Electron.WebContents>();
+const clientHintOverrides = new WeakMap<Electron.WebContents, 'bagin' | 'electron'>();
 let database: LocalDatabase;
 const secretStorage = new ElectronSecretStorage();
 let vault: LoginVault;
@@ -554,23 +556,32 @@ function getBrowserSession(): Electron.Session {
   return browserSession;
 }
 
-function configureClientHints(contents: Electron.WebContents) {
-  if (contents.isDestroyed() || clientHintOverrides.has(contents)) return;
-  const { platform, navigatorPlatform, userAgentMetadata } = buildUserAgentMetadata({
+function clientRuntime() {
+  return {
     chromeVersion: process.versions.chrome,
     appVersion: packageInfo.version ?? app.getVersion(),
+    electronVersion: process.versions.electron,
     platform: process.platform,
     arch: process.arch,
-  });
+  };
+}
+
+function configureClientHints(contents: Electron.WebContents, navigationUrl = contents.getURL()) {
+  if (contents.isDestroyed()) return;
+  const identity = clientIdentityForUrl(navigationUrl);
+  if (clientHintOverrides.get(contents) === identity) return;
+  const userAgent = identity === 'electron' ? electronDefaultUserAgent : chromeCompatibleUserAgent;
+  const metadata = metadataForIdentity(clientRuntime(), identity);
+  contents.setUserAgent(userAgent);
   try {
-    contents.debugger.attach('1.3');
-    clientHintOverrides.add(contents);
+    if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
+    clientHintOverrides.set(contents, identity);
     void contents.debugger.sendCommand('Emulation.setUserAgentOverride', {
-      userAgent: chromeCompatibleUserAgent,
-      platform: navigatorPlatform,
-      userAgentMetadata,
+      userAgent,
+      platform: metadata.navigatorPlatform,
+      userAgentMetadata: metadata.userAgentMetadata,
     }).catch(() => {
-      clientHintOverrides.delete(contents);
+      if (clientHintOverrides.get(contents) === identity) clientHintOverrides.delete(contents);
       if (!contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach();
       writeCrashDiagnostic('Browser', 'client-hints-setup-failed');
     });
@@ -602,18 +613,12 @@ function installAdBlocker() {
     callback({ cancel: blocked });
   });
   webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
-    const headers = { ...details.requestHeaders };
+    let headers = { ...details.requestHeaders };
     if (details.url.startsWith('https://')) {
-      const metadata = buildUserAgentMetadata({
-        chromeVersion: process.versions.chrome,
-        appVersion: packageInfo.version ?? app.getVersion(),
-        platform: process.platform,
-        arch: process.arch,
-      }).userAgentMetadata;
-      for (const [name, value] of Object.entries(serializeLowEntropyClientHints(metadata))) {
-        for (const existing of Object.keys(headers)) if (existing.toLowerCase() === name.toLowerCase()) delete headers[existing];
-        headers[name] = value;
-      }
+      const identity = clientIdentityForUrl(details.url);
+      const userAgent = identity === 'electron' ? electronDefaultUserAgent : chromeCompatibleUserAgent;
+      const metadata = metadataForIdentity(clientRuntime(), identity).userAgentMetadata;
+      headers = requestHeadersForIdentity(headers, userAgent, metadata);
     }
     if (thirdPartyCookiesBlockedEnabled && details.initiatorOrigin) {
       const initiator = cookieSiteKey(details.initiatorOrigin);
@@ -1404,7 +1409,7 @@ function authPopupWindowOptions(features: string, parent?: BrowserWindow): Elect
 function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
   const popupContents = popup.webContents;
   if (popup.isDestroyed() || popupContents.isDestroyed()) return;
-  configureClientHints(popupContents);
+  configureClientHints(popupContents, popupContents.getURL());
   const allowed = (target: string) => {
     if (opener.isDestroyed()) return false;
     let host = '';
@@ -1412,8 +1417,9 @@ function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
     if (!host) host = 'invalid.local';
     return authPopupAllowed(target, host);
   };
-  const onWillNavigate = (event: Electron.Event, target: string) => { if (!allowed(target)) event.preventDefault(); };
+  const onWillNavigate = (event: Electron.Event, target: string) => { configureClientHints(popupContents, target); if (!allowed(target)) event.preventDefault(); };
   const onWillRedirect = (event: Electron.Event, target: string, _inPlace: boolean, isMainFrame: boolean) => {
+    if (isMainFrame) configureClientHints(popupContents, target);
     if (isMainFrame && !allowed(target)) event.preventDefault();
   };
   const cleanup = () => {
@@ -1453,7 +1459,7 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
     session: getBrowserSession(), preload: path.join(here, 'preload-login.cjs'), nodeIntegration: false, contextIsolation: true,
     sandbox: true, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false,
   } });
-  configureClientHints(view.webContents);
+  configureClientHints(view.webContents, initialUrl);
   const record: AuxiliaryBrowser = { window: child, view, url: initialUrl, title: initialTitle };
   auxiliaryBrowsers.set(child.id, record);
   child.contentView.addChildView(view);
@@ -1505,6 +1511,8 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
     }
     return { action: 'deny' };
   });
+  view.webContents.on('will-navigate', (_event, target) => configureClientHints(view.webContents, target));
+  view.webContents.on('did-start-navigation', (_event, target, _inPlace, isMainFrame) => { if (isMainFrame) configureClientHints(view.webContents, target); });
   view.webContents.on('did-create-window', (popup) => guardAuthPopup(popup, view.webContents));
   view.webContents.on('will-navigate', (event, target) => { if (!isWebUrl(target) && !(isLauncher && isTrustedAppUiUrl(target))) event.preventDefault(); });
   view.webContents.on('will-redirect', (event, target) => { if (!isWebUrl(target) && !(isLauncher && isTrustedAppUiUrl(target))) event.preventDefault(); });
@@ -1812,7 +1820,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   tabs.set(id, { info, view });
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
-  configureClientHints(contents);
+  configureClientHints(contents, loadUrl);
   // The address field lives in the main renderer while page content is a
   // separate WebContentsView. Clicking the page can move focus to this
   // WebContents without blurring the address input's DOM element, so dismiss
@@ -1938,6 +1946,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     guardAuthPopup(popup, contents);
   });
   contents.on('will-navigate', (event, target) => {
+    configureClientHints(contents, target);
     if (target.startsWith('file://')) {
       try {
         if (path.resolve(fileURLToPath(new URL(target))) === path.resolve(here, '../electron/newtab.html')) return;
@@ -1949,10 +1958,12 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     if (!isWebUrl(target)) event.preventDefault();
   });
   contents.on('will-redirect', (event, target, _inPlace, isMainFrame) => {
+    if (isMainFrame) configureClientHints(contents, target);
     if (isMainFrame && !isWebUrl(target)) event.preventDefault();
   });
   contents.on('did-start-navigation', (_event, target, isInPlace, isMainFrame) => {
     if (!isMainFrame || isInPlace) return;
+    configureClientHints(contents, target);
     const tab = tabs.get(id);
     const currentUrl = tab ? isWebUrl(tab.info.url) : null;
     const nextUrl = isWebUrl(target);
