@@ -448,6 +448,9 @@ export class LocalDatabase {
   deleteLoginCredential(id: number): void { this.db.prepare('DELETE FROM login_credentials WHERE id=?').run(id); }
   clearLoginCredentials(): void { this.db.prepare('DELETE FROM login_credentials').run(); }
   downloads(): DownloadEntry[] { return this.db.prepare('SELECT id,url,path,file_name AS fileName,status,started_at AS startedAt,finished_at AS finishedAt,received_bytes AS receivedBytes,total_bytes AS totalBytes FROM downloads ORDER BY id DESC').all() as DownloadEntry[]; }
+  download(id: number): DownloadEntry | null {
+    return (this.db.prepare('SELECT id,url,path,file_name AS fileName,status,started_at AS startedAt,finished_at AS finishedAt,received_bytes AS receivedBytes,total_bytes AS totalBytes FROM downloads WHERE id=?').get(id) as DownloadEntry | undefined) ?? null;
+  }
 
   history(search = ''): HistoryEntry[] {
     const query = `%${search}%`;
@@ -503,8 +506,15 @@ export class LocalDatabase {
   updateDownloadProgress(id: number, received: number, total: number) {
     this.db.prepare('UPDATE downloads SET received_bytes=?,total_bytes=? WHERE id=?').run(Math.max(0, Math.trunc(received)), Math.max(0, Math.trunc(total)), id);
   }
-  finishDownload(target: string, success: boolean) {
-    this.db.prepare("UPDATE downloads SET status=?,finished_at=CURRENT_TIMESTAMP WHERE path=?").run(success ? 'completed' : 'failed', target);
+  setDownloadStatus(id: number, status: string, finished = false) {
+    this.db.prepare('UPDATE downloads SET status=?,finished_at=? WHERE id=?').run(status, finished ? new Date().toISOString() : null, id);
+  }
+  finishDownload(id: number, status: string, received: number, total: number) {
+    this.db.prepare('UPDATE downloads SET status=?,received_bytes=?,total_bytes=?,finished_at=? WHERE id=?')
+      .run(status, Math.max(0, Math.trunc(received)), Math.max(0, Math.trunc(total)), new Date().toISOString(), id);
+  }
+  deleteDownload(id: number) {
+    return this.db.prepare('DELETE FROM downloads WHERE id=?').run(id).changes > 0;
   }
 
   clearAll() {

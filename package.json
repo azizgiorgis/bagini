@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.44",
+  "version": "0.1.45",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -17,6 +17,8 @@
     "compile:electron": "node -e \"require('node:fs').rmSync('dist-electron',{recursive:true,force:true})\" && esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload.cjs && esbuild electron/preload-login.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload-login.cjs && node scripts/build-wallpaper-data.js",
     "build:web": "vite build --target chrome156",
     "test:site-permissions": "node --experimental-strip-types --test tests/site-permissions.test.ts",
+    "test:downloads": "node --experimental-strip-types --test tests/downloads.test.ts",
+    "test:download-performance": "node --experimental-strip-types tests/download-performance.mjs",
     "test:address-suggestions": "node --experimental-strip-types -e \"import('./tests/address-suggestion-gate.test.mjs')\"",
     "test:login": "npm run compile:electron && node electron/run-login-test.mjs",
     "test:find": "node electron/run-find-test.mjs",

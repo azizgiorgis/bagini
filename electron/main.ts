@@ -7,7 +7,8 @@ import { connect as tlsConnect } from 'node:tls';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LocalDatabase, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
+import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
+import { DownloadProgressThrottle } from './download-progress.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
@@ -43,6 +44,7 @@ let historyVisitByTab = new Map<string, number | null>();
 let recordingPaused = false;
 let tabsBeforeRecordingPause: { url: string; active: boolean }[] | null = null;
 const pendingDownloadPaths = new Map<number, string>();
+const activeDownloadItems = new Map<number, Electron.DownloadItem>();
 const DONATE_URL = 'https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&src=pl';
 const PAGES_URL = 'https://azizgiorgis.github.io/bagini/';
 const blockedAdDomains = [
@@ -489,12 +491,30 @@ async function searchSuggestions(queryInput: string): Promise<AddressSuggestion[
 }
 
 function emit(channel: string, payload: unknown) {
+  if (channel === 'downloads-changed') {
+    saveActiveWindowContext();
+    for (const context of browserWindowContexts.values()) {
+      const state = context.state;
+      const panel = state.panelWindow;
+      try {
+        if (panel && !panel.isDestroyed() && new URL(panel.webContents.getURL()).searchParams.get('mode') === 'downloads') {
+          panel.webContents.send('bagini:event:downloads-changed', payload);
+        }
+      } catch { /* panel may still be loading */ }
+      for (const tab of state.tabs.values()) {
+        if (tab.info.url === 'bagini://downloads' && !tab.view.webContents.isDestroyed()) {
+          tab.view.webContents.send('bagini:event:downloads-changed', payload);
+        }
+      }
+    }
+    return;
+  }
   const send = (window: BrowserWindow | null) => {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
       window.webContents.send(`bagini:event:${channel}`, payload);
     }
   };
-  const broadcast = channel === 'settings-changed' || channel === 'update-status' || channel === 'downloads-changed' || channel === 'history-changed';
+  const broadcast = channel === 'settings-changed' || channel === 'update-status' || channel === 'history-changed';
   saveActiveWindowContext();
   const contexts = broadcast ? [...browserWindowContexts.values()] : activeWindowContext ? [activeWindowContext] : [];
   for (const context of contexts) {
@@ -505,16 +525,33 @@ function emit(channel: string, payload: unknown) {
     send(state.findBarWindow);
     send(state.addressSuggestionsWindow);
     for (const browser of state.auxiliaryBrowsers.values()) send(browser.window);
-    if (channel === 'settings-changed' || channel === 'update-status' || channel === 'downloads-changed' || channel === 'history-changed') {
+    if (channel === 'settings-changed' || channel === 'update-status' || channel === 'history-changed') {
       for (const tab of state.tabs.values()) {
       const shouldSend = channel === 'settings-changed'
         ? tab.info.url === 'bagini://newtab' || tab.info.url === 'bagini://settings'
         : channel === 'update-status' ? tab.info.url === 'bagini://settings'
-          : channel === 'downloads-changed' ? tab.info.url === 'bagini://downloads'
-            : tab.info.url === 'bagini://history';
+          : tab.info.url === 'bagini://history';
       if (shouldSend && !tab.view.webContents.isDestroyed()) {
           tab.view.webContents.send(`bagini:event:${channel}`, payload);
       }
+      }
+    }
+  }
+}
+
+function emitDownloadChanged(entry: DownloadEntry) {
+  saveActiveWindowContext();
+  for (const context of browserWindowContexts.values()) {
+    const state = context.state;
+    const panel = state.panelWindow;
+    try {
+      if (panel && !panel.isDestroyed() && new URL(panel.webContents.getURL()).searchParams.get('mode') === 'downloads') {
+        panel.webContents.send('bagini:event:download-changed', entry);
+      }
+    } catch { /* panel may still be loading */ }
+    for (const tab of state.tabs.values()) {
+      if (tab.info.url === 'bagini://downloads' && !tab.view.webContents.isDestroyed()) {
+        tab.view.webContents.send('bagini:event:download-changed', entry);
       }
     }
   }
@@ -3308,21 +3345,36 @@ app.whenReady().then(async () => {
     if (contents) pendingDownloadPaths.delete(contents.id);
     item.setSavePath(target);
     const downloadId = database.insertDownload(item.getURL(), target, fileName);
-    ensureDownloadsPanel();
-    let lastProgressUpdate = 0;
-    const updateProgress = (force = false) => {
+    activeDownloadItems.set(downloadId, item);
+    const throttle = new DownloadProgressThrottle();
+    let lastStatus = 'downloading';
+    const startedAt = Date.now();
+    throttle.start(startedAt);
+    const currentEntry = () => database.download(downloadId);
+    const persistProgress = () => database.updateDownloadProgress(downloadId, item.getReceivedBytes(), item.getTotalBytes());
+    persistProgress();
+    const initial = currentEntry();
+    if (initial) emitDownloadChanged(initial);
+    item.on('updated', (_downloadEvent, state) => {
       const now = Date.now();
-      if (!force && now - lastProgressUpdate < 250) return;
-      lastProgressUpdate = now;
-      database.updateDownloadProgress(downloadId, item.getReceivedBytes(), item.getTotalBytes());
-      emit('downloads-changed', database.downloads());
-    };
-    item.on('updated', () => updateProgress());
-    item.once('done', (_downloadEvent, state) => {
-      database.finishDownload(target, state === 'completed');
-      updateProgress(true);
+      const nextStatus = item.isPaused() ? 'paused' : state === 'interrupted' ? 'interrupted' : 'downloading';
+      const statusChanged = nextStatus !== lastStatus;
+      lastStatus = nextStatus;
+      const decision = throttle.update(now, statusChanged);
+      if (statusChanged) database.setDownloadStatus(downloadId, nextStatus);
+      if (decision.persist) persistProgress();
+      if (decision.publish) {
+        const entry = currentEntry();
+        if (entry) emitDownloadChanged(entry);
+      }
     });
-    updateProgress(true);
+    item.once('done', (_downloadEvent, state) => {
+      const status = state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'failed';
+      database.finishDownload(downloadId, status, item.getReceivedBytes(), item.getTotalBytes());
+      activeDownloadItems.delete(downloadId);
+      const entry = currentEntry();
+      if (entry) emitDownloadChanged(entry);
+    });
   });
   createMainWindow();
   if (securityE2eMode) { await runSecurityE2e(); return; }
