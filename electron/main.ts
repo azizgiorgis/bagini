@@ -1691,6 +1691,13 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   tabs.set(id, { info, view });
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
+  // The address field lives in the main renderer while page content is a
+  // separate WebContentsView. Clicking the page can move focus to this
+  // WebContents without blurring the address input's DOM element, so dismiss
+  // the native suggestions popup at the content focus boundary as well.
+  contents.on('focus', () => {
+    if (activeTabId === id) closeAddressSuggestions();
+  });
   // Keep same-origin zoom consistent inside this window, while isolating it
   // from other browser windows that share the same Electron session.
   contents.setZoomMode('manual');
