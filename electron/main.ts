@@ -74,6 +74,7 @@ let visibleAddressSuggestions: AddressSuggestion[] = [];
 let addressSuggestionAnchor: { left: number; bottom: number; width: number } | null = null;
 let addressSuggestionGeneration = 0;
 let addressSuggestionContentHeight = 0;
+let latestClientSuggestionGeneration = 0;
 let selectedAddressSuggestion = -1;
 let panelDialogOpen = false;
 let browserSession: Electron.Session | null = null;
@@ -791,6 +792,7 @@ function activateTab(id: string) {
   const next = tabs.get(id);
   if (!next || next.view.webContents.isDestroyed() || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Sekme bulunamadı.');
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
+  if (previous && previous.info.id !== id) closeAddressSuggestions();
   if (previous && previous.info.id !== id && findBarTabId === previous.info.id) closeFindBar();
   if (previous && previous.info.id !== id) cancelPermissionPromptForTab(previous.info.id);
   if (previous && previous !== next && !previous.view.webContents.isDestroyed()) mainWindow.contentView.removeChildView(previous.view);
@@ -1535,6 +1537,7 @@ function isLiveActiveTabView(id: string, view: WebContentsView, contents: Electr
 
 function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string } = {}): TabInfo {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Ana pencere hazır değil.');
+  closeAddressSuggestions();
   const isSupportPage = input === 'bagini://support';
   const isAboutPage = input === 'bagini://about';
   const isNewTabPage = input === 'bagini://newtab';
@@ -1586,6 +1589,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
 
   contents.on('did-start-navigation', (_event, _navigationUrl, _isInPlace, isMainFrame) => {
       if (isMainFrame) {
+        if (activeTabId === id) closeAddressSuggestions();
         if (findBarTabId === id) closeFindBar();
         cancelPermissionPromptForTab(id);
         blockedPopupTargets.delete(id);
@@ -1946,14 +1950,20 @@ function inspectTlsCertificate(value: string): Promise<Record<string, unknown>> 
   });
 }
 
-function closeAddressSuggestions() {
+function closeAddressSuggestions(clientGeneration?: number) {
+  const opened = addressSuggestionsWindow;
+  const wasOpen = Boolean(opened || visibleAddressSuggestions.length || addressSuggestionAnchor);
+  const minimumGeneration = Number.isSafeInteger(clientGeneration)
+    ? Number(clientGeneration) + 1
+    : latestClientSuggestionGeneration + (wasOpen ? 1 : 0);
+  latestClientSuggestionGeneration = Math.max(latestClientSuggestionGeneration, minimumGeneration);
   visibleAddressSuggestions = [];
   addressSuggestionAnchor = null;
   addressSuggestionContentHeight = 0;
   addressSuggestionGeneration++;
-  const opened = addressSuggestionsWindow;
   addressSuggestionsWindow = null;
   if (opened && !opened.isDestroyed()) opened.close();
+  if (wasOpen) emit('address-suggestions-closed', null);
 }
 
 function addressSuggestionsBounds(anchor: { left: number; bottom: number; width: number }, contentHeight: number): Electron.Rectangle | null {
@@ -1979,12 +1989,14 @@ function repositionAddressSuggestions() {
   if (bounds) opened.setBounds(bounds);
 }
 
-function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: number; bottom: number; width: number }, selected = -1) {
+function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: number; bottom: number; width: number }, selected = -1, clientGeneration = 0) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!Number.isSafeInteger(clientGeneration) || clientGeneration < latestClientSuggestionGeneration) return;
+  latestClientSuggestionGeneration = clientGeneration;
   const allowedSources = new Set<AddressSuggestion['source']>(['bookmark', 'history', 'direct', 'search', 'search-suggestion']);
   visibleAddressSuggestions = items.filter((item) => item && typeof item.title === 'string' && item.title.length <= 500 &&
     typeof item.url === 'string' && allowedSources.has(item.source) && Boolean(isWebUrl(item.url))).slice(0, 10);
-  if (!visibleAddressSuggestions.length) { closeAddressSuggestions(); return; }
+  if (!visibleAddressSuggestions.length) { closeAddressSuggestions(clientGeneration); return; }
   addressSuggestionAnchor = anchor;
   selectedAddressSuggestion = selected;
   addressSuggestionContentHeight = 0;
@@ -2013,6 +2025,7 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
       addressSuggestionAnchor = null;
       addressSuggestionContentHeight = 0;
       addressSuggestionGeneration++;
+      latestClientSuggestionGeneration++;
       emit('address-suggestions-closed', null);
     }
   });
@@ -2020,7 +2033,8 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
     if (blurTimer) clearTimeout(blurTimer);
     blurTimer = setTimeout(() => {
       blurTimer = null;
-      if (addressSuggestionsWindow === opened && !opened.isDestroyed() && !opened.webContents.isDestroyed()) opened.close();
+      const focused = BrowserWindow.getFocusedWindow();
+      if (addressSuggestionsWindow === opened && focused !== mainWindow && !opened.isDestroyed() && !opened.webContents.isDestroyed()) closeAddressSuggestions();
     }, 180);
   });
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -2461,7 +2475,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'show_address_suggestions': {
       if (event.sender !== mainWindow?.webContents) throw new Error('Adres önerileri yalnızca ana araç çubuğundan açılabilir.');
-      showAddressSuggestions(args.items ?? [], args.anchor ?? { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 }, Number(args.selected ?? -1));
+      showAddressSuggestions(args.items ?? [], args.anchor ?? { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 }, Number(args.selected ?? -1), Number(args.generation));
       return;
     }
     case 'address_suggestions_measured': {
@@ -2479,7 +2493,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'close_address_suggestions': {
       if (event.sender !== mainWindow?.webContents) throw new Error('Adres önerileri yalnızca ana araç çubuğundan kapatılabilir.');
-      closeAddressSuggestions();
+      closeAddressSuggestions(Number(args.generation));
       return;
     }
     case 'choose_address_suggestion': {
@@ -2738,6 +2752,12 @@ function createMainWindow() {
   openedMainWindow.on('restore', repositionSuggestions);
   openedMainWindow.on('enter-full-screen', repositionSuggestions);
   openedMainWindow.on('leave-full-screen', repositionSuggestions);
+  openedMainWindow.on('blur', () => {
+    setTimeout(() => {
+      const focused = BrowserWindow.getFocusedWindow();
+      if (focused !== openedMainWindow && focused !== addressSuggestionsWindow) closeAddressSuggestions();
+    }, 80);
+  });
   openedMainWindow.webContents.on('context-menu', (_event, params) => {
     if (!params.isEditable) return;
     closeAddressSuggestions();
