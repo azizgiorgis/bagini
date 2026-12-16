@@ -29,16 +29,16 @@ const trustedUiFiles = new Set([
 const TOOLBAR_HEIGHT = 86;
 const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
-const tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
+let tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
 type CertificateWarning = { tabId: string; url: string; error: string; host: string; fingerprint: string; previousUrl: string | null; kind: 'certificate' | 'connection' };
 type CertificateApproval = { fingerprint: string };
-const certificateWarnings = new Map<string, CertificateWarning>();
-const certificateApprovals = new Map<string, Map<string, CertificateApproval>>();
-const blockedCertificateTabs = new Set<string>();
-const lastCommittedUrls = new Map<string, string>();
+let certificateWarnings = new Map<string, CertificateWarning>();
+let certificateApprovals = new Map<string, Map<string, CertificateApproval>>();
+let blockedCertificateTabs = new Set<string>();
+let lastCommittedUrls = new Map<string, string>();
 type AuxiliaryBrowser = { window: BrowserWindow; view: WebContentsView; url: string; title: string };
 const auxiliaryBrowsers = new Map<number, AuxiliaryBrowser>();
-const historyVisitByTab = new Map<string, number | null>();
+let historyVisitByTab = new Map<string, number | null>();
 let recordingPaused = false;
 let tabsBeforeRecordingPause: { url: string; active: boolean }[] | null = null;
 const pendingDownloadPaths = new Map<number, string>();
@@ -82,12 +82,12 @@ let activeTabId: string | null = null;
 let permissionPromptOpen = false;
 type PendingPermissionRequest = { tabId: string; asked: SitePermissionName[]; callback: (allowed: boolean) => void };
 type PendingPermissionPrompt = { id: string; origin: string; permissions: Set<SitePermissionName>; requests: PendingPermissionRequest[] };
-const pendingPermissionPrompts = new Map<string, PendingPermissionPrompt>();
-const permissionPromptCounts = new Map<string, number>();
+let pendingPermissionPrompts = new Map<string, PendingPermissionPrompt>();
+let permissionPromptCounts = new Map<string, number>();
 type PendingDisplaySourceSelection = { tabId: string; sources: Electron.DesktopCapturerSource[]; callback: (streams: Electron.Streams | null) => void };
-const pendingDisplaySourceSelections = new Map<string, PendingDisplaySourceSelection>();
-const recentUserGestureAt = new Map<string, number>();
-const blockedPopupTargets = new Map<string, string[]>();
+let pendingDisplaySourceSelections = new Map<string, PendingDisplaySourceSelection>();
+let recentUserGestureAt = new Map<string, number>();
+let blockedPopupTargets = new Map<string, string[]>();
 let htmlFullscreenTabId: string | null = null;
 let panelHeight = TOOLBAR_HEIGHT;
 let nextTabId = 0;
@@ -108,6 +108,97 @@ const loginE2eUrl = process.env.BAGIN_LOGIN_TEST_URL;
 let loginE2eSubmitted = false;
 let loginE2eFormSubmitted = false;
 let loginE2eFinished = false;
+
+type WindowScopedState = {
+  mainWindow: BrowserWindow | null; tabs: Map<string, { info: TabInfo; view: WebContentsView }>; activeTabId: string | null;
+  historyWindow: BrowserWindow | null; panelWindow: BrowserWindow | null; findBarWindow: BrowserWindow | null; findBarTabId: string | null;
+  addressSuggestionsWindow: BrowserWindow | null; certificateWindow: BrowserWindow | null;
+  visibleAddressSuggestions: AddressSuggestion[]; addressSuggestionAnchor: { left: number; bottom: number; width: number } | null;
+  addressSuggestionGeneration: number; addressSuggestionContentHeight: number; latestClientSuggestionGeneration: number; selectedAddressSuggestion: number;
+  certificateWarnings: Map<string, CertificateWarning>; certificateApprovals: Map<string, Map<string, CertificateApproval>>;
+  blockedCertificateTabs: Set<string>; lastCommittedUrls: Map<string, string>; historyVisitByTab: Map<string, number | null>;
+  tabsBeforeRecordingPause: { url: string; active: boolean }[] | null;
+  pendingPermissionPrompts: Map<string, PendingPermissionPrompt>; permissionPromptCounts: Map<string, number>;
+  pendingDisplaySourceSelections: Map<string, PendingDisplaySourceSelection>; recentUserGestureAt: Map<string, number>;
+  blockedPopupTargets: Map<string, string[]>; htmlFullscreenTabId: string | null; panelHeight: number;
+  permissionPromptOpen: boolean; panelDialogOpen: boolean; capturePreviewVisible: boolean; rendererContentOverlayVisible: boolean;
+  selectionWindow: BrowserWindow | null; selectionImage: Electron.NativeImage | null; selectionImagePath: string | null;
+  selectionTempDirectory: string | null; resolveAreaCapture: ((image: string | null) => void) | null; clearingForWindowClose: boolean;
+};
+type BrowserWindowContext = { window: BrowserWindow; state: WindowScopedState };
+const browserWindowContexts = new Map<number, BrowserWindowContext>();
+let activeWindowContext: BrowserWindowContext | null = null;
+
+function readWindowScopedState(): WindowScopedState {
+  return {
+    mainWindow, tabs, activeTabId, historyWindow, panelWindow, findBarWindow, findBarTabId, addressSuggestionsWindow,
+    certificateWindow, visibleAddressSuggestions, addressSuggestionAnchor, addressSuggestionGeneration,
+    addressSuggestionContentHeight, latestClientSuggestionGeneration, selectedAddressSuggestion, certificateWarnings,
+    certificateApprovals, blockedCertificateTabs, lastCommittedUrls, historyVisitByTab, tabsBeforeRecordingPause,
+    pendingPermissionPrompts, permissionPromptCounts, pendingDisplaySourceSelections, recentUserGestureAt,
+    blockedPopupTargets, htmlFullscreenTabId, panelHeight, permissionPromptOpen, panelDialogOpen,
+    capturePreviewVisible, rendererContentOverlayVisible, selectionWindow, selectionImage, selectionImagePath,
+    selectionTempDirectory, resolveAreaCapture, clearingForWindowClose,
+  };
+}
+
+function applyWindowScopedState(state: WindowScopedState) {
+  ({ mainWindow, tabs, activeTabId, historyWindow, panelWindow, findBarWindow, findBarTabId, addressSuggestionsWindow,
+    certificateWindow, visibleAddressSuggestions, addressSuggestionAnchor, addressSuggestionGeneration,
+    addressSuggestionContentHeight, latestClientSuggestionGeneration, selectedAddressSuggestion, certificateWarnings,
+    certificateApprovals, blockedCertificateTabs, lastCommittedUrls, historyVisitByTab, tabsBeforeRecordingPause,
+    pendingPermissionPrompts, permissionPromptCounts, pendingDisplaySourceSelections, recentUserGestureAt,
+    blockedPopupTargets, htmlFullscreenTabId, panelHeight, permissionPromptOpen, panelDialogOpen,
+    capturePreviewVisible, rendererContentOverlayVisible, selectionWindow, selectionImage, selectionImagePath,
+    selectionTempDirectory, resolveAreaCapture, clearingForWindowClose } = state);
+}
+
+function resetWindowScopedState() {
+  mainWindow = null; tabs = new Map(); activeTabId = null; historyWindow = null; panelWindow = null;
+  findBarWindow = null; findBarTabId = null; addressSuggestionsWindow = null; certificateWindow = null;
+  visibleAddressSuggestions = []; addressSuggestionAnchor = null; addressSuggestionGeneration = 0;
+  addressSuggestionContentHeight = 0; latestClientSuggestionGeneration = 0; selectedAddressSuggestion = -1;
+  certificateWarnings = new Map(); certificateApprovals = new Map(); blockedCertificateTabs = new Set();
+  lastCommittedUrls = new Map(); historyVisitByTab = new Map(); tabsBeforeRecordingPause = null;
+  pendingPermissionPrompts = new Map(); permissionPromptCounts = new Map(); pendingDisplaySourceSelections = new Map();
+  recentUserGestureAt = new Map(); blockedPopupTargets = new Map(); htmlFullscreenTabId = null; panelHeight = TOOLBAR_HEIGHT;
+  permissionPromptOpen = false; panelDialogOpen = false; capturePreviewVisible = false; rendererContentOverlayVisible = false;
+  selectionWindow = null; selectionImage = null; selectionImagePath = null; selectionTempDirectory = null;
+  resolveAreaCapture = null; clearingForWindowClose = false;
+}
+
+function saveActiveWindowContext() {
+  if (activeWindowContext) activeWindowContext.state = readWindowScopedState();
+}
+
+function activateWindowContext(context: BrowserWindowContext) {
+  if (activeWindowContext === context) return;
+  saveActiveWindowContext();
+  const previousWindow = mainWindow;
+  const previousTab = activeTabId ? tabs.get(activeTabId) : undefined;
+  if (previousWindow && !previousWindow.isDestroyed() && previousTab && !previousTab.view.webContents.isDestroyed()) {
+    try { previousWindow.contentView.removeChildView(previousTab.view); } catch { /* view was detached during close */ }
+  }
+  activeWindowContext = context;
+  applyWindowScopedState(context.state);
+  const active = activeTabId ? tabs.get(activeTabId) : undefined;
+  if (mainWindow && !mainWindow.isDestroyed() && active && !active.view.webContents.isDestroyed()) {
+    try { mainWindow.contentView.addChildView(active.view); } catch { /* view is already attached */ }
+  }
+  layoutTabs();
+  emitTabs();
+}
+
+function contextForSender(sender: Electron.WebContents): BrowserWindowContext | null {
+  for (const context of browserWindowContexts.values()) {
+    if (context.window.webContents === sender || context.state.mainWindow?.webContents === sender ||
+        [...context.state.tabs.values()].some(({ view }) => view.webContents === sender)) return context;
+    for (const candidate of [context.state.historyWindow, context.state.panelWindow, context.state.findBarWindow, context.state.addressSuggestionsWindow, context.state.certificateWindow, context.state.selectionWindow]) {
+      if (candidate?.webContents === sender) return context;
+    }
+  }
+  return null;
+}
 
 app.setName('Bagin');
 app.userAgentFallback = chromeCompatibleUserAgent;
@@ -2214,6 +2305,8 @@ function openHistoryWindow() {
 }
 
 async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string, args: Record<string, any> = {}) {
+  const context = contextForSender(event.sender);
+  if (context) activateWindowContext(context);
   validateSender(event, command);
   switch (command) {
     case 'window:minimize': mainWindow?.minimize(); return;
@@ -2729,6 +2822,8 @@ function clearCertificateWarning(id: string) {
 }
 
 function createMainWindow() {
+  saveActiveWindowContext();
+  resetWindowScopedState();
   mainWindow = new BrowserWindow({
     width: 1180,
     height: 780,
@@ -2748,6 +2843,10 @@ function createMainWindow() {
     },
   });
   const openedMainWindow = mainWindow;
+  const context: BrowserWindowContext = { window: openedMainWindow, state: readWindowScopedState() };
+  browserWindowContexts.set(openedMainWindow.id, context);
+  activeWindowContext = context;
+  openedMainWindow.on('focus', () => activateWindowContext(context));
   const repositionSuggestions = () => repositionAddressSuggestions();
   screen.on('display-metrics-changed', repositionSuggestions);
   openedMainWindow.on('move', repositionSuggestions);
@@ -2819,6 +2918,7 @@ function createMainWindow() {
     });
   });
   openedMainWindow.on('closed', () => {
+    if (activeWindowContext !== context) activateWindowContext(context);
     screen.removeListener('display-metrics-changed', repositionSuggestions);
     for (const owned of [historyWindow, panelWindow, addressSuggestionsWindow, certificateWindow, selectionWindow]) {
       if (owned && !owned.isDestroyed()) owned.close();
@@ -2834,6 +2934,12 @@ function createMainWindow() {
     if (mainWindow === openedMainWindow) {
       mainWindow = null;
       clearingForWindowClose = false;
+    }
+    browserWindowContexts.delete(openedMainWindow.id);
+    if (activeWindowContext === context) {
+      const next = [...browserWindowContexts.values()].find((candidate) => !candidate.window.isDestroyed());
+      activeWindowContext = null;
+      if (next) activateWindowContext(next);
     }
   });
   if (loginE2eMode) void openedMainWindow.loadFile(path.join(here, '../dist/index.html'));
