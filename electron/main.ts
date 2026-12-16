@@ -3,12 +3,14 @@ import { autoUpdater } from 'electron-updater';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { connect as tlsConnect } from 'node:tls';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
 import { DownloadProgressThrottle } from './download-progress.js';
+import { downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
@@ -374,7 +376,7 @@ function uniqueDownloadPath(directory: string, fileName: string): string {
 function resolveInput(input: string): string {
   const value = input.trim();
   if (value.length > 8192) throw new Error('Adres çok uzun.');
-  if (value === 'bagini://newtab') return value;
+  if (value === 'bagini://newtab' || value === 'bagini://downloads') return value;
   if (!value) {
     const template = database.searchEngines().find((engine) => engine.id === database.settings().searchEngine)?.template;
     const base = (template ?? 'https://duckduckgo.com/?q={query}').split('{query}')[0];
@@ -495,12 +497,6 @@ function emit(channel: string, payload: unknown) {
     saveActiveWindowContext();
     for (const context of browserWindowContexts.values()) {
       const state = context.state;
-      const panel = state.panelWindow;
-      try {
-        if (panel && !panel.isDestroyed() && new URL(panel.webContents.getURL()).searchParams.get('mode') === 'downloads') {
-          panel.webContents.send('bagini:event:downloads-changed', payload);
-        }
-      } catch { /* panel may still be loading */ }
       for (const tab of state.tabs.values()) {
         if (tab.info.url === 'bagini://downloads' && !tab.view.webContents.isDestroyed()) {
           tab.view.webContents.send('bagini:event:downloads-changed', payload);
@@ -528,7 +524,7 @@ function emit(channel: string, payload: unknown) {
     if (channel === 'settings-changed' || channel === 'update-status' || channel === 'history-changed') {
       for (const tab of state.tabs.values()) {
       const shouldSend = channel === 'settings-changed'
-        ? tab.info.url === 'bagini://newtab' || tab.info.url === 'bagini://settings'
+        ? tab.info.url === 'bagini://newtab' || tab.info.url === 'bagini://settings' || tab.info.url === 'bagini://downloads'
         : channel === 'update-status' ? tab.info.url === 'bagini://settings'
           : tab.info.url === 'bagini://history';
       if (shouldSend && !tab.view.webContents.isDestroyed()) {
@@ -543,15 +539,9 @@ function emitDownloadChanged(entry: DownloadEntry) {
   saveActiveWindowContext();
   for (const context of browserWindowContexts.values()) {
     const state = context.state;
-    const panel = state.panelWindow;
-    try {
-      if (panel && !panel.isDestroyed() && new URL(panel.webContents.getURL()).searchParams.get('mode') === 'downloads') {
-        panel.webContents.send('bagini:event:download-changed', entry);
-      }
-    } catch { /* panel may still be loading */ }
     for (const tab of state.tabs.values()) {
       if (tab.info.url === 'bagini://downloads' && !tab.view.webContents.isDestroyed()) {
-        tab.view.webContents.send('bagini:event:download-changed', entry);
+        tab.view.webContents.send('bagini:event:download-changed', downloadEntryForUi(entry));
       }
     }
   }
@@ -817,7 +807,7 @@ function persistOpenTabs() {
     database.saveOpenTabs(tabsBeforeRecordingPause);
     return;
   }
-  const visibleTabs = [...tabs.values()].filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://settings'].includes(info.url) || Boolean(isWebUrl(info.url)));
+  const visibleTabs = [...tabs.values()].filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://settings', 'bagini://downloads'].includes(info.url) || Boolean(isWebUrl(info.url)));
   const activeIndex = visibleTabs.findIndex(({ info }) => info.id === activeTabId);
   database.saveOpenTabs(visibleTabs.map(({ info }, index) => ({ url: info.url, active: index === activeIndex })));
 }
@@ -831,7 +821,7 @@ function setRecordingPaused(paused: unknown) {
   if (paused === recordingPaused) return appSettings();
   if (paused) {
     tabsBeforeRecordingPause = [...tabs.values()]
-      .filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://settings'].includes(info.url) || Boolean(isWebUrl(info.url)))
+      .filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://settings', 'bagini://downloads'].includes(info.url) || Boolean(isWebUrl(info.url)))
       .map(({ info }) => ({ url: info.url, active: info.id === activeTabId }));
     recordingPaused = true;
   } else {
@@ -1192,7 +1182,7 @@ function reorderTab(fromId: string, toId: string) {
   emitTabs();
 }
 
-function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads', anchor: { left: number; bottom: number; width: number }) {
+function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots', anchor: { left: number; bottom: number; width: number }) {
   if (!mainWindow) return;
   if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
     const existingMode = panelWindow.webContents.getURL().split('mode=')[1]?.split('&')[0];
@@ -1202,8 +1192,8 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
     old.close();
     return;
   }
-  const panelWidth = mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : mode === 'downloads' ? 460 : 390;
-  const panelHeight = mode === 'bookmarks' ? 590 : mode === 'passwords' || mode === 'downloads' || mode === 'site-settings' || mode === 'site-info' ? 620 : mode === 'screenshots' ? 260 : 610;
+  const panelWidth = mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : 390;
+  const panelHeight = mode === 'bookmarks' ? 590 : mode === 'passwords' || mode === 'site-settings' || mode === 'site-info' ? 620 : mode === 'screenshots' ? 260 : 610;
   const mainBounds = mainWindow.getBounds();
   const display = screen.getDisplayMatching(mainBounds);
   const x = Math.max(display.workArea.x, Math.min(mainBounds.x + anchor.left + anchor.width - panelWidth,
@@ -1225,9 +1215,6 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
     emit('panel-closed', null);
   });
   opened.on('blur', () => {
-    // Keep the downloads panel open after transfers finish and when focus returns
-    // to the page. The user closes it with its close button or Escape.
-    if (mode === 'downloads') return;
     if (blurTimer) clearTimeout(blurTimer);
     blurTimer = setTimeout(() => {
       blurTimer = null;
@@ -1300,21 +1287,6 @@ function runPageFind(tabId: string, text: string, options: { matchCase?: boolean
   if (!tab || tabId !== findBarTabId || tabId !== activeTabId || tab.view.webContents.isDestroyed()) return null;
   if (!text.trim()) { tab.view.webContents.stopFindInPage('clearSelection'); return null; }
   return tab.view.webContents.findInPage(text, { matchCase: !!options.matchCase, forward: options.forward !== false, findNext: !!options.findNext });
-}
-
-function ensureDownloadsPanel() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
-    try {
-      if (new URL(panelWindow.webContents.getURL()).searchParams.get('mode') === 'downloads') {
-        panelWindow.show();
-        panelWindow.focus();
-        return;
-      }
-    } catch { /* panel is still loading */ }
-  }
-  const { width } = mainWindow.getContentBounds();
-  openPanel('downloads', { left: Math.max(0, width - 32), bottom: TOOLBAR_HEIGHT, width: 24 });
 }
 
 type PasswordFillResult = { usernameFilled: boolean; passwordFilled: boolean; reason?: string };
@@ -1535,6 +1507,15 @@ function openSettingsTab() {
   else createTab('bagini://settings');
 }
 
+function openDownloadsTab() {
+  const existing = [...tabs.values()].find((tab) => tab.info.url === 'bagini://downloads');
+  if (existing) {
+    activateTab(existing.info.id);
+    if (!existing.view.webContents.isDestroyed()) existing.view.webContents.send('bagini:event:downloads-refresh', null);
+  }
+  else createTab('bagini://downloads');
+}
+
 function openWebTargetAsTab(target: string, disposition: string, sourceTabId?: string) {
   const destination = isWebUrl(target);
   if (!destination) return;
@@ -1742,6 +1723,9 @@ function handleBrowserShortcut(
   } else if (modified && key === 'h') {
     event.preventDefault();
     emit('open-history', null);
+  } else if (modified && key === 'j') {
+    event.preventDefault();
+    openDownloadsTab();
   } else if (modified && key === 'p') {
     event.preventDefault();
     contents?.print();
@@ -1759,14 +1743,15 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const isNewTabPage = input === 'bagini://newtab';
   const isBookmarksPage = input === 'bagini://bookmarks';
   const isSettingsPage = input === 'bagini://settings';
-  const isInternalPage = isSupportPage || isAboutPage || isNewTabPage || isBookmarksPage || isSettingsPage;
+  const isDownloadsPage = input === 'bagini://downloads';
+  const isInternalPage = isSupportPage || isAboutPage || isNewTabPage || isBookmarksPage || isSettingsPage || isDownloadsPage;
   const url = isInternalPage ? input : resolveInput(input);
   const loadUrl = options.viewSource ? `view-source:${url}` : url;
   const id = `page-${++nextTabId}`;
   const view = new WebContentsView({
     webPreferences: {
       session: getBrowserSession(),
-      preload: path.join(here, isSettingsPage ? 'preload.cjs' : 'preload-login.cjs'),
+      preload: path.join(here, isSettingsPage || isDownloadsPage ? 'preload.cjs' : 'preload-login.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -1967,7 +1952,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.on('page-title-updated', (_event, title) => {
     const tab = tabs.get(id);
     if (!tab) return;
-    const internalTitle = tab.info.url === 'bagini://settings' ? (browserLanguage() === 'tr' ? 'Ayarlar' : 'Settings') : null;
+    const internalTitle = tab.info.url === 'bagini://settings' ? (browserLanguage() === 'tr' ? 'Ayarlar' : 'Settings') : tab.info.url === 'bagini://downloads' ? (browserLanguage() === 'tr' ? 'İndirilenler' : 'Downloads') : null;
     tab.info.title = internalTitle ?? (title.slice(0, 160) || new URL(tab.info.url).hostname);
     database.updateVisitTitle(historyVisitByTab.get(id) ?? null, tab.info.title);
     emit('history-changed', null);
@@ -2051,6 +2036,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
         ? contents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage(), theme: database.settings().theme } })
         : isSettingsPage
           ? contents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'settings', fullpage: 'true', tabId: id, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
+        : isDownloadsPage
+          ? contents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'downloads', fullpage: 'true', tabId: id, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
         : contents.loadURL(loadUrl);
   void load.catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
   if (options.focusAddressBar && isNewTabPage) {
@@ -2275,6 +2262,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     ?? [...auxiliaryBrowsers.values()].find((browser) => browser.url === 'bagini://newtab' && browser.view.webContents === event.sender);
   const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => browser.window.webContents === event.sender);
   const settingsTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://settings' && tab.view.webContents === event.sender);
+  const downloadsTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://downloads' && tab.view.webContents === event.sender);
   const findBar = findBarWindow?.webContents === event.sender;
   const suggestions = addressSuggestionsWindow?.webContents === event.sender;
   const senderKind = event.sender === mainWindow?.webContents ? 'main'
@@ -2282,7 +2270,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       : event.sender === selectionWindow?.webContents ? 'selection'
         : event.sender === panelWindow?.webContents ? 'panel'
         : auxiliary ? 'auxiliary'
-          : settingsTab ? 'panel'
+          : settingsTab || downloadsTab ? 'panel'
             : suggestions ? 'suggestions'
               : loginPrompt ? 'loginPrompt'
                 : findBar ? 'findBar'
@@ -2306,7 +2294,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
       'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab', 'open_settings_tab', 'open_find_bar', 'find_next_active',
-      'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history',
+      'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history', 'open_downloads_tab',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation', 'continue_insecure_http',
@@ -2314,7 +2302,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'set_recording_paused', 'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'list_bookmark_folders',
-      'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download',
+      'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download', 'download_action', 'retry_download', 'remove_download', 'trash_download', 'check_download_files',
       'move_bookmark', 'update_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
       'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_session',
     ]),
@@ -2325,7 +2313,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'open_certificate_info',
       'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked',
       'list_bookmark_folders', 'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark', 'update_bookmark',
-      'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'export_bookmarks', 'select_import_file', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'list_downloads', 'open_download', 'reveal_download',
+      'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'export_bookmarks', 'select_import_file', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'list_downloads', 'open_download', 'reveal_download', 'download_action', 'retry_download', 'remove_download', 'trash_download', 'check_download_files', 'open_downloads_tab',
       'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
       'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
       'set_recording_paused',
@@ -2480,6 +2468,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return createTab(input, { focusAddressBar: input === 'bagini://newtab' });
     }
     case 'open_settings_tab': openSettingsTab(); return;
+    case 'open_downloads_tab': openDownloadsTab(); return;
     case 'open_find_bar': await openFindBar(); return;
     case 'find_next_active': stepFind(args.forward !== false); return;
     case 'find_in_page': {
@@ -2492,7 +2481,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'close_tab': return closeTab(String(args.id));
     case 'reorder_tab': reorderTab(String(args.fromId), String(args.toId)); return;
     case 'open_panel': {
-      if (!['bookmarks', 'settings', 'site-settings', 'site-info', 'passwords', 'screenshots', 'downloads'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
+      if (!['bookmarks', 'settings', 'site-settings', 'site-info', 'passwords', 'screenshots'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
       const anchor = args.anchor;
       if (anchor && ['left', 'bottom', 'width'].some((key) => !Number.isFinite(Number(anchor[key])) || Math.abs(Number(anchor[key])) > 10000)) throw new Error('Panel konumu geçersiz.');
       if (event.sender === panelWindow?.webContents && panelWindow) {
@@ -2798,14 +2787,55 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'remove_bookmark_folder': database.removeBookmarkFolder(Number(args.id)); return database.bookmarkFolders();
     case 'delete_bookmark_folder': database.removeBookmarkFolderByName(String(args.name)); return database.bookmarkFolders();
     case 'open_download': {
-      const item = database.downloads().find((download) => download.id === Number(args.id));
-      if (item?.status === 'completed') await shell.openPath(item.path);
-      return;
+      const item = requireDownloadEntry(database, args.id);
+      if (item.status !== 'completed') throw new Error('Yalnızca tamamlanan dosyalar açılabilir.');
+      if (/\.(?:exe|msi|bat|cmd|com|scr|ps1|sh|app|deb|rpm|desktop)$/i.test(item.fileName)) {
+        const options: Electron.MessageBoxOptions = { type: 'warning', buttons: [browserLanguage() === 'tr' ? 'Yine de aç' : 'Open anyway', browserLanguage() === 'tr' ? 'İptal' : 'Cancel'], defaultId: 1, cancelId: 1, message: browserLanguage() === 'tr' ? 'Bu dosya çalıştırılabilir olabilir. Açmak istiyor musunuz?' : 'This file may be executable. Do you want to open it?' };
+        const answer = mainWindow && !mainWindow.isDestroyed() ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options);
+        if (answer.response !== 0) return false;
+      }
+      const error = await shell.openPath(item.path);
+      if (error) throw new Error(error);
+      return true;
     }
     case 'reveal_download': {
-      const item = database.downloads().find((download) => download.id === Number(args.id));
-      if (item) shell.showItemInFolder(item.path);
-      return;
+      const item = requireDownloadEntry(database, args.id);
+      shell.showItemInFolder(item.path);
+      return true;
+    }
+    case 'download_action': {
+      const item = requireDownloadEntry(database, args.id);
+      const active = activeDownloadItems.get(item.id);
+      if (!active) throw new Error('İndirme artık etkin değil.');
+      const action = String(args.action ?? '');
+      if (action === 'pause' && !active.isPaused()) active.pause();
+      else if (action === 'resume' && active.isPaused()) active.resume();
+      else if (action === 'cancel') active.cancel();
+      else throw new Error('İndirme işlemi geçersiz.');
+      return true;
+    }
+    case 'retry_download': {
+      const item = requireDownloadEntry(database, args.id);
+      if (!['failed', 'cancelled', 'interrupted', 'missing'].includes(item.status)) throw new Error('Bu indirme yeniden başlatılamaz.');
+      const url = isWebUrl(item.url);
+      if (!url) throw new Error('İndirme adresi geçersiz.');
+      getBrowserSession().downloadURL(url.toString());
+      return true;
+    }
+    case 'remove_download': {
+      requireDownloadEntry(database, args.id);
+      database.deleteDownload(Number(args.id));
+      emit('downloads-changed', database.downloads().map(downloadEntryForUi));
+      return true;
+    }
+    case 'trash_download': {
+      const item = requireDownloadEntry(database, args.id);
+      if (item.status !== 'completed') throw new Error('Yalnızca tamamlanan dosyalar silinebilir.');
+      await shell.trashItem(item.path);
+      database.setDownloadStatus(item.id, 'missing', true);
+      const updated = database.download(item.id);
+      if (updated) emitDownloadChanged(updated);
+      return true;
     }
     case 'move_bookmark': {
       const folder = Object.hasOwn(args, 'folderId') ? (args.folderId == null ? null : Number(args.folderId)) : (args.folder == null ? null : String(args.folder));
@@ -2850,8 +2880,15 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       writeFileSync(result.filePath, database.exportBookmarksHtml(), { encoding: 'utf8', mode: 0o600 });
       return result.filePath;
     }
-    case 'list_downloads': return database.downloads();
-    case 'clear_finished_downloads': database.clearFinishedDownloads(); emit('downloads-changed', database.downloads()); return;
+    case 'list_downloads': return database.downloads().map(downloadEntryForUi);
+    case 'check_download_files': {
+      for (const item of database.downloads()) {
+        if (item.status !== 'completed') continue;
+        try { await access(item.path); } catch { database.setDownloadStatus(item.id, 'missing', true); }
+      }
+      return database.downloads().map(downloadEntryForUi);
+    }
+    case 'clear_finished_downloads': database.clearFinishedDownloads(); emit('downloads-changed', database.downloads().map(downloadEntryForUi)); return;
     case 'list_login_credentials': {
       if (!secretStorage.isAvailable()) { await showPasswordStorageWarning(); throw new Error('Güvenli yerel depolama kullanılamıyor.'); }
       return vault.list(String(args.search ?? '').slice(0, 200));
@@ -3365,11 +3402,11 @@ app.whenReady().then(async () => {
       if (decision.persist) persistProgress();
       if (decision.publish) {
         const entry = currentEntry();
-        if (entry) emitDownloadChanged(entry);
+        if (entry) emitDownloadChanged({ ...entry, receivedBytes: item.getReceivedBytes(), totalBytes: item.getTotalBytes() });
       }
     });
     item.once('done', (_downloadEvent, state) => {
-      const status = state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'failed';
+      const status = state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : state === 'interrupted' ? 'interrupted' : 'failed';
       database.finishDownload(downloadId, status, item.getReceivedBytes(), item.getTotalBytes());
       activeDownloadItems.delete(downloadId);
       const entry = currentEntry();

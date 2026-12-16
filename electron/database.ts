@@ -130,7 +130,7 @@ export class LocalDatabase {
       for (const shortcut of defaultShortcuts) addShortcut.run(shortcut.title, shortcut.url);
       setDefault.run('launcher_shortcuts_seeded', 'true');
     }
-    this.db.exec("UPDATE downloads SET status='failed', finished_at=CURRENT_TIMESTAMP WHERE status='downloading'");
+    this.db.exec("UPDATE downloads SET status='interrupted', finished_at=CURRENT_TIMESTAMP WHERE status IN ('downloading','paused')");
   }
 
   settings(): Settings {
@@ -527,7 +527,7 @@ export class LocalDatabase {
     this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   }
 
-  clearFinishedDownloads() { this.db.prepare("DELETE FROM downloads WHERE status != 'downloading'").run(); }
+  clearFinishedDownloads() { this.db.prepare("DELETE FROM downloads WHERE status IN ('completed','cancelled','failed')").run(); }
   sitePermission(origin: string, permission: SitePermissionName): SitePermissionSetting | null {
     const row = this.db.prepare('SELECT setting FROM site_permissions WHERE origin=? AND permission=?').get(origin, permission) as { setting: SitePermissionSetting } | undefined;
     return row?.setting ?? null;

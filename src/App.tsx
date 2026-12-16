@@ -586,11 +586,7 @@ function App() {
 
   const openDownloadsPanel = () => {
     setPopover(null);
-    const rect = downloadsButtonRef.current?.getBoundingClientRect();
-    void invoke('open_panel', {
-      mode: 'downloads',
-      anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 80, width: 32 },
-    }).catch((error) => setNotice(String(error)));
+    void invoke('open_downloads_tab').catch((error) => setNotice(String(error)));
   };
 
   const openSettingsPanel = () => {
@@ -981,7 +977,7 @@ function App() {
         <div className="right-actions">
           <button ref={screenshotButtonRef} className="icon-button" type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-haspopup="dialog" onClick={openScreenshotPanel}><Icon name="camera" /></button>
           <button className={`icon-button ${settings.adBlockEnabled ? 'button-selected' : ''}`} type="button" title={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-label={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-pressed={settings.adBlockEnabled} onClick={() => updateSetting('adBlockEnabled', !settings.adBlockEnabled)}><Icon name="shield" /></button>
-          <button ref={downloadsButtonRef} className="icon-button" type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} aria-haspopup="dialog" onClick={openDownloadsPanel}><Icon name="download" /></button>
+          <button ref={downloadsButtonRef} className="icon-button" type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} onClick={openDownloadsPanel}><Icon name="download" /></button>
           <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
             <Icon name="bookmark" />
           </button>
