@@ -345,17 +345,16 @@ function App() {
   useEffect(() => {
     const query = url.trim();
     if (!addressSuggestionsOpen || query.length < 2) {
-      addressSuggestionGate.current.close();
+      const generation = addressSuggestionGate.current.close();
       setAddressSuggestions([]);
-      void invoke('close_address_suggestions').catch(() => undefined);
+      void invoke('close_address_suggestions', { generation }).catch(() => undefined);
       return;
     }
-    const generation = addressSuggestionGate.current.begin();
+    const generation = addressSuggestionGate.current.currentGeneration();
     let cancelled = false;
     let timer = 0;
     void invoke<AddressSuggestion[]>('suggest_addresses', { query }).then((items) => {
-      if (cancelled || !addressSuggestionGate.current.accepts(generation) || url.trim() !== query) return;
-      setAddressSuggestions(items);
+      if (cancelled || !addressSuggestionGate.current.deliver(generation, query, url.trim(), items, setAddressSuggestions)) return;
       if (looksLikeAddressInput(query)) return;
       timer = window.setTimeout(() => {
         void invoke<AddressSuggestion[]>('search_suggestions', { query }).then((remoteItems) => {
@@ -375,15 +374,14 @@ function App() {
 
   useEffect(() => {
     if (!addressSuggestionsOpen) {
-      addressSuggestionGate.current.close();
-      void invoke('close_address_suggestions').catch(() => undefined);
       return;
     }
     const updateNativeSuggestions = () => {
       if (!addressSuggestionGate.current.isOpen()) return;
       const rect = addressAreaRef.current?.getBoundingClientRect();
       if (!rect || addressSuggestions.length === 0) {
-        closeSuggestions();
+        const generation = addressSuggestionGate.current.currentGeneration();
+        void invoke('close_address_suggestions', { generation: generation - 1 }).catch(() => undefined);
         return;
       }
       void invoke('show_address_suggestions', {
@@ -990,11 +988,10 @@ function App() {
               autoCapitalize="off"
               spellCheck={false}
               value={url}
-              onChange={(event) => { addressSuggestionGate.current.invalidate(); setUrl(event.target.value); setAddressSuggestions([]); setAddressSuggestionsOpen(true); setSelectedSuggestion(-1); }}
+              onChange={(event) => { addressSuggestionGate.current.begin(); setUrl(event.target.value); setAddressSuggestions([]); setAddressSuggestionsOpen(true); setSelectedSuggestion(-1); }}
               onFocus={(event) => { addressSuggestionGate.current.begin(); addressEditingRef.current = true; event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
               onBlur={() => {
                 addressEditingRef.current = false;
-                addressSuggestionGate.current.close();
                 window.setTimeout(() => {
                   if (document.activeElement !== inputRef.current) closeSuggestions();
                 }, 180);

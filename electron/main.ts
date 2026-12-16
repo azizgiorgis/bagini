@@ -1954,7 +1954,7 @@ function closeAddressSuggestions(clientGeneration?: number) {
   const opened = addressSuggestionsWindow;
   const wasOpen = Boolean(opened || visibleAddressSuggestions.length || addressSuggestionAnchor);
   const minimumGeneration = Number.isSafeInteger(clientGeneration)
-    ? Number(clientGeneration) + 1
+    ? Number(clientGeneration)
     : latestClientSuggestionGeneration + (wasOpen ? 1 : 0);
   latestClientSuggestionGeneration = Math.max(latestClientSuggestionGeneration, minimumGeneration);
   visibleAddressSuggestions = [];
@@ -1991,7 +1991,8 @@ function repositionAddressSuggestions() {
 
 function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: number; bottom: number; width: number }, selected = -1, clientGeneration = 0) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (!Number.isSafeInteger(clientGeneration) || clientGeneration < latestClientSuggestionGeneration) return;
+  if (!Number.isSafeInteger(clientGeneration) || clientGeneration < latestClientSuggestionGeneration ||
+      (clientGeneration === latestClientSuggestionGeneration && !addressSuggestionsWindow)) return;
   latestClientSuggestionGeneration = clientGeneration;
   const allowedSources = new Set<AddressSuggestion['source']>(['bookmark', 'history', 'direct', 'search', 'search-suggestion']);
   visibleAddressSuggestions = items.filter((item) => item && typeof item.title === 'string' && item.title.length <= 500 &&
@@ -2329,6 +2330,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'close_panel': if (panelWindow && !panelWindow.isDestroyed()) panelWindow.close(); return;
     case 'navigate_tab': {
       const tab = tabs.get(String(args.id)); if (!tab) throw new Error('Sekme bulunamadı.');
+      if (activeTabId === tab.info.id) closeAddressSuggestions();
       clearCertificateWarning(tab.info.id);
       certificateApprovals.delete(tab.info.id);
       const url = resolveInput(String(args.input ?? ''));
