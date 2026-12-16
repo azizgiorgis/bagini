@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
 import { DownloadProgressThrottle } from './download-progress.js';
 import { downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
+import { buildUserAgentMetadata } from './user-agent-metadata.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
@@ -61,6 +62,7 @@ const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.jso
   version?: string;
   author?: string;
 };
+const clientHintOverrides = new WeakSet<Electron.WebContents>();
 let database: LocalDatabase;
 const secretStorage = new ElectronSecretStorage();
 let vault: LoginVault;
@@ -550,6 +552,31 @@ function emitDownloadChanged(entry: DownloadEntry) {
 function getBrowserSession(): Electron.Session {
   if (!browserSession) throw new Error('Tarayıcı oturumu henüz başlatılmadı.');
   return browserSession;
+}
+
+function configureClientHints(contents: Electron.WebContents) {
+  if (contents.isDestroyed() || clientHintOverrides.has(contents)) return;
+  const { platform, navigatorPlatform, userAgentMetadata } = buildUserAgentMetadata({
+    chromeVersion: process.versions.chrome,
+    appVersion: packageInfo.version ?? app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+  });
+  try {
+    contents.debugger.attach('1.3');
+    clientHintOverrides.add(contents);
+    void contents.debugger.sendCommand('Emulation.setUserAgentOverride', {
+      userAgent: chromeCompatibleUserAgent,
+      platform: navigatorPlatform,
+      userAgentMetadata,
+    }).catch(() => {
+      clientHintOverrides.delete(contents);
+      if (!contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach();
+      writeCrashDiagnostic('Browser', 'client-hints-setup-failed');
+    });
+  } catch {
+    writeCrashDiagnostic('Browser', 'client-hints-attach-failed');
+  }
 }
 
 function cookieSiteKey(value: string): string | null {
@@ -1364,6 +1391,7 @@ function authPopupWindowOptions(features: string, parent?: BrowserWindow): Elect
 function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
   const popupContents = popup.webContents;
   if (popup.isDestroyed() || popupContents.isDestroyed()) return;
+  configureClientHints(popupContents);
   const allowed = (target: string) => {
     if (opener.isDestroyed()) return false;
     let host = '';
@@ -1412,6 +1440,7 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
     session: getBrowserSession(), preload: path.join(here, 'preload-login.cjs'), nodeIntegration: false, contextIsolation: true,
     sandbox: true, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false,
   } });
+  configureClientHints(view.webContents);
   const record: AuxiliaryBrowser = { window: child, view, url: initialUrl, title: initialTitle };
   auxiliaryBrowsers.set(child.id, record);
   child.contentView.addChildView(view);
@@ -1770,6 +1799,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   tabs.set(id, { info, view });
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
+  configureClientHints(contents);
   // The address field lives in the main renderer while page content is a
   // separate WebContentsView. Clicking the page can move focus to this
   // WebContents without blurring the address input's DOM element, so dismiss
