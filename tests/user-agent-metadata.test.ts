@@ -31,5 +31,5 @@ test('serializes honest low entropy headers consistent with navigator metadata',
 });
 
 test('builds a weighted Accept-Language list from the system locale', () => {
-  assert.equal(acceptLanguagesForLocale('tr-TR'), 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7');
+  assert.equal(acceptLanguagesForLocale('tr-TR'), 'tr-TR,tr,en-US,en');
 });

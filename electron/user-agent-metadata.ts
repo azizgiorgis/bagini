@@ -56,7 +56,8 @@ export function acceptLanguagesForLocale(localeInput: string) {
   try { locale = Intl.getCanonicalLocales(localeInput)[0] || locale; } catch { /* use a stable system-language fallback */ }
   const language = locale.split('-')[0].toLowerCase();
   if (locale === language) locale = language === 'tr' ? 'tr-TR' : language === 'en' ? 'en-US' : locale;
-  const candidates = [`${locale}`, `${language};q=0.9`, 'en-US;q=0.8', 'en;q=0.7'];
+  // Electron/Chromium adds quality weights when serializing Accept-Language.
+  const candidates = [locale, language, 'en-US', 'en'];
   const seen = new Set<string>();
   return candidates.filter((item) => {
     const base = item.split(';')[0].toLowerCase();
