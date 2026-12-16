@@ -1657,6 +1657,63 @@ function isLiveActiveTabView(id: string, view: WebContentsView, contents: Electr
   }
 }
 
+function handleBrowserShortcut(
+  event: { preventDefault: () => void },
+  input: { type: string; key: string; control?: boolean; meta?: boolean; shift?: boolean; alt?: boolean; code?: string },
+  targetTabId?: string,
+) {
+  if (input.type !== 'keyDown') return;
+  const key = input.key.toLowerCase();
+  const modified = Boolean(input.control || input.meta);
+  const id = targetTabId ?? activeTabId ?? undefined;
+  const tab = id ? tabs.get(id) : undefined;
+  const contents = tab?.view.webContents;
+  if (modified && key === 't') {
+    event.preventDefault();
+    createTab('bagini://newtab', { focusAddressBar: true });
+  } else if (modified && key === 'w') {
+    event.preventDefault();
+    if (id) closeTab(id);
+  } else if (modified && key === 'n') {
+    event.preventDefault();
+    openNewBrowserWindow();
+  } else if (modified && key === ',') {
+    event.preventDefault();
+    openSettingsTab();
+  } else if (modified && key === 'f') {
+    event.preventDefault();
+    void openFindBar();
+  } else if (input.key === 'F3' || (modified && key === 'g')) {
+    event.preventDefault();
+    stepFind(!input.shift);
+  } else if (input.key === 'Escape' && findBarTabId === id) {
+    event.preventDefault();
+    closeFindBar();
+  } else if (modified && key === '0') {
+    event.preventDefault();
+    if (tab) setTabZoom(tab, 1);
+    if (id === activeTabId) emitTabs();
+  } else if (modified && (key === '+' || key === '=' || key === 'add')) {
+    event.preventDefault();
+    if (contents) changePageZoom(contents, 1);
+  } else if (modified && (key === '-' || key === '_' || key === 'subtract')) {
+    event.preventDefault();
+    if (contents) changePageZoom(contents, -1);
+  } else if ((modified && key === 'l') || (input.alt && key === 'd')) {
+    event.preventDefault();
+    requestAddressBarFocus(true);
+  } else if (modified && key === 'h') {
+    event.preventDefault();
+    emit('open-history', null);
+  } else if (modified && key === 'p') {
+    event.preventDefault();
+    contents?.print();
+  } else if (input.key === 'F12') {
+    event.preventDefault();
+    contents?.openDevTools({ mode: 'detach' });
+  }
+}
+
 function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string } = {}): TabInfo {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Ana pencere hazır değil.');
   closeAddressSuggestions();
@@ -1748,50 +1805,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.on('context-menu', (_event, params) => showPageContextMenu(contents, id, url, params));
   contents.on('before-input-event', (event, inputEvent) => {
     if (inputEvent.type === 'keyDown' || inputEvent.type === 'rawKeyDown') recentUserGestureAt.set(id, Date.now());
-    const key = inputEvent.key.toLowerCase();
-    const zoomKeyEvent = inputEvent.type === 'keyDown' || inputEvent.type === 'rawKeyDown';
-    if ((inputEvent.control || inputEvent.meta) && key === 't') {
-      event.preventDefault();
-      createTab('bagini://newtab', { focusAddressBar: true });
-    } else if ((inputEvent.control || inputEvent.meta) && key === 'n') {
-      event.preventDefault();
-      openNewBrowserWindow();
-    } else if ((inputEvent.control || inputEvent.meta) && key === ',') {
-      event.preventDefault();
-      openSettingsTab();
-    } else if ((inputEvent.control || inputEvent.meta) && key === 'f') {
-      event.preventDefault();
-      void openFindBar();
-    } else if (zoomKeyEvent && (inputEvent.key === 'F3' || ((inputEvent.control || inputEvent.meta) && key === 'g'))) {
-      event.preventDefault();
-      stepFind(!inputEvent.shift);
-    } else if (inputEvent.key === 'Escape' && findBarTabId === id) {
-      event.preventDefault();
-      closeFindBar();
-    } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && key === '0') {
-      event.preventDefault();
-      const tab = tabs.get(id);
-      if (tab) setTabZoom(tab, 1);
-      if (activeTabId === id) emitTabs();
-    } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && (key === '+' || key === '=' || key === 'add')) {
-      event.preventDefault();
-      changePageZoom(contents, 1);
-    } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && (key === '-' || key === '_' || key === 'subtract')) {
-      event.preventDefault();
-      changePageZoom(contents, -1);
-    } else if (((inputEvent.control || inputEvent.meta) && key === 'l') || (inputEvent.alt && key === 'd')) {
-      event.preventDefault();
-      requestAddressBarFocus(true);
-    } else if ((inputEvent.control || inputEvent.meta) && key === 'h') {
-      event.preventDefault();
-      emit('open-history', null);
-    } else if ((inputEvent.control || inputEvent.meta) && inputEvent.key.toLowerCase() === 'p') {
-      event.preventDefault();
-      contents.print();
-    } else if (inputEvent.key === 'F12') {
-      event.preventDefault();
-      contents.openDevTools({ mode: 'detach' });
-    }
+    handleBrowserShortcut(event, inputEvent, id);
   });
   contents.on('input-event', (event, inputEvent) => {
     if (inputEvent.type === 'mouseDown') recentUserGestureAt.set(id, Date.now());
@@ -2905,6 +2919,9 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
       if (focused !== openedMainWindow && focused !== addressSuggestionsWindow) closeAddressSuggestions();
     }, 80);
   });
+  openedMainWindow.webContents.on('before-input-event', (event, inputEvent) => {
+    handleBrowserShortcut(event, inputEvent);
+  });
   openedMainWindow.webContents.on('context-menu', (_event, params) => {
     if (!params.isEditable) return;
     closeAddressSuggestions();
@@ -3104,6 +3121,35 @@ async function runSecurityE2e() {
   try {
     const pageResults = await probeSecurityWebPage(firstContents, internalUrls, cross.toString());
     for (const [check, passed] of Object.entries(pageResults)) console.info(`SECURITY_TEST_RESULT check=${check} status=${passed ? 'PASS' : 'FAIL'}`);
+    const sendShortcut = (contents: Electron.WebContents, keyCode: string) => {
+      contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: ['control'] });
+    };
+    const windowsBeforeN = BrowserWindow.getAllWindows().length;
+    sendShortcut(firstWindow.webContents, 'N');
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const openedByChromeCtrlN = BrowserWindow.getAllWindows().length - windowsBeforeN;
+    console.info(`SECURITY_TEST_RESULT check=chrome Ctrl+N opens exactly one window status=${openedByChromeCtrlN === 1 ? 'PASS' : 'FAIL'}`);
+    const extraWindow = BrowserWindow.getAllWindows().find((window) => window !== firstWindow);
+    extraWindow?.close();
+    firstWindow.focus();
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const windowsBeforeWebN = BrowserWindow.getAllWindows().length;
+    sendShortcut(firstContents, 'N');
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const openedByWebCtrlN = BrowserWindow.getAllWindows().length - windowsBeforeWebN;
+    console.info(`SECURITY_TEST_RESULT check=web Ctrl+N opens exactly one window status=${openedByWebCtrlN === 1 ? 'PASS' : 'FAIL'}`);
+    BrowserWindow.getAllWindows().find((window) => window !== firstWindow)?.close();
+    firstWindow.focus();
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const tabsBeforeT = new Set(tabs.keys());
+    sendShortcut(firstContents, 'T');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const tabsAddedByCtrlT = [...tabs.keys()].filter((id) => !tabsBeforeT.has(id));
+    console.info(`SECURITY_TEST_RESULT check=Ctrl+T opens exactly one tab status=${tabsAddedByCtrlT.length === 1 ? 'PASS' : 'FAIL'}`);
+    const ctrlWTab = tabsAddedByCtrlT.length === 1 ? tabs.get(tabsAddedByCtrlT[0]) : null;
+    if (ctrlWTab) sendShortcut(ctrlWTab.view.webContents, 'W');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    console.info(`SECURITY_TEST_RESULT check=Ctrl+W closes exactly one tab status=${ctrlWTab && !tabs.has(ctrlWTab.info.id) ? 'PASS' : 'FAIL'}`);
     openHistoryWindow();
     const historyContents = historyWindow?.webContents;
     if (historyContents) {
@@ -3128,7 +3174,7 @@ async function runSecurityE2e() {
     const secondResults = await probeSecurityWebPage(secondContents, {}, initial.toString());
     const secondBridgeBlocked = secondResults['preload API enumeration exposes no private bridge'] && secondResults['preload IPC command call blocked'] && secondResults['postMessage cannot invoke internal UI'];
     console.info(`SECURITY_TEST_RESULT check=second-window website cannot reach internal IPC status=${secondBridgeBlocked ? 'PASS' : 'FAIL'}`);
-    const all = [...Object.values(pageResults), historySafe, bookmarksSafe, twoWindowsOpen, secondBridgeBlocked];
+    const all = [...Object.values(pageResults), openedByChromeCtrlN === 1, openedByWebCtrlN === 1, tabsAddedByCtrlT.length === 1, Boolean(ctrlWTab && !tabs.has(ctrlWTab.info.id)), historySafe, bookmarksSafe, twoWindowsOpen, secondBridgeBlocked];
     console.info(`SECURITY_TEST_SUMMARY checks=${all.length} failed=${all.filter((value) => !value).length}`);
     app.exit(all.every(Boolean) ? 0 : 1);
   } catch (error) {

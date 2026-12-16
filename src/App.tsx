@@ -448,59 +448,10 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const zoomModifier = event.ctrlKey || event.metaKey;
-      if (zoomModifier && event.key === '0') {
-        event.preventDefault();
-        void invoke('reset_page_zoom').catch((error) => setNotice(String(error)));
-        return;
-      }
-      if (zoomModifier && (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd')) {
-        event.preventDefault();
-        void invoke('adjust_page_zoom', { direction: 1 }).catch((error) => setNotice(String(error)));
-        return;
-      }
-      if (zoomModifier && (event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract')) {
-        event.preventDefault();
-        void invoke('adjust_page_zoom', { direction: -1 }).catch((error) => setNotice(String(error)));
-        return;
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 't') {
-        event.preventDefault();
-        void invoke<Tab>('create_tab', { input: 'bagini://newtab' }).then(() => refreshTabs()).then(() => requestAnimationFrame(() => inputRef.current?.focus())).catch((error) => setNotice(String(error)));
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
-        event.preventDefault();
-        void invoke('open_new_window').catch((error) => setNotice(String(error)));
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key === ',') {
-        event.preventDefault();
-        void invoke('open_settings_tab').catch((error) => setNotice(String(error)));
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
-        event.preventDefault();
-        void invoke('open_find_bar').catch((error) => setNotice(String(error)));
-      }
-      if (event.key === 'F3' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'g')) {
-        event.preventDefault();
-        void invoke('find_next_active', { forward: !event.shiftKey }).catch((error) => setNotice(String(error)));
-      }
-      if (((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') || (event.altKey && event.key.toLowerCase() === 'd')) {
-        event.preventDefault();
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      }
       if (event.key === 'Escape') {
         setPopover(null);
         closeSuggestions();
         if (capturePreview) closeCapturePreview();
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'h') {
-        event.preventDefault();
-        void invoke('open_history');
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
-        event.preventDefault();
-        if (activeId) void invoke('print_tab', { id: activeId });
       }
     };
     const onWheel = (event: WheelEvent) => {
