@@ -37,7 +37,8 @@ let certificateApprovals = new Map<string, Map<string, CertificateApproval>>();
 let blockedCertificateTabs = new Set<string>();
 let lastCommittedUrls = new Map<string, string>();
 type AuxiliaryBrowser = { window: BrowserWindow; view: WebContentsView; url: string; title: string };
-const auxiliaryBrowsers = new Map<number, AuxiliaryBrowser>();
+let auxiliaryBrowsers = new Map<number, AuxiliaryBrowser>();
+let zoomByOrigin = new Map<string, number>();
 let historyVisitByTab = new Map<string, number | null>();
 let recordingPaused = false;
 let tabsBeforeRecordingPause: { url: string; active: boolean }[] | null = null;
@@ -111,6 +112,8 @@ let loginE2eFinished = false;
 
 type WindowScopedState = {
   mainWindow: BrowserWindow | null; tabs: Map<string, { info: TabInfo; view: WebContentsView }>; activeTabId: string | null;
+  auxiliaryBrowsers: Map<number, AuxiliaryBrowser>;
+  zoomByOrigin: Map<string, number>;
   historyWindow: BrowserWindow | null; panelWindow: BrowserWindow | null; findBarWindow: BrowserWindow | null; findBarTabId: string | null;
   addressSuggestionsWindow: BrowserWindow | null; certificateWindow: BrowserWindow | null;
   visibleAddressSuggestions: AddressSuggestion[]; addressSuggestionAnchor: { left: number; bottom: number; width: number } | null;
@@ -131,7 +134,7 @@ let activeWindowContext: BrowserWindowContext | null = null;
 
 function readWindowScopedState(): WindowScopedState {
   return {
-    mainWindow, tabs, activeTabId, historyWindow, panelWindow, findBarWindow, findBarTabId, addressSuggestionsWindow,
+    mainWindow, tabs, activeTabId, auxiliaryBrowsers, zoomByOrigin, historyWindow, panelWindow, findBarWindow, findBarTabId, addressSuggestionsWindow,
     certificateWindow, visibleAddressSuggestions, addressSuggestionAnchor, addressSuggestionGeneration,
     addressSuggestionContentHeight, latestClientSuggestionGeneration, selectedAddressSuggestion, certificateWarnings,
     certificateApprovals, blockedCertificateTabs, lastCommittedUrls, historyVisitByTab, tabsBeforeRecordingPause,
@@ -143,7 +146,7 @@ function readWindowScopedState(): WindowScopedState {
 }
 
 function applyWindowScopedState(state: WindowScopedState) {
-  ({ mainWindow, tabs, activeTabId, historyWindow, panelWindow, findBarWindow, findBarTabId, addressSuggestionsWindow,
+  ({ mainWindow, tabs, activeTabId, auxiliaryBrowsers, zoomByOrigin, historyWindow, panelWindow, findBarWindow, findBarTabId, addressSuggestionsWindow,
     certificateWindow, visibleAddressSuggestions, addressSuggestionAnchor, addressSuggestionGeneration,
     addressSuggestionContentHeight, latestClientSuggestionGeneration, selectedAddressSuggestion, certificateWarnings,
     certificateApprovals, blockedCertificateTabs, lastCommittedUrls, historyVisitByTab, tabsBeforeRecordingPause,
@@ -154,7 +157,7 @@ function applyWindowScopedState(state: WindowScopedState) {
 }
 
 function resetWindowScopedState() {
-  mainWindow = null; tabs = new Map(); activeTabId = null; historyWindow = null; panelWindow = null;
+  mainWindow = null; tabs = new Map(); activeTabId = null; auxiliaryBrowsers = new Map(); zoomByOrigin = new Map(); historyWindow = null; panelWindow = null;
   findBarWindow = null; findBarTabId = null; addressSuggestionsWindow = null; certificateWindow = null;
   visibleAddressSuggestions = []; addressSuggestionAnchor = null; addressSuggestionGeneration = 0;
   addressSuggestionContentHeight = 0; latestClientSuggestionGeneration = 0; selectedAddressSuggestion = -1;
@@ -174,17 +177,8 @@ function saveActiveWindowContext() {
 function activateWindowContext(context: BrowserWindowContext) {
   if (activeWindowContext === context) return;
   saveActiveWindowContext();
-  const previousWindow = mainWindow;
-  const previousTab = activeTabId ? tabs.get(activeTabId) : undefined;
-  if (previousWindow && !previousWindow.isDestroyed() && previousTab && !previousTab.view.webContents.isDestroyed()) {
-    try { previousWindow.contentView.removeChildView(previousTab.view); } catch { /* view was detached during close */ }
-  }
   activeWindowContext = context;
   applyWindowScopedState(context.state);
-  const active = activeTabId ? tabs.get(activeTabId) : undefined;
-  if (mainWindow && !mainWindow.isDestroyed() && active && !active.view.webContents.isDestroyed()) {
-    try { mainWindow.contentView.addChildView(active.view); } catch { /* view is already attached */ }
-  }
   layoutTabs();
   emitTabs();
 }
@@ -494,21 +488,27 @@ function emit(channel: string, payload: unknown) {
       window.webContents.send(`bagini:event:${channel}`, payload);
     }
   };
-  send(mainWindow);
-  send(historyWindow);
-  send(panelWindow);
-  send(findBarWindow);
-  send(addressSuggestionsWindow);
-  for (const browser of auxiliaryBrowsers.values()) {
-    send(browser.window);
-  }
-  if (channel === 'settings-changed' || channel === 'update-status') {
-    for (const tab of tabs.values()) {
+  const broadcast = channel === 'settings-changed' || channel === 'update-status' || channel === 'downloads-changed' || channel === 'history-changed';
+  saveActiveWindowContext();
+  const contexts = broadcast ? [...browserWindowContexts.values()] : activeWindowContext ? [activeWindowContext] : [];
+  for (const context of contexts) {
+    const state = context.state;
+    send(state.mainWindow);
+    send(state.historyWindow);
+    send(state.panelWindow);
+    send(state.findBarWindow);
+    send(state.addressSuggestionsWindow);
+    for (const browser of state.auxiliaryBrowsers.values()) send(browser.window);
+    if (channel === 'settings-changed' || channel === 'update-status' || channel === 'downloads-changed' || channel === 'history-changed') {
+      for (const tab of state.tabs.values()) {
       const shouldSend = channel === 'settings-changed'
         ? tab.info.url === 'bagini://newtab' || tab.info.url === 'bagini://settings'
-        : tab.info.url === 'bagini://settings';
+        : channel === 'update-status' ? tab.info.url === 'bagini://settings'
+          : channel === 'downloads-changed' ? tab.info.url === 'bagini://downloads'
+            : tab.info.url === 'bagini://history';
       if (shouldSend && !tab.view.webContents.isDestroyed()) {
-        tab.view.webContents.send('bagini:event:settings-changed', payload);
+          tab.view.webContents.send(`bagini:event:${channel}`, payload);
+      }
       }
     }
   }
@@ -728,14 +728,19 @@ function resolvedColorTheme(): 'light' | 'dark' {
 function syncThemeLogo() {
   const logoPath = path.join(here, `../src/assets/bagin-logo-${resolvedColorTheme() === 'light' ? 'black' : 'white'}.png`);
   const logo = nativeImage.createFromPath(logoPath);
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setIcon(logo);
+  for (const context of browserWindowContexts.values()) {
+    if (!context.window.isDestroyed()) context.window.setIcon(logo);
+  }
   if (process.platform === 'darwin' && app.dock) app.dock.setIcon(logo);
 }
 
 function syncAddressSuggestionsTheme() {
   syncThemeLogo();
-  if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed() && !addressSuggestionsWindow.webContents.isDestroyed()) {
-    addressSuggestionsWindow.webContents.send('bagini:event:address-suggestions-theme', resolvedColorTheme());
+  for (const context of browserWindowContexts.values()) {
+    const window = context.state.addressSuggestionsWindow;
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send('bagini:event:address-suggestions-theme', resolvedColorTheme());
+    }
   }
 }
 
@@ -913,7 +918,7 @@ function setActivePageZoom(direction: -1 | 0 | 1): number {
     : direction > 0
       ? PAGE_ZOOM_LEVELS.find((level) => level > current + 0.005) ?? PAGE_ZOOM_LEVELS.at(-1)!
       : [...PAGE_ZOOM_LEVELS].reverse().find((level) => level < current - 0.005) ?? PAGE_ZOOM_LEVELS[0];
-  contents.setZoomFactor(next);
+  setTabZoom(active, next);
   emitTabs();
   return Math.round(next * 100);
 }
@@ -922,6 +927,16 @@ function getActivePageZoom(): number {
   const active = activeTabId ? tabs.get(activeTabId) : null;
   if (!active || active.view.webContents.isDestroyed()) return 100;
   return Math.round(active.view.webContents.getZoomFactor() * 100);
+}
+
+function zoomKeyForTab(tab: { info: TabInfo }): string | null {
+  try { return new URL(tab.info.url).origin; } catch { return null; }
+}
+
+function setTabZoom(tab: { info: TabInfo; view: WebContentsView }, factor: number) {
+  const key = zoomKeyForTab(tab);
+  if (key) zoomByOrigin.set(key, factor);
+  tab.view.webContents.setZoomFactor(factor);
 }
 
 function permissionNamesForRequest(permission: string, mediaTypes?: string[], mediaType?: string): SitePermissionName[] {
@@ -1103,7 +1118,9 @@ function changePageZoom(contents: Electron.WebContents, direction: -1 | 1) {
   const next = direction > 0
     ? PAGE_ZOOM_LEVELS.find((level) => level > current + 0.005) ?? PAGE_ZOOM_LEVELS.at(-1)!
     : [...PAGE_ZOOM_LEVELS].reverse().find((level) => level < current - 0.005) ?? PAGE_ZOOM_LEVELS[0];
-  contents.setZoomFactor(next);
+  const tab = [...tabs.values()].find(({ view }) => view.webContents === contents);
+  if (tab) setTabZoom(tab, next);
+  else contents.setZoomFactor(next);
   if (activeTabId && tabs.get(activeTabId)?.view.webContents === contents) emitTabs();
 }
 
@@ -1446,7 +1463,15 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
 }
 
 function openNewBrowserWindow(): BrowserWindow | null {
-  const window = createAuxiliaryWindow('bagini://newtab');
+  const previous = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : null;
+  const display = previous ? screen.getDisplayMatching(previous) : screen.getPrimaryDisplay();
+  const area = display.workArea;
+  const width = 1180;
+  const height = 780;
+  const x = Math.min(Math.max(area.x, (previous?.x ?? area.x) + 32), area.x + Math.max(0, area.width - width));
+  const y = Math.min(Math.max(area.y, (previous?.y ?? area.y) + 32), area.y + Math.max(0, area.height - height));
+  const window = createMainWindow({ x, y, width, height });
+  createTab('bagini://newtab', { focusAddressBar: true });
   if (window && !window.isDestroyed()) {
     if (window.isMinimized()) window.restore();
     window.show();
@@ -1660,9 +1685,11 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   tabs.set(id, { info, view });
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
-  // Chromium's default mode shares zoom by origin, so the Settings control
-  // and Ctrl/Cmd + wheel remain consistent across tabs on the same site.
-  contents.setZoomMode('default');
+  // Keep same-origin zoom consistent inside this window, while isolating it
+  // from other browser windows that share the same Electron session.
+  contents.setZoomMode('manual');
+  const initialZoom = zoomByOrigin.get(zoomKeyForTab({ info }) ?? '') ?? 1;
+  contents.setZoomFactor(initialZoom);
   {
     contents.on('preload-error', (_event, _preloadPath, error) => {
       writeCrashDiagnostic('Preload', 'preload-error', error instanceof Error ? error.name : 'Error');
@@ -1730,7 +1757,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       closeFindBar();
     } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && key === '0') {
       event.preventDefault();
-      contents.setZoomFactor(1);
+      const tab = tabs.get(id);
+      if (tab) setTabZoom(tab, 1);
       if (activeTabId === id) emitTabs();
     } else if (zoomKeyEvent && (inputEvent.control || inputEvent.meta) && (key === '+' || key === '=' || key === 'add')) {
       event.preventDefault();
@@ -1841,6 +1869,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     emitTabs();
   });
   contents.on('did-navigate', (_event, target) => {
+    const destination = isWebUrl(target);
+    if (destination) contents.setZoomFactor(zoomByOrigin.get(destination.origin) ?? 1);
     if (!options.viewSource && !(isInternalPage && target.startsWith('file://'))) {
       // A same-origin did-navigate is not proof that the failed navigation
       // rendered successfully. Keep the failed URL and interstitial until the
@@ -1855,6 +1885,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
   contents.on('did-redirect-navigation', (_event, target, _isInPlace, isMainFrame) => {
     if (!isMainFrame || options.viewSource || (isInternalPage && target.startsWith('file://'))) return;
+    const destination = isWebUrl(target);
+    if (destination) contents.setZoomFactor(zoomByOrigin.get(destination.origin) ?? 1);
     if (certificateWarnings.has(id)) return;
     updateTabLocation(id, target);
   });
@@ -2821,12 +2853,13 @@ function clearCertificateWarning(id: string) {
   layoutTabs();
 }
 
-function createMainWindow() {
+function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWindow {
   saveActiveWindowContext();
   resetWindowScopedState();
   mainWindow = new BrowserWindow({
     width: 1180,
     height: 780,
+    ...bounds,
     minWidth: 760,
     minHeight: 520,
     title: 'Bagin',
@@ -2907,12 +2940,14 @@ function createMainWindow() {
     if (direction === 'left' && contents?.canGoForward()) contents.goForward();
   });
   openedMainWindow.on('close', (event) => {
+    if (activeWindowContext !== context) activateWindowContext(context);
     persistOpenTabs();
-    if (clearingForWindowClose || !database.settings().clearDataOnClose) return;
+    if (clearingForWindowClose || !database.settings().clearDataOnClose || browserWindowContexts.size > 1) return;
     event.preventDefault();
     const activeSession = getBrowserSession();
     const closingWindow = openedMainWindow;
     void activeSession.clearStorageData().then(() => activeSession.clearCache()).finally(() => {
+      if (activeWindowContext !== context) activateWindowContext(context);
       clearingForWindowClose = true;
       if (closingWindow && !closingWindow.isDestroyed()) closingWindow.close();
     });
@@ -2945,6 +2980,7 @@ function createMainWindow() {
   if (loginE2eMode) void openedMainWindow.loadFile(path.join(here, '../dist/index.html'));
   else if (!app.isPackaged) void openedMainWindow.loadURL('http://127.0.0.1:1420');
   else void openedMainWindow.loadFile(path.join(here, '../dist/index.html'));
+  return openedMainWindow;
 }
 
 app.whenReady().then(async () => {
