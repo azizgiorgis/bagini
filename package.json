@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.49",
+  "version": "0.1.50",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -108,7 +108,7 @@
     },
     "linux": {
       "icon": "build/icons",
-      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+      "artifactName": "Bagin-linux-x64.${ext}",
       "maintainer": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
       "target": [
         "AppImage",
@@ -140,7 +140,7 @@
     },
     "win": {
       "icon": "build/icons/icon.ico",
-      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+      "artifactName": "Bagin-windows-x64.${ext}",
       "target": [
         "nsis"
       ]
@@ -152,7 +152,7 @@
     },
     "mac": {
       "icon": "build/icons/icon.icns",
-      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+      "artifactName": "Bagin-macos-universal.${ext}",
       "target": [
         "dmg",
         "zip"

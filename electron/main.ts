@@ -1383,6 +1383,10 @@ function authPopupAllowed(value: string, openerHost: string): boolean {
     (host === openerHost || host === 'firebaseapp.com' || host.endsWith('.firebaseapp.com') || host === 'web.app' || host.endsWith('.web.app'));
 }
 
+function authPopupBackgroundColor(): string {
+  return resolvedColorTheme() === 'light' ? '#f3f5f8' : '#191b20';
+}
+
 function authPopupWindowOptions(features: string, parent?: BrowserWindow): Electron.BrowserWindowConstructorOptions | null {
   const widthMatch = /(?:^|[;,\s])width\s*=\s*(\d+)(?=$|[;,\s])/i.exec(features);
   const heightMatch = /(?:^|[;,\s])height\s*=\s*(\d+)(?=$|[;,\s])/i.exec(features);
@@ -1397,6 +1401,8 @@ function authPopupWindowOptions(features: string, parent?: BrowserWindow): Elect
     minWidth: 500,
     minHeight: 600,
     center: true,
+    autoHideMenuBar: true,
+    backgroundColor: authPopupBackgroundColor(),
     webPreferences: {
       session: getBrowserSession(),
       nodeIntegration: false,
@@ -1413,6 +1419,9 @@ function authPopupWindowOptions(features: string, parent?: BrowserWindow): Elect
 function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
   const popupContents = popup.webContents;
   if (popup.isDestroyed() || popupContents.isDestroyed()) return;
+  popup.setMenu(null);
+  if (process.platform !== 'darwin') popup.setMenuBarVisibility(false);
+  popup.setBackgroundColor(authPopupBackgroundColor());
   configureClientHints(popupContents, popupContents.getURL());
   const allowed = (target: string) => {
     if (opener.isDestroyed()) return false;
