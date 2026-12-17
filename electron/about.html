@@ -22,10 +22,12 @@
       dl div { display: flex; justify-content: space-between; gap: 18px; }
       dt { color: var(--quiet); }
       dd { max-width: 70%; margin: 0; color: var(--text); text-align: right; overflow-wrap: anywhere; }
+      .opensource { margin: -7px 0 0; color: var(--quiet); font-size: 12px; line-height: 1.55; text-align: left; }
       .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
       a { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 15px; border: 1px solid var(--button-border); border-radius: 9px; background: var(--button); color: var(--button-text); font-weight: 620; text-decoration: none; }
       a.primary { border-color: #59c9c4; background: #65d6d0; color: #101517; }
       a:hover { filter: brightness(1.12); }
+      @media (max-width: 520px) { body { padding: 16px; } main { padding: 28px 22px; } }
     </style>
   </head>
   <body>
@@ -39,6 +41,7 @@
         <div><dt>Chromium</dt><dd id="chromium"></dd></div>
         <div><dt id="developer-label">Geliştirici</dt><dd id="developer"></dd></div>
       </dl>
+      <p class="opensource" id="opensource"></p>
       <div class="actions">
         <a id="pages-link" href="bagini://open-pages" target="_blank" rel="noopener noreferrer">GitHub Pages</a>
         <a id="support-link" href="bagini://open-support" target="_blank" rel="noopener noreferrer">Destek Ol</a>
@@ -57,19 +60,21 @@
       if (theme === 'system') media.addEventListener('change', applyTheme);
       const language = query.get('language') === 'en' ? 'en' : 'tr';
       const labels = language === 'en'
-        ? { title: 'About', version: 'Version', developer: 'Developer', summary: 'Bagin is a Chromium-based desktop web browser. It includes tabs, bookmarks, downloads and screenshot tools.', pages: 'GitHub Pages', support: 'Support Bagin' }
-        : { title: 'Hakkında', version: 'Sürüm', developer: 'Geliştirici', summary: 'Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları sunar.', pages: 'GitHub Pages', support: 'Destek Ol' };
+        ? { title: 'About', version: 'Version', developer: 'Developer', summary: 'Bagin is a Chromium-based desktop web browser. It includes tabs, bookmarks, downloads and screenshot tools.', pages: 'GitHub Pages', support: 'Support Bagin', openSource: 'Bagin is built using the open-source Chromium project and Electron framework. These projects are provided under their respective licenses.' }
+        : { title: 'Hakkında', version: 'Sürüm', developer: 'Geliştirici', summary: 'Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları sunar.', pages: 'GitHub Pages', support: 'Destek Ol', openSource: 'Bagin, Chromium açık kaynak projesi ve Electron framework\'ü kullanılarak geliştirilmiştir. Bu projeler kendi lisansları kapsamında sunulmaktadır.' };
+      const display = (value) => value?.trim() || '—';
       document.documentElement.lang = language;
       document.title = `${query.get('name') || 'Bagin'} — ${labels.title}`;
       document.getElementById('app-name').textContent = query.get('name') || 'Bagin';
       document.getElementById('version-label').textContent = labels.version;
-      document.getElementById('version').textContent = query.get('version') || '';
+      document.getElementById('version').textContent = display(query.get('version'));
       document.getElementById('electron-label').textContent = 'Electron';
       document.getElementById('developer-label').textContent = labels.developer;
       document.getElementById('summary').textContent = labels.summary;
-      document.getElementById('electron').textContent = query.get('electron') || '';
-      document.getElementById('chromium').textContent = query.get('chromium') || '';
-      document.getElementById('developer').textContent = query.get('developer') || '';
+      document.getElementById('electron').textContent = display(query.get('electron'));
+      document.getElementById('chromium').textContent = display(query.get('chromium'));
+      document.getElementById('developer').textContent = display(query.get('developer'));
+      document.getElementById('opensource').textContent = labels.openSource;
       document.getElementById('pages-link').textContent = labels.pages;
       document.getElementById('support-link').textContent = labels.support;
     </script>

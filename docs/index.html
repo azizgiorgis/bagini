@@ -3,96 +3,232 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f3f4f1" />
-    <meta name="description" content="Bagin, Chromium tabanlı bir masaüstü tarayıcısıdır. Geçmiş ve yeni parola kaydı duraklatılabilir. Tercihler ve kayıtlar cihazınızda tutulur." />
-    <meta property="og:title" content="Bagin — Masaüstü tarayıcısı" />
-    <meta property="og:description" content="Bagin hakkında, kullandığı teknoloji ve indirme seçenekleri." />
-    <meta property="og:image" content="./assets/bagin-logo-black.png" />
-    <title>Bagin — Masaüstü tarayıcısı</title>
+    <meta name="theme-color" content="#f4f5f2" />
+    <meta name="description" content="Bagin, geçmişini, yer imlerini ve ayarlarını cihazında tutan açık kaynaklı, gizlilik odaklı bir Chromium tabanlı masaüstü tarayıcısıdır." />
+    <link rel="canonical" href="https://azizgiorgis.github.io/bagini/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="tr_TR" />
+    <meta property="og:site_name" content="Bagin" />
+    <meta property="og:title" content="Bagin — İnternet senin. Kayıtların da senin." />
+    <meta property="og:description" content="Açık kaynaklı Chromium tabanlı masaüstü tarayıcısı. Tarayıcı kayıtların kendi cihazında kalır." />
+    <meta property="og:url" content="https://azizgiorgis.github.io/bagini/" />
+    <meta property="og:image" content="https://azizgiorgis.github.io/bagini/assets/bagin-logo-black.png" />
+    <meta property="og:image:alt" content="Bagin logosu" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Bagin — İnternet senin. Kayıtların da senin." />
+    <meta name="twitter:description" content="Açık kaynaklı Chromium tabanlı masaüstü tarayıcısı. Tarayıcı kayıtların kendi cihazında kalır." />
+    <meta name="twitter:image" content="https://azizgiorgis.github.io/bagini/assets/bagin-logo-black.png" />
+    <title>Bagin — Yerel verili açık kaynak tarayıcı</title>
     <link rel="icon" type="image/x-icon" href="./assets/favicon.ico" />
     <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
     <link rel="manifest" href="./site.webmanifest" />
     <link rel="stylesheet" href="./style.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Bagin",
+        "applicationCategory": "BrowserApplication",
+        "operatingSystem": "Windows 10 or later, Linux 64-bit, macOS",
+        "softwareVersion": "0.1.53",
+        "license": "https://github.com/azizgiorgis/bagini/blob/main/LICENSE",
+        "url": "https://azizgiorgis.github.io/bagini/",
+        "downloadUrl": "https://github.com/azizgiorgis/bagini/releases/latest",
+        "description": "Açık kaynaklı Chromium tabanlı masaüstü tarayıcısı. Tarayıcı kayıtları kullanıcının cihazında saklanır.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
   </head>
   <body>
-    <header class="site-header wrap">
-      <a class="wordmark" href="#top" aria-label="Bagin ana sayfa">
-        <img src="./assets/bagin-logo-black.png" alt="" />
-        <span>Bagin</span>
-      </a>
-      <nav aria-label="Ana menü">
-        <a href="#hakkinda">Hakkında</a>
-        <a href="#indir">İndir</a>
-        <a href="#destek">Destek ol</a>
-      </nav>
+    <a class="skip-link" href="#main">İçeriğe geç</a>
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="wordmark" href="#top" aria-label="Bagin ana sayfa">
+          <img src="./assets/bagin-logo-black.png" alt="" width="32" height="32" />
+          <span>Bagin</span>
+        </a>
+        <nav class="desktop-nav" aria-label="Ana menü">
+          <a href="#ozellikler">Özellikler</a>
+          <a href="#gizlilik">Gizlilik</a>
+          <a href="#teknoloji">Teknoloji</a>
+          <a href="#sss">Sık sorulan sorular</a>
+          <a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a class="nav-download" href="#indir">İndir <span aria-hidden="true">↗</span></a>
+        </nav>
+        <details class="mobile-menu">
+          <summary aria-label="Menüyü aç">Menü <span aria-hidden="true">＋</span></summary>
+          <nav aria-label="Mobil menü">
+            <a href="#ozellikler">Özellikler</a>
+            <a href="#gizlilik">Gizlilik</a>
+            <a href="#teknoloji">Teknoloji</a>
+            <a href="#sss">Sık sorulanlar</a>
+            <a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="#indir">İndir</a>
+          </nav>
+        </details>
+      </div>
     </header>
 
-    <main id="top">
-      <section class="intro wrap">
-        <div class="intro-copy">
-          <p class="version">Sürüm 0.1.52</p>
-          <h1>Bagin</h1>
-          <p class="lead">Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler, ekran görüntüleri ve parola kasası sunar.</p>
-          <div class="intro-actions">
-            <a class="button button-primary" href="#indir">İndirme seçenekleri</a>
-            <a class="text-link" href="https://github.com/azizgiorgis/bagini/releases/latest" target="_blank" rel="noopener noreferrer">Son sürüm bilgisi</a>
+    <main id="main">
+      <section class="hero wrap" id="top" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">Açık kaynaklı masaüstü tarayıcısı</p>
+          <h1 id="hero-title">İnternet senin.<br /><span>Kayıtların da senin.</span></h1>
+          <p class="hero-lead">Bagin, yerel veri saklamaya öncelik veren, Chromium tabanlı bir masaüstü tarayıcısı. Yer imlerin, geçmişin ve ayarların kendi cihazında kalır.</p>
+          <p class="hero-note">Hesap açman gerekmez. Bagin'in bulut eşitlemesi yoktur.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="#indir">Bagin'i indir <span aria-hidden="true">↓</span></a>
+            <a class="button button-secondary" href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">Kaynak kodunu incele <span aria-hidden="true">↗</span></a>
+          </div>
+          <p class="hero-meta"><span>Sürüm 0.1.53</span><span aria-hidden="true">·</span><span>Windows, Linux ve macOS</span></p>
+        </div>
+
+        <aside class="local-card" aria-labelledby="local-card-title">
+          <div class="local-card-top"><span>Bagin'in yaklaşımı</span></div>
+          <div class="local-card-intro">
+            <img src="./assets/bagin-logo-black.png" alt="" width="68" height="68" />
+            <div><p class="local-label">TARAYICI KAYITLARI</p><h2 id="local-card-title">Bu cihazda.</h2></div>
+          </div>
+          <ul class="local-list">
+            <li><span>Yer imleri</span><span>Bu cihaz</span></li>
+            <li><span>Geçmiş ve ayarlar</span><span>Bu cihaz</span></li>
+            <li><span>Parolalar</span><span>Güvenli saklama</span></li>
+          </ul>
+          <p class="local-card-foot">Hesap yok <span aria-hidden="true">/</span> Bulut eşitlemesi yok</p>
+        </aside>
+      </section>
+
+      <section class="feature-section" id="ozellikler" aria-labelledby="features-title">
+        <div class="wrap">
+          <div class="section-heading">
+            <div><p class="eyebrow">Neden Bagin?</p><h2 id="features-title">Günlük tarayıcılık,<br />senin kontrolünde.</h2></div>
+            <p class="section-intro-copy">Alışılmış web deneyimi, açık bir yaklaşım ve cihazında kalan tarayıcı kayıtları.</p>
+          </div>
+          <div class="feature-grid">
+            <article class="feature-item"><span class="feature-number">01</span><h3>Kayıtların cihazında kalır</h3><p>Yer imlerin, geçmişin ve tarayıcı tercihlerin yerel profilde saklanır. Bagin bunları kendi sunucusuna göndermez.</p></article>
+            <article class="feature-item"><span class="feature-number">02</span><h3>Bulut hesabı yok</h3><p>Bagin'i kullanmak için hesap açman gerekmez. Tarayıcı kayıtlarını eşitleyen bir Bagin bulut hizmeti bulunmaz.</p></article>
+            <article class="feature-item"><span class="feature-number">03</span><h3>Parolaların korunur</h3><p>Kaydetmeyi seçtiğin parolalar, işletim sisteminin güvenli saklama altyapısı kullanılarak şifrelenir.</p></article>
+            <article class="feature-item"><span class="feature-number">04</span><h3>Tercihler senin</h3><p>Geçmiş ve yeni kayıtları duraklatabilir, tema ve diğer tarayıcı ayarlarını kendine göre düzenleyebilirsin.</p></article>
+          </div>
+          <p class="feature-tools"><strong>Günlük araçlar:</strong> Sekmeler, yer imleri, indirmeler, ekran görüntüleri ve yerel reklam filtresi.</p>
+        </div>
+      </section>
+
+      <section class="privacy-section" id="gizlilik" aria-labelledby="privacy-title">
+        <div class="wrap privacy-grid">
+          <div class="privacy-heading"><p class="eyebrow eyebrow-light">Gizlilik ve veriler</p><h2 id="privacy-title">Yerel kayıtlar.<br />Açık bağlantılar.</h2></div>
+          <div class="privacy-copy">
+            <p class="privacy-lead">Bagin'in hesabı veya bulut eşitlemesi yok. Yer imleri, geçmiş, ayarlar ve tarayıcı profili cihazında saklanır.</p>
+            <p>Web siteleri normal şekilde internet üzerinden açılır. Başlangıçta güncelleme denetimi açıksa Bagin, GitHub Releases hizmetini kontrol eder. Bu bağlantılar yerel tarayıcı kayıtlarının Bagin sunucusuna gönderildiği anlamına gelmez.</p>
+            <a class="inline-link" href="#teknoloji">Verilerin nasıl korunduğunu gör <span aria-hidden="true">↓</span></a>
           </div>
         </div>
       </section>
 
-      <section class="details-section" id="hakkinda">
-        <div class="wrap details-grid">
-          <div class="section-intro">
-            <p class="eyebrow">Hakkında</p>
-            <h2>Masaüstünde Chromium kullanan bir tarayıcı.</h2>
-          </div>
-          <div class="details-copy">
-            <p>Bagin, Electron uygulama çatısı içinde Chromium’u kullanır. Sekmeler, indirmeler, yer imleri, ekran görüntüleri ve parola kasası aynı masaüstü uygulamasında bulunur.</p>
-            <p>Ayarlar ve yer imleri yerel SQLite veritabanında tutulur. Geçmiş normal kullanımda kaydedilir. Ayarlardaki geçici duraklatma seçeneği yeni geçmiş ve parola kaydını önler, açık web oturumlarını kapatmaz. Uygulama tekrar açıldığında duraklatma kapalıdır.</p>
-            <p>Parolalar bu cihazda işletim sisteminin güvenli saklama desteğiyle şifrelenir. Bir site giriş formu gönderildiğinde Bagin kaydetmek için sorar. HTTPS giriş alanına odaklanınca parola önerisi gösterebilir; kayıt yalnızca kullanıcı seçerse doldurulur. Tam origin eşleşmeleri önce sunulur, eşleşme yoksa aynı kayıt edilebilir alan adındaki kayıtlar benzer site olarak ve origin bilgileriyle gösterilir. HTTP ve farklı kayıt edilebilir alan adları için öneri verilmez. Bu özellik ayarlardan kapatılabilir.</p>
-            <p>Ekran görüntüsü aracı etkin sekme, uygulama penceresi, seçili alan veya tam sayfa görüntüsü alabilir. Yerel reklam filtresi bilinen bazı alan adlarını engeller. Kapsamı sınırlıdır ve gerektiğinde kapatılabilir. Web siteleriyle bağlantı kurulur. Bagin başlangıçta GitHub Releases güncellemelerini denetler; bu seçenek Ayarlar'dan kapatılabilir. Güncelleme bulunursa indirme ve kurulum için kullanıcı onayı ister.</p>
+      <section class="chromium-section" aria-labelledby="chromium-title">
+        <div class="wrap chromium-grid">
+          <div><p class="eyebrow">Tanıdık web altyapısı</p><h2 id="chromium-title">Chromium nedir?</h2></div>
+          <div class="chromium-copy">
+            <p>Chromium, birçok tarayıcının temelinde yer alan açık kaynaklı tarayıcı projesidir. Chrome, Microsoft Edge, Samsung Internet, Vivaldi, Brave ve Opera Chromium kodunu temel alır. Arc da Chromium tabanlıdır.</p>
+            <p>Firefox Gecko, Safari ise WebKit altyapısını kullanır. Aynı motoru kullanmak, tarayıcıların aynı ürün veya aynı özelliklere sahip olduğu anlamına gelmez. Bagin, Chromium altyapısının üzerine kendi masaüstü özelliklerini ekler.</p>
+            <a class="inline-link" href="https://www.chromium.org/chromium-projects/" target="_blank" rel="noopener noreferrer">Chromium projesi hakkında <span aria-hidden="true">↗</span></a>
           </div>
         </div>
       </section>
 
-      <section class="downloads wrap" id="indir">
-        <div class="section-heading">
-          <div><p class="eyebrow">Bagin 0.1.52</p><h2>İndir</h2></div>
-          <a class="text-link" href="https://github.com/azizgiorgis/bagini/releases/latest" target="_blank" rel="noopener noreferrer">Sürüm notları</a>
+      <section class="technology-section" id="teknoloji" aria-labelledby="technology-title">
+        <div class="wrap">
+          <div class="section-heading technology-heading">
+            <div><p class="eyebrow">Meraklısına</p><h2 id="technology-title">Teknoloji ve güvenlik</h2></div>
+            <p class="section-intro-copy">Bagin'in kullandığı araçlar ve uyguladığı koruma önlemleri.</p>
+          </div>
+          <div class="technology-grid">
+            <article class="technology-item"><h3>Chromium + Electron</h3><p>Web sayfalarını Chromium görüntüler. Electron, tarayıcı arayüzünü masaüstü uygulamasına bağlar.</p></article>
+            <article class="technology-item"><h3>React + TypeScript</h3><p>Arayüz, React ve TypeScript ile geliştirilir.</p></article>
+            <article class="technology-item"><h3>SQLite</h3><p>Yer imleri, geçmiş ve tercihler cihazdaki yerel veritabanında tutulur.</p></article>
+            <article class="technology-item"><h3>MIT lisansı</h3><p>Kaynak kodu açık olarak yayımlanır ve MIT lisansı altında sunulur. <a href="https://github.com/azizgiorgis/bagini/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Lisansı oku <span aria-hidden="true">↗</span></a></p></article>
+          </div>
+          <div class="security-note">
+            <div><p class="eyebrow">Uygulanan önlemler</p><h3>Güvenlik, birden fazla katmandan oluşur.</h3></div>
+            <ul>
+              <li><strong>Yalıtılmış web içeriği</strong><span>Web sayfalarında Node.js erişimi kapalıdır. Arayüz ile sayfa bağlamı birbirinden ayrılır ve Chromium sandbox'ı etkinleştirilir.</span></li>
+              <li><strong>Web güvenlik kuralları açık</strong><span>Çapraz kaynak kısıtlamaları korunur. Site izinleri kontrol edilir ve hassas istekler kullanıcı tercihleriyle yönetilir.</span></li>
+              <li><strong>Parola saklama</strong><span>Parolalar Electron safeStorage üzerinden, işletim sisteminin sağladığı güvenli saklama altyapısıyla şifrelenir.</span></li>
+            </ul>
+            <p class="security-caveat">Bu önlemler riski azaltmaya yöneliktir. Hiçbir tarayıcı kusursuz güvenlik garantisi veremez.</p>
+          </div>
         </div>
-        <div class="download-list">
-          <article class="download-row">
-            <div><h3>Linux</h3><p>64 bit için AppImage ve Debian paketi</p></div>
-            <div class="download-links">
-              <a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-linux-x64.AppImage">AppImage</a>
-              <a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-linux-x64.deb">.deb paketi</a>
-            </div>
-          </article>
-          <article class="download-row">
-            <div><h3>Windows</h3><p>Windows 10 ve üzeri, 64 bit</p></div>
-            <div class="download-links"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-windows-x64.exe">Windows yükleyicisi</a></div>
-          </article>
-          <article class="download-row">
-            <div><h3>macOS</h3><p>Intel ve Apple Silicon</p></div>
-            <div class="download-links"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-macos-universal.dmg">Disk görüntüsü</a></div>
-          </article>
-        </div>
-        <p class="download-note">Free code signing provided by <a href="https://about.signpath.io/" target="_blank" rel="noopener noreferrer">SignPath.io</a>, a certificate by <a href="https://signpath.org/" target="_blank" rel="noopener noreferrer">SignPath Foundation</a>.</p>
-        <p class="download-note">İndirme bağlantıları GitHub Releases üzerinden açılır. İşletim sisteminiz kurulum sırasında ek onay isteyebilir.</p>
       </section>
 
-      <section class="support-section" id="destek">
+      <section class="downloads-section" id="indir" aria-labelledby="downloads-title">
+        <div class="wrap">
+          <div class="section-heading download-heading">
+            <div><p class="eyebrow">Bagin 0.1.53</p><h2 id="downloads-title">İşletim sistemini seç</h2></div>
+            <a class="inline-link" href="https://github.com/azizgiorgis/bagini/releases/latest" target="_blank" rel="noopener noreferrer">Sürüm notları <span aria-hidden="true">↗</span></a>
+          </div>
+          <div class="download-list">
+            <article class="download-row">
+              <div class="platform-mark" aria-hidden="true">L</div>
+              <div class="download-description"><h3>Linux</h3><p>64 bit · AppImage veya Debian paketi</p></div>
+              <div class="download-actions"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-linux-x64.AppImage">AppImage <span aria-hidden="true">↓</span></a><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-linux-x64.deb">.deb paketi <span aria-hidden="true">↓</span></a></div>
+            </article>
+            <article class="download-row">
+              <div class="platform-mark" aria-hidden="true">W</div>
+              <div class="download-description"><h3>Windows</h3><p>Windows 10 ve üzeri · 64 bit</p></div>
+              <div class="download-actions"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-windows-x64.exe">Yükleyiciyi indir <span aria-hidden="true">↓</span></a></div>
+            </article>
+            <article class="download-row">
+              <div class="platform-mark" aria-hidden="true">M</div>
+              <div class="download-description"><h3>macOS</h3><p>Intel ve Apple Silicon · Universal</p></div>
+              <div class="download-actions"><a href="https://github.com/azizgiorgis/bagini/releases/latest/download/Bagin-macos-universal.dmg">Disk görüntüsünü indir <span aria-hidden="true">↓</span></a></div>
+            </article>
+          </div>
+          <p class="download-footnote">İndirme GitHub Releases üzerinden yapılır. İşletim sistemin kurulum sırasında ek onay isteyebilir.</p>
+        </div>
+      </section>
+
+      <section class="faq-section" id="sss" aria-labelledby="faq-title">
+        <div class="wrap faq-grid">
+          <div class="faq-heading"><p class="eyebrow">Sık sorulanlar</p><h2 id="faq-title">Aklına takılanlar</h2><p>Bagin'i ilk kez görüyorsan buradan başlayabilirsin.</p></div>
+          <div class="faq-list">
+            <details><summary>Bagin nedir?</summary><p>Bagin, Chromium tabanlı açık kaynak bir masaüstü tarayıcısıdır. Windows, Linux ve macOS için hazırlanır.</p></details>
+            <details><summary>Bagin ücretsiz mi?</summary><p>Evet. Bagin ücretsiz indirilebilir ve MIT lisanslı açık kaynak bir projedir.</p></details>
+            <details><summary>Bagin güvenli mi?</summary><p>Bagin, Node.js erişimini kapatma, Chromium sandbox'ı ve güvenli parola saklama gibi önlemler uygular. Hiçbir yazılım için kusursuz güvenlik sözü verilemez.</p></details>
+            <details><summary>Bagin hangi tarayıcı altyapısını kullanıyor?</summary><p>Bagin, web sayfalarını görüntülemek için Chromium altyapısını kullanır.</p></details>
+            <details><summary>Chromium nedir?</summary><p>Chromium, açık kaynaklı bir tarayıcı projesidir. Birçok farklı tarayıcı kendi özelliklerini bu altyapının üzerine kurar.</p></details>
+            <details><summary>Bagin, Google Chrome ile aynı mı?</summary><p>Hayır. İkisi de Chromium altyapısını kullanır ama ayrı ürünlerdir. Bagin'in kendi arayüzü, özellikleri ve yerel veri yaklaşımı vardır.</p></details>
+            <details><summary>Firefox da Chromium tabanlı mı?</summary><p>Hayır. Firefox Gecko motorunu, Safari ise WebKit altyapısını kullanır.</p></details>
+            <details><summary>Yer imlerim ve geçmişim başka cihazlarla eşitlenir mi?</summary><p>Hayır. Bagin'in cihazlar arasında çalışan bir bulut eşitlemesi yoktur.</p></details>
+            <details><summary>Bagin kayıtlarımı kendi sunucusuna gönderiyor mu?</summary><p>Yerel tarayıcı kayıtların Bagin sunucusuna gönderilmez. Web siteleri normal internet bağlantısı kullanır. Güncelleme denetimi açıksa uygulama GitHub Releases hizmetini kontrol eder.</p></details>
+            <details><summary>Kaydettiğim parolalar nasıl korunuyor?</summary><p>Kaydetmeyi seçtiğin parolalar, işletim sisteminin güvenli saklama altyapısından yararlanan Electron safeStorage ile şifrelenir.</p></details>
+            <details><summary>Bagin internet bağlantısı olmadan çalışır mı?</summary><p>Uygulamayı açabilir ve yerel kayıtlarına erişebilirsin. Web sitelerini ziyaret etmek için internet bağlantısı gerekir.</p></details>
+            <details><summary>Bagin hangi işletim sistemlerinde kullanılabilir?</summary><p>Windows 10 ve üzeri, 64 bit Linux ve macOS için paketler sunulur. macOS paketi Intel ve Apple Silicon içindir.</p></details>
+            <details><summary>Bagin'in kaynak kodunu görebilir miyim?</summary><p>Evet. Kaynak kodu GitHub'da açıktır ve proje MIT lisansıyla yayımlanır.</p></details>
+            <details><summary>Bagin otomatik güncelleme yapıyor mu?</summary><p>Başlangıçta güncelleme denetimi açıksa yeni sürümü kontrol eder. İndirme ve kurulum için kullanıcı onayı ister.</p></details>
+            <details><summary>Bagin'de Chrome eklentileri kullanılabilir mi?</summary><p>Hayır. Bagin şu anda Chrome eklentilerini desteklemiyor. Eklentilerin kullanıcı farkında olmadan veri aktarması riskini azaltmak için Bagin'de eklenti yüklenmesine izin vermiyoruz.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="support-section" id="destek" aria-labelledby="support-title">
         <div class="wrap support-content">
-          <div><p class="eyebrow">Destek</p><h2>Bagin’in gelişmesine katkıda bulunun</h2><p>Projeye destek olmak isterseniz bağış Payoneer üzerinden yapılabiliyor. Bağış sayfası yeni sekmede açılır.</p></div>
-          <a class="button button-dark" href="https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&amp;src=pl" target="_blank" rel="noopener noreferrer">Bağış sayfasına git</a>
+          <div><p class="eyebrow eyebrow-light">Projeye destek</p><h2 id="support-title">Bagin'in gelişmesine katkıda bulun.</h2><p>Bağış yapmak istersen Payoneer sayfasını ziyaret edebilirsin.</p></div>
+          <a class="button button-light" href="https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&amp;src=pl" target="_blank" rel="noopener noreferrer">Bağış sayfasını aç <span aria-hidden="true">↗</span></a>
         </div>
       </section>
     </main>
 
-    <footer class="site-footer wrap">
-      <a class="wordmark footer-wordmark" href="#top"><img src="./assets/bagin-logo-black.png" alt="" /><span>Bagin</span></a>
-      <a href="https://www.instagram.com/aziz.giorgi/" target="_blank" rel="noopener noreferrer">Instagram</a>
-      <a href="https://github.com/azizgiorgis/bagini/releases" target="_blank" rel="noopener noreferrer">Sürümler</a>
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <a class="wordmark footer-wordmark" href="#top"><img src="./assets/bagin-logo-black.png" alt="" width="26" height="26" /><span>Bagin</span></a>
+        <p>Açık kaynaklı masaüstü tarayıcısı.</p>
+        <nav aria-label="Alt menü"><a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/azizgiorgis/bagini/releases" target="_blank" rel="noopener noreferrer">Sürümler</a><a href="https://www.instagram.com/aziz.giorgi/" target="_blank" rel="noopener noreferrer">Instagram</a><a href="#destek">Destek ol</a></nav>
+        <a class="license-link" href="https://github.com/azizgiorgis/bagini/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT lisansı</a>
+      </div>
     </footer>
   </body>
 </html>
