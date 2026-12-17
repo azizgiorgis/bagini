@@ -5,7 +5,7 @@ import whiteLogo from './assets/bagin-logo-white.png';
 import { Icon } from './components/Icon';
 import { AddressSuggestionGate } from './lib/address-suggestion-gate';
 
-type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[] };
+type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[] };
 type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
 type DisplaySourcePrompt = { id: string; origin: string; audioRequested: boolean; sources: { index: number; name: string }[] };
 type SecurityWarning = { tabId: string; url: string; error: string; kind?: 'certificate' | 'connection' };
@@ -156,6 +156,7 @@ function App() {
   const [displaySourcePrompt, setDisplaySourcePrompt] = useState<DisplaySourcePrompt | null>(null);
   const [popupListOpen, setPopupListOpen] = useState(false);
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
+  const [refreshAnimationTabId, setRefreshAnimationTabId] = useState<string | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number } | null>(null);
   const closeCapturePreview = useCallback(() => {
     setCapturePreview(null);
@@ -179,6 +180,24 @@ function App() {
   const downloadsButtonRef = useRef<HTMLButtonElement>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
+  const seenRefreshSequence = useRef<{ tabId: string; sequence: number } | null>(null);
+
+  useEffect(() => {
+    if (!activeTab) {
+      seenRefreshSequence.current = null;
+      setRefreshAnimationTabId(null);
+      return;
+    }
+    const previous = seenRefreshSequence.current;
+    if (previous?.tabId === activeTab.id && (activeTab.refreshSequence ?? 0) > previous.sequence) {
+      setRefreshAnimationTabId(activeTab.id);
+    } else if (activeTab.loading) {
+      setRefreshAnimationTabId(activeTab.id);
+    } else if (refreshAnimationTabId !== activeTab.id) {
+      setRefreshAnimationTabId(null);
+    }
+    seenRefreshSequence.current = { tabId: activeTab.id, sequence: activeTab.refreshSequence ?? 0 };
+  }, [activeId, activeTab?.id, activeTab?.loading, activeTab?.refreshSequence]);
 
   useEffect(() => {
     let disposed = false;
@@ -914,7 +933,7 @@ function App() {
           <div className="navigation">
           <button className="icon-button" type="button" title={tr(settings.language, 'back')} aria-label={tr(settings.language, 'back')} disabled={!activeId} onClick={() => navigateAction('go_back')}><Icon name="back" /></button>
           <button className="icon-button" type="button" title={tr(settings.language, 'forward')} aria-label={tr(settings.language, 'forward')} disabled={!activeId} onClick={() => navigateAction('go_forward')}><Icon name="forward" /></button>
-          <button className="icon-button" type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')}><Icon name="reload" /></button>
+          <button className={`icon-button refresh-button${activeTab && (activeTab.loading || refreshAnimationTabId === activeTab.id) ? ' is-loading' : ''}`} type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')} onAnimationIteration={() => { if (!activeTab?.loading) setRefreshAnimationTabId(null); }}><Icon name="reload" /></button>
           </div>
 
         <div className="address-area" data-no-drag ref={addressAreaRef}>

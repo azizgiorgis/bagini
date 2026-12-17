@@ -16,6 +16,7 @@ import { clientIdentityForUrl, metadataForIdentity, requestHeadersForIdentity } 
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
+import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -32,10 +33,11 @@ const trustedUiFiles = new Set([
   ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html']
     .map((file) => path.resolve(here, `../electron/${file}`)),
 ]);
-const TOOLBAR_HEIGHT = 86;
+const TOOLBAR_HEIGHT = 90;
 const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
-let tabs = new Map<string, { info: TabInfo; view: WebContentsView }>();
+type BrowserTab = { info: TabInfo; view: WebContentsView; openerTabId?: string; isLoading: boolean; refreshSequence: number };
+let tabs = new Map<string, BrowserTab>();
 type CertificateWarning = { tabId: string; url: string; error: string; host: string; fingerprint: string; previousUrl: string | null; kind: 'certificate' | 'connection' };
 type CertificateApproval = { fingerprint: string };
 let certificateWarnings = new Map<string, CertificateWarning>();
@@ -124,7 +126,7 @@ let loginE2eFormSubmitted = false;
 let loginE2eFinished = false;
 
 type WindowScopedState = {
-  mainWindow: BrowserWindow | null; tabs: Map<string, { info: TabInfo; view: WebContentsView }>; activeTabId: string | null;
+  mainWindow: BrowserWindow | null; tabs: Map<string, BrowserTab>; activeTabId: string | null;
   auxiliaryBrowsers: Map<number, AuxiliaryBrowser>;
   zoomByOrigin: Map<string, number>;
   historyWindow: BrowserWindow | null; panelWindow: BrowserWindow | null; findBarWindow: BrowserWindow | null; findBarTabId: string | null;
@@ -776,13 +778,15 @@ function tabSnapshot() {
   const warning = activeTabId ? certificateWarnings.get(activeTabId) : null;
   const storedPermissions = database.sitePermissions();
   return {
-    tabs: [...tabs.values()].map(({ info, view }) => ({
-      ...info,
-      zoom: view.webContents.isDestroyed() ? 100 : Math.round(view.webContents.getZoomFactor() * 100),
-      permissionPending: !!normalizePermissionOrigin(info.url) && pendingPermissionPrompts.has(normalizePermissionOrigin(info.url)!),
-      permissionBlocked: storedPermissions.some((item) => item.origin === normalizePermissionOrigin(info.url) && item.setting === 'block'),
-      blockedPopups: blockedPopupTargets.get(info.id)?.length ?? 0,
-      blockedPopupTargets: [...(blockedPopupTargets.get(info.id) ?? [])],
+    tabs: [...tabs.values()].map((tab) => ({
+      ...tab.info,
+      zoom: tab.view.webContents.isDestroyed() ? 100 : Math.round(tab.view.webContents.getZoomFactor() * 100),
+      loading: tab.isLoading,
+      refreshSequence: tab.refreshSequence,
+      permissionPending: !!normalizePermissionOrigin(tab.info.url) && pendingPermissionPrompts.has(normalizePermissionOrigin(tab.info.url)!),
+      permissionBlocked: storedPermissions.some((item) => item.origin === normalizePermissionOrigin(tab.info.url) && item.setting === 'block'),
+      blockedPopups: blockedPopupTargets.get(tab.info.id)?.length ?? 0,
+      blockedPopupTargets: [...(blockedPopupTargets.get(tab.info.id) ?? [])],
     })),
     activeId: activeTabId,
     securityWarning: warning ? {
@@ -1548,7 +1552,7 @@ function openNewBrowserWindow(): BrowserWindow | null {
 function createSourceTab(url: string, sourceTabId?: string) {
   const source = isWebUrl(url);
   if (!source) return;
-  createTab(source.toString(), { viewSource: true, insertAfterTabId: sourceTabId });
+  createTab(source.toString(), { viewSource: true, ...relatedTabOptions(sourceTabId) });
 }
 
 function openSettingsTab() {
@@ -1572,7 +1576,7 @@ function openWebTargetAsTab(target: string, disposition: string, sourceTabId?: s
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) createMainWindow();
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
   const previousActive = activeTabId;
-  const newTab = createTab(destination.toString(), { insertAfterTabId: sourceTabId });
+  const newTab = createTab(destination.toString(), relatedTabOptions(sourceTabId));
   if (disposition === 'background-tab' && previousActive && tabs.has(previousActive)) {
     activateTab(previousActive);
     return;
@@ -1667,7 +1671,7 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
   const items: Electron.MenuItemConstructorOptions[] = [];
   if (linkUrl) {
     items.push(
-      { label: labels.openTab, click: () => { if (tabs.has(tabId)) createTab(linkUrl, { insertAfterTabId: tabId }); } },
+      { label: labels.openTab, click: () => { if (tabs.has(tabId)) createTab(linkUrl, relatedTabOptions(tabId)); } },
       { label: labels.openWindow, click: () => { createAuxiliaryWindow(linkUrl); } },
       { label: labels.copyLink, click: () => clipboard.writeText(linkUrl) },
       { type: 'separator' },
@@ -1675,7 +1679,7 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
   }
   if (imageUrl) {
     items.push(
-      { label: labels.openImageTab, click: () => { if (tabs.has(tabId)) createTab(imageUrl, { insertAfterTabId: tabId }); } },
+      { label: labels.openImageTab, click: () => { if (tabs.has(tabId)) createTab(imageUrl, relatedTabOptions(tabId)); } },
       { label: labels.saveImage, click: () => { void saveImageAs(contents, imageUrl).catch((error) => console.error('Görsel kaydedilemedi:', error)); } },
       { label: labels.copyImage, click: () => clipboard.writeText(imageUrl) },
       { type: 'separator' },
@@ -1745,6 +1749,9 @@ function handleBrowserShortcut(
   } else if (modified && key === 'n') {
     event.preventDefault();
     openNewBrowserWindow();
+  } else if (input.key === 'F5' || (modified && key === 'r')) {
+    event.preventDefault();
+    if (id) reloadTab(id);
   } else if (modified && key === ',') {
     event.preventDefault();
     openSettingsTab();
@@ -1785,7 +1792,7 @@ function handleBrowserShortcut(
   }
 }
 
-function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string } = {}): TabInfo {
+function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string; openerTabId?: string } = {}): TabInfo {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Ana pencere hazır değil.');
   closeAddressSuggestions();
   const isSupportPage = input === 'bagini://support';
@@ -1817,7 +1824,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     url: loadUrl,
     security: isWebUrl(loadUrl)?.protocol === 'http:' ? 'insecure' : isWebUrl(loadUrl)?.protocol === 'https:' ? 'secure' : undefined,
   };
-  tabs.set(id, { info, view });
+  tabs.set(id, { info, view, openerTabId: options.openerTabId, isLoading: false, refreshSequence: 0 });
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
   configureClientHints(contents, loadUrl);
@@ -1833,6 +1840,18 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.setZoomMode('manual');
   const initialZoom = zoomByOrigin.get(zoomKeyForTab({ info }) ?? '') ?? 1;
   contents.setZoomFactor(initialZoom);
+  contents.on('did-start-loading', () => {
+    const tab = tabs.get(id);
+    if (!tab || tab.isLoading) return;
+    tab.isLoading = true;
+    emitTabs();
+  });
+  contents.on('did-stop-loading', () => {
+    const tab = tabs.get(id);
+    if (!tab || !tab.isLoading) return;
+    tab.isLoading = false;
+    emitTabs();
+  });
   {
     contents.on('preload-error', (_event, _preloadPath, error) => {
       writeCrashDiagnostic('Preload', 'preload-error', error instanceof Error ? error.name : 'Error');
@@ -1901,15 +1920,15 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     // The local support page opens the payment provider only after an explicit
     // button click. Keep the payment destination inside a normal Bagin tab.
     if (tabs.get(id)?.info.url === 'bagini://support' && details.url === 'bagini://donate-now') {
-      createTab(DONATE_URL);
+      createTab(DONATE_URL, relatedTabOptions(id));
       return { action: 'deny' };
     }
     if (tabs.get(id)?.info.url === 'bagini://about' && details.url === 'bagini://open-pages') {
-      createTab(PAGES_URL);
+      createTab(PAGES_URL, relatedTabOptions(id));
       return { action: 'deny' };
     }
     if (tabs.get(id)?.info.url === 'bagini://about' && details.url === 'bagini://open-support') {
-      createTab('bagini://support');
+      createTab('bagini://support', relatedTabOptions(id));
       return { action: 'deny' };
     }
     let currentHost = new URL(url).hostname;
@@ -2014,6 +2033,10 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
   contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
     if (code <= -100 && code > -300) writeCrashDiagnostic('Network', isMainFrame ? 'did-fail-load-main-frame' : 'did-fail-load-subresource', code);
+    if (isMainFrame && code !== -3) {
+      const tab = tabs.get(id);
+      if (tab?.isLoading) { tab.isLoading = false; emitTabs(); }
+    }
     if (!isMainFrame || code === -3 || certificateWarnings.has(id)) return;
     // Keep network diagnostics inside Electron and show a local,
     // human-readable warning for failed main-frame loads, including TLS errors.
@@ -2124,6 +2147,7 @@ function updateTabLocation(id: string, value: string) {
 function closeTab(id: string) {
   const item = tabs.get(id);
   if (!item) return null;
+  const nextActiveId = activeTabAfterClose([...tabs.keys()], activeTabId, id, item.openerTabId);
   if (findBarTabId === id) closeFindBar();
   const wasActive = activeTabId === id;
   if (htmlFullscreenTabId === id) {
@@ -2140,11 +2164,18 @@ function closeTab(id: string) {
   if (!item.view.webContents.isDestroyed()) item.view.webContents.close();
   if (wasActive) {
     activeTabId = null;
-    const next = [...tabs.keys()].at(-1) ?? null;
-    if (next) activateTab(next);
+    if (nextActiveId && tabs.has(nextActiveId)) activateTab(nextActiveId);
   }
   emitTabs();
   return activeTabId;
+}
+
+function reloadTab(id: string) {
+  const tab = tabs.get(id);
+  if (!tab || tab.view.webContents.isDestroyed()) return;
+  tab.refreshSequence += 1;
+  emitTabs();
+  tab.view.webContents.reload();
 }
 
 function inspectTlsCertificate(value: string): Promise<Record<string, unknown>> {
@@ -2507,7 +2538,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const pending = blockedPopupTargets.get(tabId) ?? [];
       if (!requested || !pending.includes(requested) || !tabs.has(tabId)) throw new Error('Açılır pencere artık kullanılamıyor.');
       blockedPopupTargets.set(tabId, pending.filter((url) => url !== requested));
-      createTab(requested);
+      createTab(requested, relatedTabOptions(tabId));
       emitTabs();
       return;
     }
@@ -2689,7 +2720,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     }
     case 'go_forward': tabs.get(String(args.id))?.view.webContents.goForward(); return;
-    case 'reload_tab': tabs.get(String(args.id))?.view.webContents.reload(); return;
+    case 'reload_tab': reloadTab(String(args.id)); return;
     case 'get_page_zoom': return getActivePageZoom();
     case 'adjust_page_zoom': {
       const direction = Number(args.direction);
