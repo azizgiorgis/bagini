@@ -121,6 +121,9 @@ const securityE2eMode = process.env.BAGIN_SECURITY_E2E === '1';
 const securityE2eUserDataPath = process.env.BAGIN_SECURITY_TEST_DATA;
 const securityE2eUrl = process.env.BAGIN_SECURITY_TEST_URL;
 const securityE2eCrossOriginUrl = process.env.BAGIN_SECURITY_TEST_CROSS_ORIGIN_URL;
+const uiZoomE2eMode = process.env.BAGIN_UI_ZOOM_E2E === '1';
+const uiZoomE2ePhase = process.env.BAGIN_UI_ZOOM_PHASE;
+const uiZoomE2eUserDataPath = process.env.BAGIN_UI_ZOOM_TEST_DATA;
 let loginE2eSubmitted = false;
 let loginE2eFormSubmitted = false;
 let loginE2eFinished = false;
@@ -211,7 +214,8 @@ function contextForSender(sender: Electron.WebContents): BrowserWindowContext | 
 
 app.setName('Bagin');
 app.userAgentFallback = chromeCompatibleUserAgent;
-const testUserDataPath = loginE2eMode ? loginE2eUserDataPath : securityE2eMode ? securityE2eUserDataPath : undefined;
+const testUserDataPath = loginE2eMode ? loginE2eUserDataPath : securityE2eMode ? securityE2eUserDataPath : uiZoomE2eMode ? uiZoomE2eUserDataPath : undefined;
+if (uiZoomE2eMode && !testUserDataPath) throw new Error('UI zoom E2E requires an isolated userData directory.');
 const requestedDevProfilePath = !app.isPackaged ? process.env.BAGIN_DEV_PROFILE_DIR?.trim() : undefined;
 const appDataRoot = process.platform === 'linux'
   ? path.join(app.getPath('home'), '.local', 'share')
@@ -3082,6 +3086,16 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
     },
   });
   const openedMainWindow = mainWindow;
+  if (!(uiZoomE2eMode && uiZoomE2ePhase === 'seed')) {
+    openedMainWindow.webContents.setZoomMode('manual');
+    openedMainWindow.webContents.setZoomFactor(1);
+    const pinInterfaceZoom = (_event?: Electron.Event, _url?: string, _inPlace?: boolean, isMainFrame?: boolean) => {
+      if (isMainFrame === false || openedMainWindow.webContents.isDestroyed()) return;
+      openedMainWindow.webContents.setZoomFactor(1);
+    };
+    openedMainWindow.webContents.on('did-start-navigation', pinInterfaceZoom);
+    openedMainWindow.webContents.on('did-finish-load', () => pinInterfaceZoom());
+  }
   const context: BrowserWindowContext = { window: openedMainWindow, state: readWindowScopedState() };
   browserWindowContexts.set(openedMainWindow.id, context);
   activeWindowContext = context;
@@ -3186,7 +3200,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
       if (next) activateWindowContext(next);
     }
   });
-  if (loginE2eMode || securityE2eMode) void openedMainWindow.loadFile(path.join(here, '../dist/index.html'));
+  if (loginE2eMode || securityE2eMode || uiZoomE2eMode) void openedMainWindow.loadFile(path.join(here, '../dist/index.html'));
   else if (!app.isPackaged) void openedMainWindow.loadURL('http://127.0.0.1:1420');
   else void openedMainWindow.loadFile(path.join(here, '../dist/index.html'));
   return openedMainWindow;
@@ -3524,6 +3538,52 @@ app.whenReady().then(async () => {
     });
   });
   createMainWindow();
+  if (uiZoomE2eMode) {
+    const ui = mainWindow?.webContents;
+    if (!ui || !['seed', 'verify'].includes(uiZoomE2ePhase ?? '')) {
+      console.info('UI_ZOOM_TEST_RESULT setup=FAIL'); app.exit(1); return;
+    }
+    void (async () => {
+      await waitForSecurityTestLoad(ui);
+      if (uiZoomE2ePhase === 'seed') {
+        ui.setZoomMode('default');
+        ui.setZoomLevel(-0.5);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        console.info(`UI_ZOOM_TEST_RESULT phase=seed factor=${ui.getZoomFactor().toFixed(4)} level=${ui.getZoomLevel()}`);
+        app.exit(Math.abs(ui.getZoomFactor() - Math.pow(1.2, -0.5)) < 0.02 ? 0 : 1);
+        return;
+      }
+      const uiIs100 = Math.abs(ui.getZoomFactor() - 1) < 0.001;
+      const tab = createTab('bagini://newtab');
+      const page = tabs.get(tab.id)?.view.webContents;
+      if (!page) { console.info('UI_ZOOM_TEST_RESULT phase=verify page=FAIL'); app.exit(1); return; }
+      await waitForSecurityTestLoad(page);
+      const sendShortcut = (keyCode: string) => ui.sendInputEvent({ type: 'keyDown', keyCode, modifiers: ['control'] });
+      sendShortcut('+');
+      const plusChangedPage = page.getZoomFactor() > 1;
+      sendShortcut('-');
+      const minusRestoredPage = Math.abs(page.getZoomFactor() - 1) < 0.001;
+      sendShortcut('0');
+      const zeroKeptPage100 = Math.abs(page.getZoomFactor() - 1) < 0.001;
+      await ui.executeJavaScript("window.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,ctrlKey:true,cancelable:true})); true").catch(() => false);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const wheelChangedPage = page.getZoomFactor() > 1;
+      const uiStayed100 = Math.abs(ui.getZoomFactor() - 1) < 0.001;
+      const pageFactorBeforeUiReload = page.getZoomFactor();
+      const uiReloaded = new Promise<void>((resolve) => ui.once('did-finish-load', () => resolve()));
+      ui.reload();
+      await uiReloaded;
+      const uiReloadKeeps100 = Math.abs(ui.getZoomFactor() - 1) < 0.001;
+      const pageZoomSurvivesUiReload = Math.abs(page.getZoomFactor() - pageFactorBeforeUiReload) < 0.001;
+      const passed = uiIs100 && plusChangedPage && minusRestoredPage && zeroKeptPage100 && wheelChangedPage && uiStayed100 && uiReloadKeeps100 && pageZoomSurvivesUiReload;
+      console.info(`UI_ZOOM_TEST_RESULT phase=verify ui100=${uiIs100} ctrlPlus=${plusChangedPage} ctrlMinus=${minusRestoredPage} ctrlZero=${zeroKeptPage100} ctrlWheel=${wheelChangedPage} uiStayed100=${uiStayed100} uiReloadKeeps100=${uiReloadKeeps100} pageZoomSurvivesUiReload=${pageZoomSurvivesUiReload}`);
+      app.exit(passed ? 0 : 1);
+    })().catch((error) => {
+      const reason = error instanceof Error ? error.name : 'Error';
+      console.info(`UI_ZOOM_TEST_RESULT phase=${uiZoomE2ePhase} error=${reason}`); app.exit(1);
+    });
+    return;
+  }
   if (securityE2eMode) { await runSecurityE2e(); return; }
   if (!secretStorage.isAvailable()) await showPasswordStorageWarning();
   if (loginE2eMode) {
