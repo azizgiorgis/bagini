@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_SEARCH_ENGINE } from '../shared/default-settings.js';
 
 export type Settings = {
   searchEngine: string;
@@ -111,15 +112,15 @@ export class LocalDatabase {
     if (!downloadColumns.has('total_bytes')) this.db.exec('ALTER TABLE downloads ADD COLUMN total_bytes INTEGER NOT NULL DEFAULT 0');
     const hadPreviousSettings = Number((this.db.prepare('SELECT COUNT(*) AS count FROM settings').get() as { count: number }).count) > 0;
     const setDefault = this.db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)');
-    setDefault.run('search_engine', 'duckduckgo');
+    setDefault.run('search_engine', DEFAULT_SEARCH_ENGINE);
     // History is the normal mode. The pause-recording mode is transient and
     // intentionally never persisted between launches.
     this.db.prepare("DELETE FROM settings WHERE key='history_enabled'").run();
-    setDefault.run('clear_data_on_close', 'true');
+    setDefault.run('clear_data_on_close', String(DEFAULT_CLEAR_DATA_ON_CLOSE));
     setDefault.run('ad_block_enabled', 'true');
     setDefault.run('language', 'tr');
     setDefault.run('theme', 'system');
-    setDefault.run('check_updates_on_startup', 'false');
+    setDefault.run('check_updates_on_startup', String(DEFAULT_CHECK_UPDATES_ON_STARTUP));
     setDefault.run('restore_last_tabs', 'false');
     setDefault.run('setup_complete', String(hadPreviousSettings));
     const addEngine = this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)');
@@ -138,10 +139,10 @@ export class LocalDatabase {
     const values = new Map(rows.map((row) => [row.key, row.value]));
     const language = values.get('language') === 'en' ? 'en' : 'tr';
     return {
-      searchEngine: values.get('search_engine') ?? 'duckduckgo',
-      clearDataOnClose: values.get('clear_data_on_close') !== 'false',
+      searchEngine: values.get('search_engine') ?? DEFAULT_SEARCH_ENGINE,
+      clearDataOnClose: (values.get('clear_data_on_close') ?? String(DEFAULT_CLEAR_DATA_ON_CLOSE)) === 'true',
       adBlockEnabled: values.get('ad_block_enabled') !== 'false',
-      checkUpdatesOnStartup: values.get('check_updates_on_startup') === 'true',
+      checkUpdatesOnStartup: (values.get('check_updates_on_startup') ?? String(DEFAULT_CHECK_UPDATES_ON_STARTUP)) === 'true',
       restoreLastTabs: values.get('restore_last_tabs') === 'true',
       setupComplete: values.get('setup_complete') === 'true',
       language,
@@ -185,12 +186,12 @@ export class LocalDatabase {
   }
 
   removeSearchEngine(id: string) {
-    if (this.settings().searchEngine === id) this.updateSettings({ searchEngine: 'duckduckgo' });
+    if (this.settings().searchEngine === id) this.updateSettings({ searchEngine: DEFAULT_SEARCH_ENGINE });
     this.db.prepare('DELETE FROM search_engines WHERE id=? AND built_in=0').run(id);
   }
 
   searchUrl(input: string): string {
-    const template = this.searchEngines().find((engine) => engine.id === this.settings().searchEngine)?.template ?? defaultEngines[0].template;
+    const template = this.searchEngines().find((engine) => engine.id === this.settings().searchEngine)?.template ?? defaultEngines.find((engine) => engine.id === DEFAULT_SEARCH_ENGINE)!.template;
     return template.replace('{query}', encodeURIComponent(input));
   }
 
@@ -520,7 +521,7 @@ export class LocalDatabase {
   clearAll() {
     this.db.exec('DELETE FROM bookmarks; DELETE FROM bookmark_folders; DELETE FROM history; DELETE FROM downloads; DELETE FROM login_credentials; DELETE FROM saved_tabs; DELETE FROM launcher_shortcuts; DELETE FROM search_engines WHERE built_in=0; DELETE FROM settings;');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
-    set.run('search_engine', 'duckduckgo'); set.run('clear_data_on_close', 'true'); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('theme', 'system'); set.run('check_updates_on_startup', 'false'); set.run('restore_last_tabs', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
+    set.run('search_engine', DEFAULT_SEARCH_ENGINE); set.run('clear_data_on_close', String(DEFAULT_CLEAR_DATA_ON_CLOSE)); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('theme', 'system'); set.run('check_updates_on_startup', String(DEFAULT_CHECK_UPDATES_ON_STARTUP)); set.run('restore_last_tabs', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
     for (const engine of defaultEngines) this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)').run(engine.id, engine.name, engine.template);
     const addShortcut = this.db.prepare('INSERT INTO launcher_shortcuts(title,url) VALUES (?,?)');
     for (const shortcut of defaultShortcuts) addShortcut.run(shortcut.title, shortcut.url);

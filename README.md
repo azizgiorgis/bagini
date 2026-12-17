@@ -6,7 +6,7 @@ HTTPS giriş alanına odaklanınca parola önerisi gösterilebilir; doldurma yal
 
 Geliştirici: Atilla Yılmaz.
 
-Web sitelerini açmak için internet bağlantısı gerekir. Bagin, yerel tarama verilerini bir Bagin sunucusuna göndermez. Güncelleme denetimi ayarlardan açılabilir.
+Web sitelerini açmak için internet bağlantısı gerekir. Bagin, yerel tarama verilerini bir Bagin sunucusuna göndermez. Bagin başlangıçta GitHub Releases güncellemelerini denetler; bu seçenek Ayarlar'dan kapatılabilir. Güncelleme bulunursa indirme ve kurulum için kullanıcı onayı ister.
 
 ## İndirme
 

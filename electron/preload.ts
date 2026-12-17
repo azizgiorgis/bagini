@@ -4,6 +4,12 @@ const allowedEvents = new Set(['tabs-changed', 'open-link-new-tab', 'new-tab-req
 const invokeMain = (command: string, args?: Record<string, unknown>) =>
   ipcRenderer.invoke('bagini:invoke', { command, args });
 
+window.addEventListener('wheel', (event) => {
+  if (!event.ctrlKey && !event.metaKey) return;
+  event.preventDefault();
+  if (event.deltaY !== 0) ipcRenderer.send('bagini:zoom-wheel', event.deltaY < 0 ? 'in' : 'out');
+}, { passive: false, capture: true });
+
 contextBridge.exposeInMainWorld('bagini', {
   invoke: invokeMain,
   bookmarks: {

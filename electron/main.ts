@@ -212,12 +212,23 @@ function contextForSender(sender: Electron.WebContents): BrowserWindowContext | 
 app.setName('Bagin');
 app.userAgentFallback = chromeCompatibleUserAgent;
 const testUserDataPath = loginE2eMode ? loginE2eUserDataPath : securityE2eMode ? securityE2eUserDataPath : undefined;
+const requestedDevProfilePath = !app.isPackaged ? process.env.BAGIN_DEV_PROFILE_DIR?.trim() : undefined;
+const appDataRoot = process.platform === 'linux'
+  ? path.join(app.getPath('home'), '.local', 'share')
+  : app.getPath('appData');
+const installedAppDataPath = path.join(appDataRoot, 'app.bagini.browser');
 const appDataPath = testUserDataPath
   ? path.resolve(testUserDataPath)
-  : process.platform === 'linux'
-  ? path.join(app.getPath('home'), '.local', 'share', 'app.bagini.browser')
-  : path.join(app.getPath('appData'), 'app.bagini.browser');
+  : app.isPackaged
+    ? installedAppDataPath
+    : requestedDevProfilePath
+      ? path.resolve(requestedDevProfilePath)
+      : path.join(appDataRoot, 'app.bagini.browser-dev');
+if (appDataPath === installedAppDataPath && (!app.isPackaged || !!testUserDataPath)) {
+  throw new Error('Development and tests cannot use the installed Bagin profile.');
+}
 app.setPath('userData', appDataPath);
+app.setPath('sessionData', appDataPath);
 const diagnosticLogPath = path.join(appDataPath, 'crash-diagnostics.log');
 const lastDiagnosticByKind = new Map<string, number>();
 
@@ -1844,9 +1855,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.on('focus', () => {
     if (activeTabId === id) closeAddressSuggestions();
   });
-  // Keep same-origin zoom consistent inside this window, while isolating it
-  // from other browser windows that share the same Electron session.
-  contents.setZoomMode('manual');
+  // Keep zoom isolated per WebContents so setZoomFactor changes the rendered
+  // page, while zoomByOrigin below preserves the browser's same-origin policy.
+  contents.setZoomMode('isolated');
   const initialZoom = zoomByOrigin.get(zoomKeyForTab({ info }) ?? '') ?? 1;
   contents.setZoomFactor(initialZoom);
   contents.on('did-start-loading', () => {
@@ -3353,6 +3364,12 @@ async function runSecurityE2e() {
 }
 
 app.whenReady().then(async () => {
+  if (loginE2eMode) {
+    const profileIsolated = path.resolve(app.getPath('userData')) !== installedAppDataPath &&
+      path.resolve(app.getPath('sessionData')) !== installedAppDataPath;
+    console.info(`LOGIN_TEST_STAGE profile-isolated=${profileIsolated}`);
+    if (!profileIsolated) { app.exit(1); return; }
+  }
   if (process.platform === 'win32') {
     app.setUserTasks([{ program: process.execPath, arguments: '--new-window', iconPath: process.execPath, iconIndex: 0, title: 'Yeni pencere', description: 'Yeni Bagin penceresi aç' }]);
   }
@@ -3396,7 +3413,6 @@ app.whenReady().then(async () => {
     const tab = [...tabs.values()].find((candidate) => candidate.view.webContents === event.sender);
     if (!tab || tab.info.id !== activeTabId || event.sender.isDestroyed()) return;
     try { if (!event.senderFrame || event.senderFrame.parent !== null) return; } catch { return; }
-    if (!isWebUrl(event.sender.getURL())) return;
     changePageZoom(event.sender, direction === 'in' ? 1 : -1);
   });
   ipcMain.on('bagini:login-candidate', (event, candidate: unknown) => { if (loginE2eMode) console.info('LOGIN_TEST_STAGE candidate-received'); void offerPasswordSave(event, candidate).catch(() => {}); });
@@ -3545,21 +3561,17 @@ app.whenReady().then(async () => {
       }
       if (testContents.getURL().includes('/login') && !loginZoomTestChecked) {
         loginZoomTestChecked = true;
-        const before = testContents.getZoomLevel();
-        try {
-          testContents.sendInputEvent({ type: 'mouseWheel', x: 20, y: 20, deltaY: -120, canScroll: true, modifiers: ['control'] });
-        } catch {
-          console.info('LOGIN_TEST_STAGE ctrl-wheel-zoom=send-failed'); app.exit(1); return;
-        }
-        setTimeout(() => {
-          if (testContents.isDestroyed()) return;
-          const after = testContents.getZoomLevel();
-          loginZoomTestPassed = after !== before;
-          console.info(`LOGIN_TEST_STAGE ctrl-wheel-zoom=${loginZoomTestPassed ? 'passed' : 'failed'} levelChanged=${loginZoomTestPassed}`);
+        void verifyZoomBehavior().then(() => {
+          loginZoomTestPassed = true;
+          console.info('LOGIN_TEST_STAGE zoom-render-shortcuts-tabs-reload=passed');
           testContents.setZoomFactor(1);
-          if (!loginZoomTestPassed) { app.exit(1); return; }
+          zoomByOrigin.set(new URL(testContents.getURL()).origin, 1);
           submitLoginFixture();
-        }, 80);
+        }).catch((error) => {
+          const reason = error instanceof Error && /^[A-Za-z][A-Za-z0-9_$]{0,30}$/.test(error.name) ? error.name : 'Error';
+          console.info(`LOGIN_TEST_STAGE zoom-render-shortcuts-tabs-reload=failed reason=${reason}`);
+          app.exit(1);
+        });
         return;
       }
       if (testContents.getURL().includes('/login') && !loginE2eFormSubmitted && !loginPromptWindow) {
@@ -3570,6 +3582,52 @@ app.whenReady().then(async () => {
       if (!loginZoomTestPassed || loginE2eFormSubmitted || loginPromptWindow) return;
       loginE2eFormSubmitted = true;
       setTimeout(() => { if (fixtureContents.isDestroyed()) return; void fixtureContents.executeJavaScript(`(() => { const u=document.querySelector('input[name="username"]'),p=document.querySelector('input[name="password"]'),f=document.querySelector('form'); if(!u||!p||!f||u.getBoundingClientRect().width===0||p.getBoundingClientRect().width===0)return false; u.value=${JSON.stringify(testUsername)};u.dispatchEvent(new Event('input',{bubbles:true}));p.value=${JSON.stringify(testPassword)};p.dispatchEvent(new Event('input',{bubbles:true}));f.requestSubmit();return true; })()`, true).then((submitted) => { if (!submitted) { console.info('LOGIN_TEST_RESULT submit=failed'); app.exit(1); } }).catch(() => { console.info('LOGIN_TEST_RESULT submit=failed'); app.exit(1); }); }, 500);
+    }
+    async function verifyZoomBehavior() {
+      const contents = testContents!;
+      const origin = new URL(contents.getURL()).origin;
+      const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+      const pageWidth = async () => await contents.executeJavaScript('window.innerWidth', true) as number;
+      const expectFactor = (expected: number) => {
+        if (Math.abs(contents.getZoomFactor() - expected) > 0.005) throw new Error('Zoom factor mismatch');
+      };
+      const expectPageZoomed = async (baseline: number) => {
+        const width = await pageWidth();
+        if (width >= baseline) throw new Error('Page viewport did not scale');
+      };
+      const runShortcut = (key: string) => handleBrowserShortcut({ preventDefault() {} }, { type: 'keyDown', key, control: true }, testTab.id);
+      const baselineWidth = await pageWidth();
+      await contents.executeJavaScript("document.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,ctrlKey:true,bubbles:true,cancelable:true}))", true);
+      for (let attempt = 0; attempt < 25 && contents.getZoomFactor() < 1.1; attempt += 1) await wait(20);
+      expectFactor(1.1);
+      await expectPageZoomed(baselineWidth);
+
+      runShortcut('+'); expectFactor(1.25);
+      runShortcut('-'); expectFactor(1.1);
+      runShortcut('0'); expectFactor(1);
+      if (await pageWidth() !== baselineWidth) throw new Error('Ctrl+0 did not reset page scale');
+      await contents.executeJavaScript("document.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,ctrlKey:true,bubbles:true,cancelable:true}))", true);
+      for (let attempt = 0; attempt < 25 && contents.getZoomFactor() < 1.1; attempt += 1) await wait(20);
+      expectFactor(1.1);
+
+      const secondTab = createTab('bagini://newtab');
+      const secondContents = tabs.get(secondTab.id)!.view.webContents;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Second tab load timed out')), 5000);
+        secondContents.once('did-finish-load', () => { clearTimeout(timer); resolve(); });
+      });
+      if (getActivePageZoom() !== 100) throw new Error('Zoom leaked to another tab');
+      activateTab(testTab.id);
+      expectFactor(1.1);
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Reload timed out')), 5000);
+        contents.once('did-finish-load', () => { clearTimeout(timer); resolve(); });
+        contents.reload();
+      });
+      expectFactor(1.1);
+      await expectPageZoomed(baselineWidth);
+      closeTab(secondTab.id);
+      zoomByOrigin.set(origin, 1);
     }
     const guard = setTimeout(() => { if (!loginE2eFinished) { loginE2eFinished = true; clearTimeout(timeout); console.info(`LOGIN_TEST_RESULT submit=not-observed started=${loginE2eSubmitted} finished=${loginE2eFormSubmitted}`); app.exit(1); } }, 8000);
     void guard;

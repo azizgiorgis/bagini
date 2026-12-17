@@ -4,6 +4,7 @@ import blackLogo from './assets/bagin-logo-black.png';
 import whiteLogo from './assets/bagin-logo-white.png';
 import { Icon } from './components/Icon';
 import { AddressSuggestionGate } from './lib/address-suggestion-gate';
+import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_SEARCH_ENGINE } from '../shared/default-settings';
 
 type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[] };
 type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
@@ -38,11 +39,11 @@ function ThemeLogo({ className = '', alt = '' }: { className?: string; alt?: str
 }
 
 const defaults: Settings = {
-  searchEngine: 'duckduckgo',
+  searchEngine: DEFAULT_SEARCH_ENGINE,
   recordingPaused: false,
-  clearDataOnClose: true,
+  clearDataOnClose: DEFAULT_CLEAR_DATA_ON_CLOSE,
   adBlockEnabled: true,
-  checkUpdatesOnStartup: false,
+  checkUpdatesOnStartup: DEFAULT_CHECK_UPDATES_ON_STARTUP,
   restoreLastTabs: false,
   setupComplete: false,
   language: 'tr',
@@ -65,7 +66,7 @@ const translations = {
     bookmarkPageTitle: 'Yer imleri', allBookmarks: 'Tüm yer imleri', newFolder: 'Yeni klasör', uncategorized: 'Sınıflandırılmamış', open: 'Aç', folder: 'Klasör', removeBookmark: 'Yer imini sil', backToPage: 'Sayfaya dön', noSuggestions: 'Eşleşme bulunamadı', fromBookmark: 'Yer imi', fromHistory: 'Geçmiş', sslInfo: 'Bağlantı güvenliği', secureConnection: 'Güvenli bağlantı', certificateSubject: 'Sertifika sahibi', certificateIssuer: 'Veren kuruluş', certificateValid: 'Geçerlilik', certificateFingerprint: 'SHA-256 parmak izi', certificateNames: 'Alan adları', certificateProtocol: 'Bağlantı protokolü', certificateCipher: 'Şifreleme', certificateTrusted: 'Sertifika geçerli ve güvenilir', certificateUntrusted: 'Sertifika doğrulaması başarısız', clipboardCut: 'Kes', clipboardCopy: 'Kopyala', clipboardPaste: 'Yapıştır', selectAll: 'Tümünü seç',
     bookmarkWebsite: 'Ad / Web sitesi', bookmarkAddress: 'Adres', addBookmark: 'Yeni yer imi ekle', exportHtml: 'HTML dışa aktar', addSubfolder: 'Alt klasör ekle', renameFolder: 'Adını değiştir', deleteFolder: 'Klasörü sil', editBookmark: 'Düzenle', moveToFolder: 'Klasöre taşı', bookmarkFolderDeleteHint: 'İçindeki yer imleri ve alt klasörler üst klasöre taşınır.', saveChanges: 'Değişiklikleri kaydet', cancel: 'İptal', folderName: 'Klasör adı', selectFolder: 'Klasör seç', noBookmarksInFolder: 'Bu klasörde yer imi yok.', noSearchResults: 'Eşleşen yer imi bulunamadı.',
     securityWarningTitle: 'Bağlantınız güvenli değil', securityWarningBody: 'Sunucu bağlantıyı kesmiş veya güvenli bağlantı doğrulanamamış olabilir. Bu sayfaya devam ederseniz verileriniz şifrelenmeden gönderilebilir.', securityWarningReason: 'Bağlantı sorunu', certificateWarningTitle: 'Bağlantınız güvenli değil', certificateWarningBody: 'Bu sitenin güvenlik sertifikası doğrulanamadı. Devam ederseniz gönderdiğiniz bilgiler veya oturumunuz başkaları tarafından görülebilir.', retryConnection: 'Yeniden dene', insecureHttpFallback: 'Güvenli olmayan HTTP ile devam et', goBackSafe: 'Geri dön', continueUnsafe: 'Yine de devam et', insecureLabel: 'Güvenli değil', httpRiskBody: 'Bu sayfa HTTPS kullanmıyor. Gönderdiğiniz bilgiler şifrelenmeden iletilebilir ve aynı ağdaki kişilerce görülebilir.', certificateRiskBody: 'Bu site için sertifika doğrulamasını bu sekmede geçtiniz. Bağlantı şifreli olsa da karşı tarafın kimliği doğrulanmış değildir.', closeRiskInfo: 'Kapat',
-    setupTitle: 'Bagin’i kişiselleştirin', setupIntro: 'Tercihleriniz yalnızca bu cihazda saklanır. İstediğiniz zaman ayarlardan değiştirebilirsiniz.', defaultBrowserChoice: 'Bagin’ı varsayılan tarayıcı yap', defaultBrowserHint: 'İşletim sisteminin varsayılan uygulama ekranı açılır; son onayı siz verirsiniz.', checkUpdatesChoice: 'Başlangıçta güncellemeleri denetle', checkUpdatesHint: 'Güncelleme denetimi yalnızca bu seçenek açıksa yapılır.', startUsing: 'Bagin’ı kullanmaya başla',
+    setupTitle: 'Bagin’i kişiselleştirin', setupIntro: 'Tercihleriniz yalnızca bu cihazda saklanır. İstediğiniz zaman ayarlardan değiştirebilirsiniz.', defaultBrowserChoice: 'Bagin’ı varsayılan tarayıcı yap', defaultBrowserHint: 'İşletim sisteminin varsayılan uygulama ekranı açılır; son onayı siz verirsiniz.', checkUpdatesChoice: 'Başlangıçta güncellemeleri denetle', checkUpdatesHint: 'Varsayılan olarak açıktır. Güncelleme indirme veya kurulum için onayınız gerekir.', startUsing: 'Bagin’ı kullanmaya başla',
   },
   en: {
     tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload', copyAddress: 'Copy page address', copiedAddress: 'Address copied to clipboard.', credentialSaved: 'Sign-in saved in the password vault.',
@@ -82,7 +83,7 @@ const translations = {
     bookmarkPageTitle: 'Bookmarks', allBookmarks: 'All bookmarks', newFolder: 'New folder', uncategorized: 'Unfiled', open: 'Open', folder: 'Folder', removeBookmark: 'Remove bookmark', backToPage: 'Return to page', noSuggestions: 'No matches found', fromBookmark: 'Bookmark', fromHistory: 'History', sslInfo: 'Connection security', secureConnection: 'Secure connection', certificateSubject: 'Certificate subject', certificateIssuer: 'Issued by', certificateValid: 'Validity', certificateFingerprint: 'SHA-256 fingerprint', certificateNames: 'Names', certificateProtocol: 'Connection protocol', certificateCipher: 'Encryption', certificateTrusted: 'Certificate is valid and trusted', certificateUntrusted: 'Certificate validation failed', clipboardCut: 'Cut', clipboardCopy: 'Copy', clipboardPaste: 'Paste', selectAll: 'Select all',
     bookmarkWebsite: 'Name / Website', bookmarkAddress: 'Address', addBookmark: 'Add bookmark', exportHtml: 'Export HTML', addSubfolder: 'Add subfolder', renameFolder: 'Rename', deleteFolder: 'Delete folder', editBookmark: 'Edit', moveToFolder: 'Move to folder', bookmarkFolderDeleteHint: 'Bookmarks and subfolders inside it will move to its parent folder.', saveChanges: 'Save changes', cancel: 'Cancel', folderName: 'Folder name', selectFolder: 'Choose folder', noBookmarksInFolder: 'No bookmarks in this folder.', noSearchResults: 'No matching bookmarks.',
     securityWarningTitle: 'Your connection is not secure', securityWarningBody: 'The server may have closed the connection or the secure connection could not be verified. Continuing may send your data without encryption.', securityWarningReason: 'Connection problem', certificateWarningTitle: 'Your connection is not secure', certificateWarningBody: 'This site’s security certificate could not be verified. If you continue, information you send or your session may be visible to others.', retryConnection: 'Try again', insecureHttpFallback: 'Continue over HTTP (not secure)', goBackSafe: 'Go back', continueUnsafe: 'Continue anyway', insecureLabel: 'Not secure', httpRiskBody: 'This page does not use HTTPS. Information you send may be transmitted without encryption and could be seen by people on the same network.', certificateRiskBody: 'You bypassed certificate verification for this site in this tab. The connection may be encrypted, but the site identity is not verified.', closeRiskInfo: 'Close',
-    setupTitle: 'Set up Bagin', setupIntro: 'Your choices stay on this device. You can change them later in Settings.', defaultBrowserChoice: 'Make Bagin the default browser', defaultBrowserHint: 'Your operating system settings will open so you can confirm the default app.', checkUpdatesChoice: 'Check for updates on startup', checkUpdatesHint: 'Updates are checked only when this option is enabled.', startUsing: 'Start using Bagin',
+    setupTitle: 'Set up Bagin', setupIntro: 'Your choices stay on this device. You can change them later in Settings.', defaultBrowserChoice: 'Make Bagin the default browser', defaultBrowserHint: 'Your operating system settings will open so you can confirm the default app.', checkUpdatesChoice: 'Check for updates on startup', checkUpdatesHint: 'Enabled by default. Bagin asks before downloading or installing an update.', startUsing: 'Start using Bagin',
   },
 } as const;
 
@@ -123,11 +124,11 @@ function App() {
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [setupLanguage, setSetupLanguage] = useState<Settings['language']>('tr');
   const [setupTheme, setSetupTheme] = useState<Settings['theme']>('system');
-  const [setupClearData, setSetupClearData] = useState(true);
+  const [setupClearData, setSetupClearData] = useState(DEFAULT_CLEAR_DATA_ON_CLOSE);
   const [setupAdBlock, setSetupAdBlock] = useState(true);
-  const [setupUpdates, setSetupUpdates] = useState(false);
+  const [setupUpdates, setSetupUpdates] = useState(DEFAULT_CHECK_UPDATES_ON_STARTUP);
   const [setupDefaultBrowser, setSetupDefaultBrowser] = useState(false);
-  const [setupSearchEngine, setSetupSearchEngine] = useState('duckduckgo');
+  const [setupSearchEngine, setSetupSearchEngine] = useState(DEFAULT_SEARCH_ENGINE);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [bookmarkFolders, setBookmarkFolders] = useState<BookmarkFolder[]>([]);
   const [bookmarkPage, setBookmarkPage] = useState(false);
