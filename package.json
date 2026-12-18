@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.58",
+  "version": "0.1.59",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -21,6 +21,7 @@
     "test:site-permissions": "node --experimental-strip-types --test tests/site-permissions.test.ts",
     "test:settings-defaults": "node --experimental-strip-types --test tests/default-settings.test.ts",
     "test:downloads": "node --experimental-strip-types --test tests/downloads.test.ts",
+    "test:download-notification": "node --experimental-strip-types --test tests/download-notification.test.ts",
     "test:download-performance": "node --experimental-strip-types tests/download-performance.mjs",
     "test:address-suggestions": "node --experimental-strip-types -e \"import('./tests/address-suggestion-gate.test.mjs')\"",
     "test:navigation-error": "node --experimental-strip-types --test tests/navigation-error.test.ts",

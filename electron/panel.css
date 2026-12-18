@@ -84,6 +84,15 @@ body { min-width: 300px; margin: 0; overflow: hidden; background: var(--surface-
 .downloads-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
 .downloads-toolbar .search { flex: 1; margin: 0; }
 .downloads-list { display: flex; flex-direction: column; gap: 18px; }
+.downloads-notification-panel .head { padding: 10px 12px; }
+.downloads-notification-panel .body { padding: 10px; }
+.downloads-notification-panel .downloads-toolbar { gap: 7px; margin-bottom: 10px; }
+.downloads-notification-panel .downloads-toolbar .search { width: auto; min-width: 0; height: 34px; flex: 1 1 auto; margin: 0; padding: 0 9px; }
+.downloads-notification-panel .downloads-toolbar .button { min-height: 34px; flex: 0 0 auto; padding: 6px 8px; }
+.downloads-notification-panel .downloads-list { gap: 10px; }
+.downloads-notification-panel .download-item { padding: 8px 10px; }
+.downloads-notification-panel .download-show-more { align-self: flex-start; }
+.downloads-notification-panel > .foot { display: flex; justify-content: flex-end; }
 .download-date-group h2 { margin: 0 0 6px; color: var(--text-secondary); font-size: var(--fs-md); font-weight: 600; }
 .download-group-rows { overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface); }
 .download-item { display: flex; flex-direction: column; gap: 7px; padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); }

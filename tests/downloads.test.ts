@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { LocalDatabase } from '../electron/database.ts';
 import { DownloadProgressThrottle } from '../electron/download-progress.ts';
-import { downloadEntryForUi, requireDownloadEntry } from '../electron/download-operations.ts';
+import { assertDownloadCanBeRemoved, downloadEntryForUi, requireDownloadEntry } from '../electron/download-operations.ts';
+import { downloadActionsForStatus } from '../electron/download-notification.ts';
 
 test('download records persist lifecycle states and clear only finished entries', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bagin-downloads-'));
@@ -55,17 +56,47 @@ test('file operations require a valid saved download ID and UI entries omit path
   }
 });
 
-test('progress persistence and publication are throttled with immediate status changes', () => {
+test('removing a download record leaves its file on disk', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bagin-download-remove-'));
+  const db = new LocalDatabase(directory);
+  const filePath = path.join(directory, 'kept.bin');
+  try {
+    writeFileSync(filePath, 'keep');
+    const id = db.insertDownload('https://example.test/kept.bin', filePath, 'kept.bin');
+    db.deleteDownload(id);
+    assert.equal(db.download(id), null);
+    assert.equal(existsSync(filePath), true);
+  } finally {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('progress publication is limited to four per second while status changes publish immediately', () => {
   const throttle = new DownloadProgressThrottle();
   throttle.start(0);
   let published = 0;
-  let persisted = 0;
   for (let now = 1; now <= 10_000; now += 10) {
     const decision = throttle.update(now, false);
     if (decision.publish) published++;
-    if (decision.persist) persisted++;
   }
-  assert.ok(published <= 20, `published=${published}`);
-  assert.ok(persisted <= 2, `persisted=${persisted}`);
-  assert.deepEqual(throttle.update(10_001, true), { publish: true, persist: true });
+  assert.ok(published <= 40, `published=${published}`);
+  assert.deepEqual(throttle.update(10_001, true), { publish: true });
+});
+
+test('download status controls which row actions are available', () => {
+  assert.deepEqual(downloadActionsForStatus('downloading'), ['pause', 'cancel']);
+  assert.deepEqual(downloadActionsForStatus('paused'), ['resume', 'cancel']);
+  for (const status of ['completed', 'cancelled', 'interrupted']) {
+    const actions = downloadActionsForStatus(status);
+    for (const action of ['open', 'reveal', 'remove']) assert.ok(actions.includes(action as 'open' | 'reveal' | 'remove'));
+  }
+  assert.ok(downloadActionsForStatus('completed').includes('trash'));
+});
+
+test('active downloads cannot be removed even if their saved status is stale', () => {
+  assert.throws(() => assertDownloadCanBeRemoved({ status: 'downloading' }, false), /İndirme sürerken kaldırılamaz/);
+  assert.throws(() => assertDownloadCanBeRemoved({ status: 'paused' }, false), /İndirme sürerken kaldırılamaz/);
+  assert.throws(() => assertDownloadCanBeRemoved({ status: 'completed' }, true), /İndirme sürerken kaldırılamaz/);
+  assert.doesNotThrow(() => assertDownloadCanBeRemoved({ status: 'cancelled' }, false));
 });

@@ -118,6 +118,11 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .address-context button { padding: 7px 9px; border: 0; border-radius: 5px; background: transparent; color: #e5e7ec; font-size: var(--fs-xs); text-align: left; cursor: pointer; }
 .address-context button:hover { background: #343842; }
 .right-actions { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; }
+.downloads-toolbar-button { position: relative; }
+.download-live-dot { position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border: 1px solid #17191f; border-radius: 50%; background: #35d39a; box-shadow: 0 0 0 2px #35d39a33; }
+.downloads-toolbar-button:has(.download-live-dot) svg { animation: download-pulse 1.25s ease-in-out infinite; }
+.downloads-toolbar-button.downloads-flash { color: #6de2ae; }
+@keyframes download-pulse { 50% { opacity: .48; } }
 .button-selected { background: #2a2d35; color: #d8e6d1; }
 .window-divider { width: 1px; height: 18px; margin: 0 4px; background: #343740; }
 .window-button { width: 28px; flex-basis: 28px; border-radius: 5px; color: #aeb1b8; }

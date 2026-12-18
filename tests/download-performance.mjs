@@ -19,6 +19,7 @@ for (let i = 0; i < 30; i++) db.insertDownload(`https://localhost/${i}.bin`, pat
 async function measure(mode) {
   const delay = monitorEventLoopDelay({ resolution: 10 });
   const throttle = new DownloadProgressThrottle();
+  let legacyPersistedAt = 0, legacyPublishedAt = 0;
   throttle.start(0);
   delay.enable();
   const startedAt = performance.now();
@@ -31,15 +32,17 @@ async function measure(mode) {
         const received = (event + 1) * chunkSize;
         const syntheticNow = (event + 1) * 5;
         if (mode === 'before') {
-          if (syntheticNow % 250 < 5) {
-            db.updateDownloadProgress(activeId, received, size); progressWrites++;
+          const persist = syntheticNow - legacyPersistedAt >= 5000;
+          const publish = syntheticNow - legacyPublishedAt >= 500;
+          if (persist) { legacyPersistedAt = syntheticNow; db.updateDownloadProgress(activeId, received, size); progressWrites++; }
+          if (publish) {
+            legacyPublishedAt = syntheticNow;
             const entries = db.downloads(); listQueries++;
             for (let window = 0; window < 3; window++) { JSON.stringify(entries.map(({ id, fileName, status }) => ({ id, fileName, status, received }))); fullListBroadcasts++; }
           }
         } else {
           const decision = throttle.update(syntheticNow, false);
-          if (decision.persist) { db.updateDownloadProgress(activeId, received, size); progressWrites++; }
-          if (decision.publish) { db.download(activeId); rowPublications++; }
+          if (decision.publish) rowPublications++;
         }
         event++;
         if (event < size / chunkSize) setImmediate(next);

@@ -28,7 +28,7 @@ type BookmarkEditor = { id: number | null; title: string; url: string; folderId:
 type BookmarkFolderEditor = { mode: 'create'; parentId: number | null; value: string } | { mode: 'rename'; folderId: number; value: string };
 type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
 type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
-type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
+type DownloadEntry = { id: number; url: string; path?: string; fileName: string; status: string; startedAt: string; finishedAt: string | null; receivedBytes: number; totalBytes: number; speedBytesPerSecond?: number };
 type TabSnapshot = { tabs: Tab[]; activeId: string | null };
 type Popover = 'bookmarks' | null;
 
@@ -152,7 +152,8 @@ function App() {
   const [bookmarkSearch, setBookmarkSearch] = useState('');
   const [popover, setPopover] = useState<Popover>(null);
   const [capturePreview, setCapturePreview] = useState<string | null>(null);
-  const [downloadsExpanded, setDownloadsExpanded] = useState(false);
+  const [downloadsPopoverOpen, setDownloadsPopoverOpen] = useState(false);
+  const [downloadFlash, setDownloadFlash] = useState(false);
   const [notice, setNotice] = useState('');
   const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
   const [sitePermissionPrompt, setSitePermissionPrompt] = useState<SitePermissionPrompt | null>(null);
@@ -181,9 +182,14 @@ function App() {
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const screenshotButtonRef = useRef<HTMLButtonElement>(null);
   const downloadsButtonRef = useRef<HTMLButtonElement>(null);
+  const downloadFlashTimer = useRef<number | null>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
   const seenRefreshSequence = useRef<{ tabId: string; sequence: number } | null>(null);
+
+  useEffect(() => () => {
+    if (downloadFlashTimer.current !== null) window.clearTimeout(downloadFlashTimer.current);
+  }, []);
 
   useEffect(() => {
     if (!activeTab) {
@@ -266,8 +272,11 @@ function App() {
     let unlisten: UnlistenFn | undefined;
     let unlistenNewTab: UnlistenFn | undefined;
     let unlistenDownloads: UnlistenFn | undefined;
+    let unlistenDownloadChanged: UnlistenFn | undefined;
     let unlistenOpenHistory: UnlistenFn | undefined;
     let unlistenAddressFocus: UnlistenFn | undefined;
+    let unlistenPanelOpened: UnlistenFn | undefined;
+    let unlistenPanelClosed: UnlistenFn | undefined;
     void Promise.all([
       invoke<Settings>('get_settings'),
       invoke<SearchEngine[]>('list_search_engines'),
@@ -279,6 +288,21 @@ function App() {
           .catch((error) => setNotice(String(error)));
       }),
       listen<DownloadEntry[]>('downloads-changed', (event) => setDownloads(event.payload)),
+      listen<DownloadEntry & { started?: boolean }>('download-changed', (event) => {
+        setDownloads((current) => {
+          const next = [event.payload, ...current.filter((item) => item.id !== event.payload.id)];
+          return next;
+        });
+        if (['completed', 'failed', 'cancelled', 'interrupted'].includes(event.payload.status)) {
+          setDownloadFlash(true);
+          if (downloadFlashTimer.current !== null) window.clearTimeout(downloadFlashTimer.current);
+          downloadFlashTimer.current = window.setTimeout(() => setDownloadFlash(false), 1500);
+        }
+      }),
+      listen<{ mode: string }>('panel-opened', (event) => {
+        if (event.payload.mode === 'downloads') setDownloadsPopoverOpen(true);
+      }),
+      listen<null>('panel-closed', () => setDownloadsPopoverOpen(false)),
       listen<null>('open-history', () => { void invoke('open_history'); }),
       listen<{ select: boolean }>('focus-address-bar', (event) => {
         requestAnimationFrame(() => {
@@ -286,20 +310,26 @@ function App() {
           if (event.payload.select) inputRef.current?.select();
         });
       }),
-    ]).then(async ([loadedSettings, loadedEngines, loadedDownloads, stop, stopNewTab, stopDownloads, stopOpenHistory, stopAddressFocus]) => {
+    ]).then(async ([loadedSettings, loadedEngines, loadedDownloads, stop, stopNewTab, stopDownloads, stopDownloadChanged, stopOpenHistory, stopAddressFocus, stopPanelOpened, stopPanelClosed]) => {
       if (disposed) {
         stop();
         stopNewTab();
         stopDownloads();
+        stopDownloadChanged();
         stopOpenHistory();
         stopAddressFocus();
+        stopPanelOpened();
+        stopPanelClosed();
         return;
       }
       unlisten = stop;
       unlistenNewTab = stopNewTab;
       unlistenDownloads = stopDownloads;
+      unlistenDownloadChanged = stopDownloadChanged;
       unlistenOpenHistory = stopOpenHistory;
       unlistenAddressFocus = stopAddressFocus;
+      unlistenPanelOpened = stopPanelOpened;
+      unlistenPanelClosed = stopPanelClosed;
       // Read one atomic tab/active-warning snapshot only after subscriptions
       // are ready, so a failure during startup cannot be missed between the
       // initial list request and event listener installation.
@@ -319,8 +349,11 @@ function App() {
       unlisten?.();
       unlistenNewTab?.();
       unlistenDownloads?.();
+      unlistenDownloadChanged?.();
       unlistenOpenHistory?.();
       unlistenAddressFocus?.();
+      unlistenPanelOpened?.();
+      unlistenPanelClosed?.();
     };
   }, [applySnapshot, refreshTabs]);
 
@@ -619,7 +652,18 @@ function App() {
 
   const openDownloadsPanel = () => {
     setPopover(null);
-    void invoke('open_downloads_tab').catch((error) => setNotice(String(error)));
+    if (downloadsPopoverOpen) {
+      setDownloadsPopoverOpen(false);
+      void invoke('close_panel').catch((error) => setNotice(String(error)));
+      return;
+    }
+    setDownloadsPopoverOpen(true);
+    const rect = downloadsButtonRef.current?.getBoundingClientRect();
+    void invoke('open_panel', {
+      mode: 'downloads',
+      notification: true,
+      anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 90, width: 32 },
+    }).catch((error) => { setDownloadsPopoverOpen(false); setNotice(String(error)); });
   };
 
   const openSettingsPanel = () => {
@@ -1027,7 +1071,7 @@ function App() {
         <div className="right-actions">
           <button ref={screenshotButtonRef} className="icon-button" type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-haspopup="dialog" onClick={openScreenshotPanel}><Icon name="camera" /></button>
           <button className={`icon-button ${settings.adBlockEnabled ? 'button-selected' : ''}`} type="button" title={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-label={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-pressed={settings.adBlockEnabled} onClick={() => updateSetting('adBlockEnabled', !settings.adBlockEnabled)}><Icon name="shield" /></button>
-          <button ref={downloadsButtonRef} className="icon-button" type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} onClick={openDownloadsPanel}><Icon name="download" /></button>
+          <button ref={downloadsButtonRef} className={`icon-button downloads-toolbar-button${downloadFlash ? ' downloads-flash' : ''}`} type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} aria-expanded={downloadsPopoverOpen} onClick={() => openDownloadsPanel()}><Icon name="download" />{downloads.some((item) => item.status === 'downloading' || item.status === 'paused') && <span className="download-live-dot" aria-hidden="true" />}</button>
           <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
             <Icon name="bookmark" />
           </button>

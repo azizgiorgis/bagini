@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
 import { DownloadProgressThrottle } from './download-progress.js';
-import { downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
+import { assertDownloadCanBeRemoved, downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
 import { acceptLanguageHeaderForLocale } from './user-agent-metadata.js';
 import { clientIdentityForUrl, metadataForIdentity, requestHeadersForUrl, transitionClientIdentity } from './google-user-agent.js';
 import { ElectronSecretStorage } from './safe-storage.js';
@@ -194,6 +194,55 @@ type WindowScopedState = {
 type BrowserWindowContext = { window: BrowserWindow; state: WindowScopedState };
 const browserWindowContexts = new Map<number, BrowserWindowContext>();
 let activeWindowContext: BrowserWindowContext | null = null;
+type DownloadPanelUpdate = { entry: DownloadEntry; speedBytesPerSecond: number; started: boolean };
+const pendingDownloadPanelUpdates = new Map<BrowserWindowContext, Map<number, DownloadPanelUpdate>>();
+const downloadPanelUpdateTimers = new Map<BrowserWindowContext, NodeJS.Timeout>();
+
+function notificationPanelFor(context: BrowserWindowContext): BrowserWindow | null {
+  const panel = context.state.panelWindow;
+  return panel && !panel.isDestroyed() && !panel.webContents.isDestroyed()
+    && panel.webContents.getURL().includes('mode=downloads&notification=true') ? panel : null;
+}
+
+function clearDownloadPanelUpdates(context: BrowserWindowContext) {
+  const timer = downloadPanelUpdateTimers.get(context);
+  if (timer) clearTimeout(timer);
+  downloadPanelUpdateTimers.delete(context);
+  pendingDownloadPanelUpdates.delete(context);
+}
+
+function sendDownloadPanelUpdate(context: BrowserWindowContext, update: DownloadPanelUpdate) {
+  const panel = notificationPanelFor(context);
+  if (panel) panel.webContents.send('bagini:event:download-changed', { ...downloadEntryForUi(update.entry), speedBytesPerSecond: update.speedBytesPerSecond, started: update.started });
+}
+
+function scheduleDownloadPanelUpdate(context: BrowserWindowContext, delay: number) {
+  if (downloadPanelUpdateTimers.has(context)) return;
+  const timer = setTimeout(() => {
+    downloadPanelUpdateTimers.delete(context);
+    const pending = pendingDownloadPanelUpdates.get(context);
+    if (!pending?.size) { pendingDownloadPanelUpdates.delete(context); return; }
+    if (!notificationPanelFor(context)) { clearDownloadPanelUpdates(context); return; }
+    const first = pending.entries().next().value as [number, DownloadPanelUpdate] | undefined;
+    if (first) { pending.delete(first[0]); sendDownloadPanelUpdate(context, first[1]); }
+    if (pending.size) scheduleDownloadPanelUpdate(context, 250);
+    else pendingDownloadPanelUpdates.delete(context);
+  }, delay);
+  downloadPanelUpdateTimers.set(context, timer);
+}
+
+function publishDownloadPanelUpdate(context: BrowserWindowContext, update: DownloadPanelUpdate, immediate: boolean) {
+  if (!notificationPanelFor(context)) return;
+  if (immediate) {
+    pendingDownloadPanelUpdates.get(context)?.delete(update.entry.id);
+    sendDownloadPanelUpdate(context, update);
+    return;
+  }
+  let pending = pendingDownloadPanelUpdates.get(context);
+  if (!pending) { pending = new Map(); pendingDownloadPanelUpdates.set(context, pending); }
+  pending.set(update.entry.id, update);
+  scheduleDownloadPanelUpdate(context, 0);
+}
 
 function readWindowScopedState(): WindowScopedState {
   return {
@@ -608,14 +657,17 @@ function emit(channel: string, payload: unknown) {
   }
 }
 
-function emitDownloadChanged(entry: DownloadEntry) {
+function emitDownloadChanged(entry: DownloadEntry, speedBytesPerSecond = 0, started = false, updateToolbarState = true) {
   saveActiveWindowContext();
   for (const context of browserWindowContexts.values()) {
     const state = context.state;
-    for (const tab of state.tabs.values()) {
-      if (tab.info.url === 'bagini://downloads' && !tab.view.webContents.isDestroyed()) {
-        tab.view.webContents.send('bagini:event:download-changed', downloadEntryForUi(entry));
-      }
+    if (updateToolbarState && state.mainWindow && !state.mainWindow.isDestroyed() && !state.mainWindow.webContents.isDestroyed()) {
+      state.mainWindow.webContents.send('bagini:event:download-changed', { ...downloadEntryForUi(entry), speedBytesPerSecond, started });
+    }
+    publishDownloadPanelUpdate(context, { entry, speedBytesPerSecond, started }, updateToolbarState);
+    const visibleDownloadsTab = state.activeTabId ? state.tabs.get(state.activeTabId) : undefined;
+    if (visibleDownloadsTab?.info.url === 'bagini://downloads' && !visibleDownloadsTab.view.webContents.isDestroyed()) {
+      visibleDownloadsTab.view.webContents.send('bagini:event:download-changed', downloadEntryForUi(entry));
     }
   }
 }
@@ -1388,18 +1440,18 @@ function reorderTab(fromId: string, toId: string) {
   emitTabs();
 }
 
-function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots', anchor: { left: number; bottom: number; width: number }) {
+function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads', anchor: { left: number; bottom: number; width: number }, notification = false) {
   if (!mainWindow) return;
   if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
     const existingMode = panelWindow.webContents.getURL().split('mode=')[1]?.split('&')[0];
     if (existingMode === mode) { panelWindow.close(); return; }
     const old = panelWindow;
-    old.once('closed', () => openPanel(mode, anchor));
+    old.once('closed', () => openPanel(mode, anchor, notification));
     old.close();
     return;
   }
-  const panelWidth = mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : 390;
-  const panelHeight = mode === 'bookmarks' ? 590 : mode === 'passwords' || mode === 'site-settings' || mode === 'site-info' ? 620 : mode === 'screenshots' ? 260 : 610;
+  const panelWidth = mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : mode === 'downloads' ? 380 : 390;
+  const panelHeight = mode === 'bookmarks' ? 590 : mode === 'passwords' || mode === 'site-settings' || mode === 'site-info' ? 620 : mode === 'screenshots' ? 260 : mode === 'downloads' ? 420 : 610;
   const mainBounds = mainWindow.getBounds();
   const display = screen.getDisplayMatching(mainBounds);
   const x = Math.max(display.workArea.x, Math.min(mainBounds.x + anchor.left + anchor.width - panelWidth,
@@ -1417,6 +1469,9 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
   opened.on('closed', () => {
     if (blurTimer) clearTimeout(blurTimer);
     blurTimer = null;
+    for (const context of browserWindowContexts.values()) {
+      if (context.state.panelWindow === opened) clearDownloadPanelUpdates(context);
+    }
     if (panelWindow === opened) panelWindow = null;
     emit('panel-closed', null);
   });
@@ -1428,8 +1483,12 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
     }, 180);
   });
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
-    .then(() => { if (!opened.isDestroyed() && !opened.webContents.isDestroyed()) opened.show(); })
+  void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, notification: notification ? 'true' : 'false', language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
+    .then(() => {
+      if (opened.isDestroyed() || opened.webContents.isDestroyed()) return;
+      opened.show();
+      emit('panel-opened', { mode });
+    })
     .catch(() => { if (!opened.isDestroyed()) opened.close(); });
 }
 
@@ -2765,7 +2824,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'close_tab': return closeTab(String(args.id));
     case 'reorder_tab': reorderTab(String(args.fromId), String(args.toId)); return;
     case 'open_panel': {
-      if (!['bookmarks', 'settings', 'site-settings', 'site-info', 'passwords', 'screenshots'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
+      if (!['bookmarks', 'settings', 'site-settings', 'site-info', 'passwords', 'screenshots', 'downloads'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
       const anchor = args.anchor;
       if (anchor && ['left', 'bottom', 'width'].some((key) => !Number.isFinite(Number(anchor[key])) || Math.abs(Number(anchor[key])) > 10000)) throw new Error('Panel konumu geçersiz.');
       if (event.sender === panelWindow?.webContents && panelWindow) {
@@ -2773,7 +2832,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         const old = panelWindow;
         old.once('closed', () => openPanel(args.mode, { left: bounds.x - (mainWindow?.getBounds().x ?? 0), bottom: bounds.y - (mainWindow?.getBounds().y ?? 0) - 4, width: bounds.width }));
         old.close();
-      } else openPanel(args.mode, anchor ?? { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 });
+      } else openPanel(args.mode, anchor ?? { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 }, args.notification === true);
       return;
     }
     case 'select_import_file': {
@@ -3147,7 +3206,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'delete_bookmark_folder': database.removeBookmarkFolderByName(String(args.name)); return database.bookmarkFolders();
     case 'open_download': {
       const item = requireDownloadEntry(database, args.id);
-      if (item.status !== 'completed') throw new Error('Yalnızca tamamlanan dosyalar açılabilir.');
+      if (!['completed', 'cancelled', 'interrupted'].includes(item.status)) throw new Error('Bu indirme durumundaki dosya açılamaz.');
       if (/\.(?:exe|msi|bat|cmd|com|scr|ps1|sh|app|deb|rpm|desktop)$/i.test(item.fileName)) {
         const options: Electron.MessageBoxOptions = { type: 'warning', buttons: [browserLanguage() === 'tr' ? 'Yine de aç' : 'Open anyway', browserLanguage() === 'tr' ? 'İptal' : 'Cancel'], defaultId: 1, cancelId: 1, message: browserLanguage() === 'tr' ? 'Bu dosya çalıştırılabilir olabilir. Açmak istiyor musunuz?' : 'This file may be executable. Do you want to open it?' };
         const answer = mainWindow && !mainWindow.isDestroyed() ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options);
@@ -3182,8 +3241,16 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return true;
     }
     case 'remove_download': {
-      requireDownloadEntry(database, args.id);
-      database.deleteDownload(Number(args.id));
+      const item = requireDownloadEntry(database, args.id);
+      assertDownloadCanBeRemoved(item, activeDownloadItems.has(item.id));
+      database.deleteDownload(item.id);
+      for (const context of browserWindowContexts.values()) {
+        const panel = context.state.panelWindow;
+        if (panel && !panel.isDestroyed() && !panel.webContents.isDestroyed()
+          && panel.webContents.getURL().includes('mode=downloads&notification=true')) {
+          panel.webContents.send('bagini:event:download-removed', { id: item.id });
+        }
+      }
       emit('downloads-changed', database.downloads().map(downloadEntryForUi));
       return true;
     }
@@ -3797,23 +3864,29 @@ app.whenReady().then(async () => {
     const throttle = new DownloadProgressThrottle();
     let lastStatus = 'downloading';
     const startedAt = Date.now();
+    let lastSpeedSampleAt = startedAt;
+    let lastSpeedSampleBytes = item.getReceivedBytes();
+    let speedBytesPerSecond = 0;
     throttle.start(startedAt);
     const currentEntry = () => database.download(downloadId);
-    const persistProgress = () => database.updateDownloadProgress(downloadId, item.getReceivedBytes(), item.getTotalBytes());
-    persistProgress();
     const initial = currentEntry();
-    if (initial) emitDownloadChanged(initial);
+    if (initial) emitDownloadChanged(initial, 0, true);
     item.on('updated', (_downloadEvent, state) => {
       const now = Date.now();
+      const received = item.getReceivedBytes();
+      const elapsed = now - lastSpeedSampleAt;
+      if (elapsed >= 500) {
+        speedBytesPerSecond = Math.max(0, (received - lastSpeedSampleBytes) * 1000 / elapsed);
+        lastSpeedSampleAt = now;
+        lastSpeedSampleBytes = received;
+      }
       const nextStatus = item.isPaused() ? 'paused' : state === 'interrupted' ? 'interrupted' : 'downloading';
       const statusChanged = nextStatus !== lastStatus;
       lastStatus = nextStatus;
       const decision = throttle.update(now, statusChanged);
       if (statusChanged) database.setDownloadStatus(downloadId, nextStatus);
-      if (decision.persist) persistProgress();
-      if (decision.publish) {
-        const entry = currentEntry();
-        if (entry) emitDownloadChanged({ ...entry, receivedBytes: item.getReceivedBytes(), totalBytes: item.getTotalBytes() });
+      if (decision.publish && initial) {
+        emitDownloadChanged({ ...initial, status: nextStatus, receivedBytes: item.getReceivedBytes(), totalBytes: item.getTotalBytes() }, speedBytesPerSecond, false, statusChanged);
       }
     });
     item.once('done', (_downloadEvent, state) => {
@@ -3821,7 +3894,7 @@ app.whenReady().then(async () => {
       database.finishDownload(downloadId, status, item.getReceivedBytes(), item.getTotalBytes());
       activeDownloadItems.delete(downloadId);
       const entry = currentEntry();
-      if (entry) emitDownloadChanged(entry);
+      if (entry) emitDownloadChanged(entry, 0);
     });
   });
   createMainWindow();
