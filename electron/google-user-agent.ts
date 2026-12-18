@@ -10,20 +10,21 @@ export type ClientRuntime = {
   arch: string;
 };
 
+export const CHROME_COMPATIBLE_HOSTS = ['web.whatsapp.com'] as const;
+
 export function clientIdentityForUrl(value: string): ClientIdentity {
   try {
     const url = new URL(value);
     if (url.protocol === 'about:') return 'native';
     const host = url.hostname.toLowerCase().replace(/\.$/, '');
-    const nativeHosts = ['accounts.google.com', 'accounts.youtube.com', 'consent.google.com', 'myaccount.google.com', 'ogs.google.com', 'gstatic.com', 'googleusercontent.com'];
-    return nativeHosts.some((domain) => host === domain || host.endsWith(`.${domain}`)) ? 'native' : 'bagin';
+    return CHROME_COMPATIBLE_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`)) ? 'bagin' : 'native';
   } catch {
-    return 'bagin';
+    return 'native';
   }
 }
 
-export function transitionClientIdentity<T>(identity: ClientIdentity, current: ClientIdentity | undefined, apply: (identity: 'bagin') => T, reset: () => T): T | undefined {
-  if (identity === current) return undefined;
+export function transitionClientIdentity<T>(identity: ClientIdentity, current: ClientIdentity | undefined, apply: (identity: 'bagin') => T, reset: () => T, allowApply = true): T | undefined {
+  if (identity === current || identity === 'bagin' && !allowApply) return undefined;
   return identity === 'native' ? reset() : apply(identity);
 }
 
@@ -49,5 +50,19 @@ export function requestHeadersForIdentity(
   };
   set('User-Agent', userAgent);
   for (const [name, value] of Object.entries(serializeLowEntropyClientHints(metadata))) set(name, value);
+  return headers;
+}
+
+export function requestHeadersForUrl(
+  value: string,
+  input: Record<string, string>,
+  userAgent: string,
+  metadata: ReturnType<typeof metadataForIdentity>['userAgentMetadata'],
+): Record<string, string> {
+  if (clientIdentityForUrl(value) !== 'bagin') return { ...input };
+  if (new URL(value).protocol === 'https:') return requestHeadersForIdentity(input, userAgent, metadata);
+  const headers = { ...input };
+  for (const key of Object.keys(headers)) if (key.toLowerCase() === 'user-agent') delete headers[key];
+  headers['User-Agent'] = userAgent;
   return headers;
 }

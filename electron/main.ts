@@ -12,7 +12,7 @@ import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissi
 import { DownloadProgressThrottle } from './download-progress.js';
 import { downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
 import { acceptLanguageHeaderForLocale } from './user-agent-metadata.js';
-import { clientIdentityForUrl, metadataForIdentity, requestHeadersForIdentity, transitionClientIdentity } from './google-user-agent.js';
+import { clientIdentityForUrl, metadataForIdentity, requestHeadersForUrl, transitionClientIdentity } from './google-user-agent.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
@@ -66,7 +66,8 @@ const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.jso
   version?: string;
   author?: string;
 };
-const clientHintOverrides = new WeakMap<Electron.WebContents, 'bagin' | 'native'>();
+const clientHintOverrides = new WeakMap<Electron.WebContents, 'bagin'>();
+const clientIdentityFrameWatchers = new WeakSet<Electron.WebContents>();
 let database: LocalDatabase;
 const secretStorage = new ElectronSecretStorage();
 let vault: LoginVault;
@@ -582,7 +583,7 @@ function clientRuntime() {
   };
 }
 
-function configureClientHints(contents: Electron.WebContents, navigationUrl = contents.getURL()) {
+function configureClientHints(contents: Electron.WebContents, navigationUrl = contents.getURL(), allowApply = true) {
   if (contents.isDestroyed()) return;
   const identity = clientIdentityForUrl(navigationUrl);
   const current = clientHintOverrides.get(contents);
@@ -610,7 +611,20 @@ function configureClientHints(contents: Electron.WebContents, navigationUrl = co
       contents.setUserAgent(electronDefaultUserAgent);
       if (contents.debugger.isAttached()) contents.debugger.detach();
     }
-    clientHintOverrides.set(contents, 'native');
+    clientHintOverrides.delete(contents);
+  }, allowApply);
+}
+
+function loadUrlWithClientIdentity(contents: Electron.WebContents, target: string): Promise<void> {
+  configureClientHints(contents, target);
+  return contents.loadURL(target);
+}
+
+function watchNativeFrameIdentityReset(contents: Electron.WebContents) {
+  if (contents.isDestroyed() || clientIdentityFrameWatchers.has(contents)) return;
+  clientIdentityFrameWatchers.add(contents);
+  contents.on('will-frame-navigate', (details) => {
+    if (clientIdentityForUrl(details.url) === 'native') configureClientHints(contents, details.url, false);
   });
 }
 
@@ -645,10 +659,9 @@ function installAdBlocker() {
       headers['Accept-Language'] = acceptLanguage;
       if (details.url.startsWith('https://')) {
         const metadata = metadataForIdentity(clientRuntime(), identity).userAgentMetadata;
-        headers = requestHeadersForIdentity(headers, chromeCompatibleUserAgent, metadata);
+        headers = requestHeadersForUrl(details.url, headers, chromeCompatibleUserAgent, metadata);
       } else {
-        for (const key of Object.keys(headers)) if (key.toLowerCase() === 'user-agent') delete headers[key];
-        headers['User-Agent'] = chromeCompatibleUserAgent;
+        headers = requestHeadersForUrl(details.url, headers, chromeCompatibleUserAgent, metadataForIdentity(clientRuntime(), identity).userAgentMetadata);
       }
     }
     if (thirdPartyCookiesBlockedEnabled && details.initiatorOrigin) {
@@ -1448,6 +1461,7 @@ function authPopupWindowOptions(features: string, parent?: BrowserWindow): Elect
 function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
   const popupContents = popup.webContents;
   if (popup.isDestroyed() || popupContents.isDestroyed()) return;
+  watchNativeFrameIdentityReset(popupContents);
   popup.setMenu(null);
   if (process.platform !== 'darwin') popup.setMenuBarVisibility(false);
   popup.setBackgroundColor(authPopupBackgroundColor());
@@ -1461,7 +1475,7 @@ function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
   };
   const onWillNavigate = (event: Electron.Event, target: string) => { configureClientHints(popupContents, target); if (!allowed(target)) event.preventDefault(); };
   const onWillRedirect = (event: Electron.Event, target: string, _inPlace: boolean, isMainFrame: boolean) => {
-    if (isMainFrame) configureClientHints(popupContents, target);
+    if (isMainFrame) configureClientHints(popupContents, target, false);
     if (isMainFrame && !allowed(target)) event.preventDefault();
   };
   const cleanup = () => {
@@ -1501,6 +1515,7 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
     session: getBrowserSession(), preload: path.join(here, 'preload-login.cjs'), nodeIntegration: false, contextIsolation: true,
     sandbox: true, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false,
   } });
+  watchNativeFrameIdentityReset(view.webContents);
   configureClientHints(view.webContents, initialUrl);
   const record: AuxiliaryBrowser = { window: child, view, url: initialUrl, title: initialTitle };
   auxiliaryBrowsers.set(child.id, record);
@@ -1554,10 +1569,13 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
     return { action: 'deny' };
   });
   view.webContents.on('will-navigate', (_event, target) => configureClientHints(view.webContents, target));
-  view.webContents.on('did-start-navigation', (_event, target, _inPlace, isMainFrame) => { if (isMainFrame) configureClientHints(view.webContents, target); });
+  view.webContents.on('did-start-navigation', (_event, target, _inPlace, isMainFrame) => { if (isMainFrame) configureClientHints(view.webContents, target, false); });
   view.webContents.on('did-create-window', (popup) => guardAuthPopup(popup, view.webContents));
   view.webContents.on('will-navigate', (event, target) => { if (!isWebUrl(target) && !(isLauncher && isTrustedAppUiUrl(target))) event.preventDefault(); });
-  view.webContents.on('will-redirect', (event, target) => { if (!isWebUrl(target) && !(isLauncher && isTrustedAppUiUrl(target))) event.preventDefault(); });
+  view.webContents.on('will-redirect', (event, target) => {
+    configureClientHints(view.webContents, target, false);
+    if (!isWebUrl(target) && !(isLauncher && isTrustedAppUiUrl(target))) event.preventDefault();
+  });
   view.webContents.on('did-navigate', sendState);
   view.webContents.on('did-navigate-in-page', sendState);
   view.webContents.on('page-title-updated', onTitleUpdated);
@@ -1865,6 +1883,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   tabs.set(id, { info, view, openerTabId: options.openerTabId, isLoading: false, refreshSequence: 0 });
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
+  watchNativeFrameIdentityReset(contents);
   configureClientHints(contents, loadUrl);
   // The address field lives in the main renderer while page content is a
   // separate WebContentsView. Clicking the page can move focus to this
@@ -2015,12 +2034,12 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     if (!isWebUrl(target)) event.preventDefault();
   });
   contents.on('will-redirect', (event, target, _inPlace, isMainFrame) => {
-    if (isMainFrame) configureClientHints(contents, target);
+    if (isMainFrame) configureClientHints(contents, target, false);
     if (isMainFrame && !isWebUrl(target)) event.preventDefault();
   });
   contents.on('did-start-navigation', (_event, target, isInPlace, isMainFrame) => {
     if (!isMainFrame || isInPlace) return;
-    configureClientHints(contents, target);
+    configureClientHints(contents, target, false);
     const tab = tabs.get(id);
     const currentUrl = tab ? isWebUrl(tab.info.url) : null;
     const nextUrl = isWebUrl(target);
@@ -2636,7 +2655,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       certificateApprovals.delete(tab.info.id);
       const url = resolveInput(String(args.input ?? ''));
       historyVisitByTab.set(tab.info.id, null);
-      void tab.view.webContents.loadURL(url).catch(() => undefined);
+      void loadUrlWithClientIdentity(tab.view.webContents, url).catch(() => undefined);
       return url;
     }
     case 'open_history': {
@@ -2680,7 +2699,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const browser = [...auxiliaryBrowsers.values()].find((item) => item.window.webContents === event.sender);
       if (!browser) throw new Error('Yeni pencere bulunamadı.');
       const target = resolveInput(String(args.input ?? ''));
-      await browser.view.webContents.loadURL(target);
+      await loadUrlWithClientIdentity(browser.view.webContents, target);
       return target;
     }
     case 'aux_back':
@@ -2713,7 +2732,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       emitTabs();
       const previous = warning.previousUrl && isWebUrl(warning.previousUrl);
       const restore = previous
-        ? item.view.webContents.loadURL(previous.toString())
+        ? loadUrlWithClientIdentity(item.view.webContents, previous.toString())
         : item.view.webContents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage(), theme: database.settings().theme } });
       void restore.catch(() => undefined);
       return;
@@ -2731,7 +2750,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       blockedCertificateTabs.delete(id);
       emit('security-warning-cleared', { tabId: id });
       layoutTabs();
-      void item.view.webContents.loadURL(warning.url).catch(() => undefined);
+      void loadUrlWithClientIdentity(item.view.webContents, warning.url).catch(() => undefined);
       return;
     }
     case 'retry_failed_navigation': {
@@ -2740,7 +2759,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const item = tabs.get(id);
       if (!warning || id !== activeTabId || !item || item.view.webContents.isDestroyed()) return;
       clearCertificateWarning(id);
-      void item.view.webContents.loadURL(warning.url).catch(() => undefined);
+      void loadUrlWithClientIdentity(item.view.webContents, warning.url).catch(() => undefined);
       return;
     }
     case 'continue_insecure_http': {
@@ -2754,7 +2773,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       clearCertificateWarning(id);
       certificateApprovals.delete(id);
       historyVisitByTab.set(id, null);
-      void item.view.webContents.loadURL(secureUrl.toString()).catch(() => undefined);
+      void loadUrlWithClientIdentity(item.view.webContents, secureUrl.toString()).catch(() => undefined);
       return;
     }
     case 'go_forward': tabs.get(String(args.id))?.view.webContents.goForward(); return;
@@ -2806,7 +2825,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       closeAddressSuggestions();
       const target = suggestion.url;
       const active = activeTabId ? tabs.get(activeTabId) : null;
-      if (active) await active.view.webContents.loadURL(target);
+      if (active) await loadUrlWithClientIdentity(active.view.webContents, target);
       else createTab(target);
       return;
     }
@@ -2974,7 +2993,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'navigate_active': {
       const tab = activeTabId ? tabs.get(activeTabId) : undefined;
-      if (tab) await tab.view.webContents.loadURL(resolveInput(String(args.url ?? '')));
+      if (tab) await loadUrlWithClientIdentity(tab.view.webContents, resolveInput(String(args.url ?? '')));
       return;
     }
     case 'add_bookmark': database.addBookmark(String(args.title), resolveInput(String(args.input)), args.folder ?? null); return;
