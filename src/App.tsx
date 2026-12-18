@@ -9,7 +9,6 @@ import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_
 type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
 type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
 type DisplaySourcePrompt = { id: string; origin: string; audioRequested: boolean; sources: { index: number; name: string }[] };
-type SecurityWarning = { tabId: string; url: string; error: string; kind?: 'certificate' | 'connection' };
 type Settings = {
   searchEngine: string;
   recordingPaused: boolean;
@@ -30,7 +29,7 @@ type BookmarkFolderEditor = { mode: 'create'; parentId: number | null; value: st
 type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
 type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null };
-type TabSnapshot = { tabs: Tab[]; activeId: string | null; securityWarning: SecurityWarning | null };
+type TabSnapshot = { tabs: Tab[]; activeId: string | null };
 type Popover = 'bookmarks' | null;
 
 function ThemeLogo({ className = '', alt = '' }: { className?: string; alt?: string }) {
@@ -155,7 +154,6 @@ function App() {
   const [capturePreview, setCapturePreview] = useState<string | null>(null);
   const [downloadsExpanded, setDownloadsExpanded] = useState(false);
   const [notice, setNotice] = useState('');
-  const [securityWarning, setSecurityWarning] = useState<SecurityWarning | null>(null);
   const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
   const [sitePermissionPrompt, setSitePermissionPrompt] = useState<SitePermissionPrompt | null>(null);
   const [displaySourcePrompt, setDisplaySourcePrompt] = useState<DisplaySourcePrompt | null>(null);
@@ -237,7 +235,6 @@ function App() {
   const applySnapshot = useCallback((snapshot: TabSnapshot) => {
     setTabs(snapshot.tabs);
     setActiveId(snapshot.activeId);
-    setSecurityWarning(snapshot.securityWarning?.tabId === snapshot.activeId ? snapshot.securityWarning : null);
   }, []);
 
   const refreshTabs = useCallback(async () => {
@@ -335,6 +332,12 @@ function App() {
     return () => stop?.();
   }, [settings.language]);
 
+  useEffect(() => {
+    const handleOnline = () => { void invoke('network_online').catch(() => undefined); };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
+
 
   useEffect(() => {
     let stops: UnlistenFn[] = [];
@@ -345,8 +348,6 @@ function App() {
         setAddressSuggestionsOpen(false);
         setAddressSuggestions([]);
       }),
-      listen<SecurityWarning>('security-warning', (event) => { setSecurityWarning(event.payload); setSecurityInfoOpen(false); }),
-      listen<{ tabId: string }>('security-warning-cleared', (event) => { setSecurityWarning((current) => current?.tabId === event.payload.tabId ? null : current); }),
       listen<string>('screenshot-preview', (event) => {
         setCapturePreview(event.payload);
       }),
@@ -953,11 +954,11 @@ function App() {
 
         <div className="address-area" data-no-drag ref={addressAreaRef}>
           <form className="address-form" onSubmit={(event) => { addressEditingRef.current = false; closeSuggestions(); navigate(event); }}>
-            {!bookmarkPage && activeTab?.security === 'insecure'
-              ? <button className="address-security address-insecure" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="warning" /><span>{tr(settings.language, 'insecureLabel')}</span></button>
+            {!bookmarkPage && activeTab?.security === 'insecure' && activeTab.url.startsWith('http://')
+              ? <button className="address-security address-insecure" type="button" title="Bu site güvenli değil. Bağlantı şifrelenmemiş" aria-label="Bu site güvenli değil. Bağlantı şifrelenmemiş" onClick={openSiteInfo}><Icon name="warning" /><span>{tr(settings.language, 'insecureLabel')}</span></button>
               : !bookmarkPage && activeTab?.security === 'certificate-bypass'
-                ? <button className="address-security address-insecure" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="warning" /></button>
-                : !bookmarkPage && activeTab?.url.startsWith('https:')
+                ? <button className="address-security" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="warning" /></button>
+                : !bookmarkPage && activeTab?.security === 'secure' && activeTab.url.startsWith('https:')
               ? <button className="address-security" type="button" title={tr(settings.language, 'sslInfo')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="lock" /></button>
               : <Icon name="search" className="address-state" />}
             {!bookmarkPage && activeTab && (activeTab.permissionPending || activeTab.permissionBlocked) && <button className={`address-security permission-indicator ${activeTab.permissionPending ? 'permission-pending' : ''}`} type="button" title={settings.language === 'tr' ? activeTab.permissionPending ? 'Bekleyen site izni' : 'Engellenen site izni' : activeTab.permissionPending ? 'Pending site permission' : 'Blocked site permission'} aria-label={settings.language === 'tr' ? 'Site bilgisi ve izinler' : 'Site information and permissions'} onClick={openSiteInfo}><Icon name={activeTab.permissionPending ? 'warning' : 'shield'} /></button>}
@@ -1168,22 +1169,6 @@ function App() {
           </section>
         </div>
       )}
-      {securityWarning?.tabId === activeId && <div className="security-warning-backdrop" role="presentation">
-        <section className="security-warning-card" role="alertdialog" aria-modal="true" aria-labelledby="security-warning-title">
-          <div className="security-warning-icon"><Icon name="warning" /></div>
-          <p className="security-warning-eyebrow">{securityWarning.kind === 'certificate' ? tr(settings.language, 'certificateUntrusted') : tr(settings.language, 'securityWarningReason')}</p>
-          <h1 id="security-warning-title">{tr(settings.language, securityWarning.kind === 'certificate' ? 'certificateWarningTitle' : 'securityWarningTitle')}</h1>
-          <p>{tr(settings.language, securityWarning.kind === 'certificate' ? 'certificateWarningBody' : 'securityWarningBody')}</p>
-          <code>{securityWarning.url}</code>
-          <div className="security-warning-actions">
-            <button type="button" className="subtle-button" onClick={() => void invoke('dismiss_security_warning', { id: securityWarning.tabId }).catch((error) => setNotice(String(error)))}>{tr(settings.language, 'goBackSafe')}</button>
-            <button type="button" className="subtle-button" onClick={() => void invoke('retry_failed_navigation', { id: securityWarning.tabId }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')))}>{tr(settings.language, 'retryConnection')}</button>
-            {securityWarning.kind === 'certificate'
-              ? <button type="button" className="danger-button" onClick={() => void invoke('continue_certificate_warning', { id: securityWarning.tabId }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')))}>{tr(settings.language, 'continueUnsafe')}</button>
-              : securityWarning.url.startsWith('https://') && <button type="button" className="danger-button" onClick={() => void invoke('continue_insecure_http', { id: securityWarning.tabId }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')))}>{tr(settings.language, 'insecureHttpFallback')}</button>}
-          </div>
-        </section>
-      </div>}
       {!tabs.length && (
         <section className="welcome" aria-label="Bagin başlangıç ekranı">
           <ThemeLogo className="welcome-mark" />

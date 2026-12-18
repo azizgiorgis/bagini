@@ -74,7 +74,7 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .new-tab { width: 25px; flex-basis: 25px; }
 .upper-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 .navigation { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; }
-.address-area { position: relative; z-index: 120; min-width: 120px; flex: 1 1 auto; }
+.address-area { position: relative; z-index: 120; min-width: 120px; flex: 1 1 auto; container-type: inline-size; }
 .address-form { display: flex; align-items: center; gap: 9px; height: 36px; min-width: 120px; width: 100%; padding: 0 10px; border: 1px solid #30333b; border-radius: 8px; background: #202229; }
 .address-form:focus-within { border-color: #68736b; background: #22252c; }
 .address-state { flex: 0 0 13px; width: 13px; height: 13px; color: #7d8582; }
@@ -83,6 +83,11 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .address-insecure, .address-insecure:hover { width: auto; flex-basis: auto; gap: 4px; color: #ffbd72; }
 .address-insecure span { font-size: var(--fs-xs); white-space: nowrap; }
 .address-security svg { width: 14px; height: 14px; }
+.address-security.address-insecure { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; gap: 6px; width: auto; height: 24px; padding: 0 9px; border: 1px solid #806235; border-radius: 999px; background: #3b301f; color: #ffd08a; }
+.address-security.address-insecure:hover { border-color: #a67b40; background: #48391f; color: #ffe0aa; }
+.address-insecure span { font-size: 13px; line-height: 1; white-space: nowrap; }
+.address-form:has(input:focus) .address-insecure { display: none; }
+@container (max-width: 310px) { .address-security.address-insecure { width: 26px; height: 24px; flex-basis: 26px; padding: 0; } .address-security.address-insecure span { display: none; } }
 .address-form input { width: 100%; min-width: 0; height: 28px; border: 0; outline: none; background: transparent; color: #e1e3e8; font-size: var(--fs-sm); user-select: text; }
 .address-row .icon-button { width: 32px; height: 32px; flex-basis: 32px; }
 .address-row .icon-button svg { width: 16px; height: 16px; }
@@ -315,17 +320,6 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .security-info-popover strong { color: #ffc078; font-size: var(--fs-sm); }
 .security-info-popover p { margin: 8px 0 12px; color: #c4c6cc; font-size: var(--fs-xs); line-height: 1.55; }
 .security-info-popover button { padding: 6px 10px; border: 1px solid #444852; border-radius: 6px; background: #30333b; cursor: pointer; }
-.security-warning-backdrop { position: fixed; z-index: 100000; inset: 86px 0 0; display: grid; place-items: center; padding: 24px; background: #141518; color: #e8eaf0; -webkit-app-region: no-drag; }
-.security-warning-card { width: min(560px, 100%); padding: 30px; border: 1px solid #4a3533; border-radius: 15px; background: #1c1e24; box-shadow: 0 18px 60px #0008; }
-.security-warning-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; background: #493124; color: #ffc078; }
-.security-warning-icon svg { width: 23px; height: 23px; }
-.security-warning-eyebrow { margin: 18px 0 5px !important; color: #ffc078 !important; font-size: var(--fs-xs) !important; }
-.security-warning-card h1 { margin: 0 0 12px; font-size: 1.375rem; }
-.security-warning-card p { margin: 0 0 12px; color: #c4c7ce; font-size: var(--fs-sm); line-height: 1.65; }
-.security-warning-card code { display: block; overflow-wrap: anywhere; padding: 10px; border-radius: 7px; background: #14161b; color: #e8d5be; font-size: var(--fs-xs); }
-.security-warning-card small { display: block; margin-top: 8px; color: #a6aab4; }
-.security-warning-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 22px; }
-.security-warning-actions button { min-height: 36px; padding: 0 13px; }
 .danger-button { border: 1px solid #914e43; border-radius: 7px; background: #74372f; color: #fff; cursor: pointer; }
 .danger-button:hover { background: #8c4036; }
 .certificate-footnote { margin: 14px 0 0; }
@@ -517,6 +511,8 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .tab-close:hover { background: #d9dee7; color: #20232a; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .close-window:hover { background: #c94b55; color: #fff; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-security:not(.address-insecure):hover { background: #e0e5ed; color: #171b22; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-security.address-insecure { border-color: #e2bd78; background: #fff4df; color: #754600; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-security.address-insecure:hover { border-color: #c98e35; background: #ffebc6; color: #613900; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button.button-selected { background: #e1e7ef; color: #263243; border: 1px solid #c7d0dc; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-form,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .popover,
@@ -606,11 +602,6 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .security-info-popover { background: #fff; color: #20232a; border-color: #d7dce5; box-shadow: 0 16px 48px #26364a2b; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .security-info-popover p { color: #455163; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .security-info-popover button { color: #26313e; background: #f0f3f7; border-color: #cbd2dd; }
-:is(html[data-theme="light"], html[data-color-mode="light"]) .security-warning-backdrop { background: #f1f3f7; color: #20232a; }
-:is(html[data-theme="light"], html[data-color-mode="light"]) .security-warning-card { background: #fff; color: #20232a; border-color: #dfd1ca; }
-:is(html[data-theme="light"], html[data-color-mode="light"]) .security-warning-card p,
-:is(html[data-theme="light"], html[data-color-mode="light"]) .security-warning-card small { color: #455163; }
-:is(html[data-theme="light"], html[data-color-mode="light"]) .security-warning-card code { background: #f1f3f6; color: #3a3440; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .notice { background: #fff; color: #20232a; border-color: #cbd2dd; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .popover-heading,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .popover-footer,

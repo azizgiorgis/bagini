@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <title>Bagin</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #17191f; color: #e7e9ee; }
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 28px; }
+    main { width: min(620px, 100%); padding: clamp(22px, 5vw, 40px); border: 1px solid #383c46; border-radius: 18px; background: #20232a; box-shadow: 0 20px 70px #0004; }
+    .mark { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid #5d4a2a; border-radius: 12px; background: #352c1c; color: #ffc078; }
+    .mark svg { width: 22px; height: 22px; }
+    p { margin: 18px 0 6px; color: #ffc078; font-size: 12px; }
+    h1 { margin: 0 0 12px; font-size: clamp(22px, 4vw, 28px); }
+    .description { margin: 0 0 20px; color: #c4c7ce; line-height: 1.6; }
+    .host { margin-bottom: 7px; color: #9ba1ad; font-size: 13px; overflow-wrap: anywhere; }
+    .code { color: #878d99; font: 12px ui-monospace, monospace; }
+    .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; margin-top: 25px; }
+    button { min-height: 38px; padding: 0 14px; border: 1px solid #454a56; border-radius: 8px; background: #2a2e37; color: inherit; font: inherit; cursor: pointer; }
+    button:hover { background: #343944; }
+    button.primary { border-color: #667357; background: #424d36; }
+    button.danger { border-color: #914e43; background: #74372f; }
+    button[hidden] { display: none; }
+    :focus-visible { outline: 2px solid #8bd8ff; outline-offset: 2px; }
+    @media (prefers-color-scheme: light) {
+      :root { color-scheme: light; background: #f3f5f8; color: #20232a; }
+      main { border-color: #d5dae3; background: #fff; box-shadow: 0 20px 70px #1b26301a; }
+      .description { color: #505968; }
+      .host { color: #657080; }
+      .code { color: #747f8f; }
+      button { border-color: #cbd2dd; background: #f0f3f7; color: #20232a; }
+      button:hover { background: #e4e9f0; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg></div>
+    <p id="eyebrow"></p>
+    <h1 id="title"></h1>
+    <div class="description" id="description"></div>
+    <div class="host" id="host"></div>
+    <div class="code" id="code"></div>
+    <div class="actions">
+      <button id="back"></button>
+      <button id="retry" class="primary"></button>
+      <button id="http" class="danger" hidden></button>
+    </div>
+  </main>
+  <script src="./network-error.js"></script>
+</body>
+</html>

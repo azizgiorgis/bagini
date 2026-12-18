@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, screen, session, shell } from 'electron';
+import { app, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, net, safeStorage, screen, session, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -18,6 +18,7 @@ import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { isEnglishPage, prepareTranslationModels, translateText, unloadTranslationModel } from './page-translation.js';
+import { classifyNavigationError } from './navigation-error.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -31,20 +32,24 @@ const electronDefaultUserAgent = app.userAgentFallback;
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
-  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html']
+  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html', 'network-error.html', 'network-error.js']
     .map((file) => path.resolve(here, `../electron/${file}`)),
 ]);
+const networkErrorPagePath = path.resolve(here, '../electron/network-error.html');
 const TOOLBAR_HEIGHT = 90;
 const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
 type BrowserTab = { info: TabInfo; view: WebContentsView; openerTabId?: string; isLoading: boolean; refreshSequence: number };
 let tabs = new Map<string, BrowserTab>();
-type CertificateWarning = { tabId: string; url: string; error: string; host: string; fingerprint: string; previousUrl: string | null; kind: 'certificate' | 'connection' };
+type CertificateWarning = { tabId: string; url: string; error: string; errorCode: string; errorKind: 'offline' | 'dns' | 'tls' | 'other'; httpFallbackAllowed: boolean; host: string; fingerprint: string; previousUrl: string | null; kind: 'certificate' | 'connection' };
 type CertificateApproval = { fingerprint: string };
 let certificateWarnings = new Map<string, CertificateWarning>();
 let certificateApprovals = new Map<string, Map<string, CertificateApproval>>();
 let blockedCertificateTabs = new Set<string>();
 let lastCommittedUrls = new Map<string, string>();
+let networkErrorPageTabs = new Set<string>();
+let offlineRetryTabs = new Map<string, { url: string; generation: number }>();
+let mainNavigationGeneration = new Map<string, number>();
 type AuxiliaryBrowser = { window: BrowserWindow; view: WebContentsView; url: string; title: string };
 let auxiliaryBrowsers = new Map<number, AuxiliaryBrowser>();
 let zoomByOrigin = new Map<string, number>();
@@ -175,7 +180,9 @@ type WindowScopedState = {
   visibleAddressSuggestions: AddressSuggestion[]; addressSuggestionAnchor: { left: number; bottom: number; width: number } | null;
   addressSuggestionGeneration: number; addressSuggestionContentHeight: number; latestClientSuggestionGeneration: number; selectedAddressSuggestion: number;
   certificateWarnings: Map<string, CertificateWarning>; certificateApprovals: Map<string, Map<string, CertificateApproval>>;
-  blockedCertificateTabs: Set<string>; lastCommittedUrls: Map<string, string>; historyVisitByTab: Map<string, number | null>;
+  blockedCertificateTabs: Set<string>; lastCommittedUrls: Map<string, string>; networkErrorPageTabs: Set<string>;
+  offlineRetryTabs: Map<string, { url: string; generation: number }>; mainNavigationGeneration: Map<string, number>;
+  historyVisitByTab: Map<string, number | null>;
   tabsBeforeRecordingPause: { url: string; active: boolean }[] | null;
   pendingPermissionPrompts: Map<string, PendingPermissionPrompt>; permissionPromptCounts: Map<string, number>;
   pendingDisplaySourceSelections: Map<string, PendingDisplaySourceSelection>; recentUserGestureAt: Map<string, number>;
@@ -193,7 +200,8 @@ function readWindowScopedState(): WindowScopedState {
     mainWindow, tabs, activeTabId, auxiliaryBrowsers, zoomByOrigin, historyWindow, panelWindow, findBarWindow, findBarTabId, addressSuggestionsWindow,
     certificateWindow, visibleAddressSuggestions, addressSuggestionAnchor, addressSuggestionGeneration,
     addressSuggestionContentHeight, latestClientSuggestionGeneration, selectedAddressSuggestion, certificateWarnings,
-    certificateApprovals, blockedCertificateTabs, lastCommittedUrls, historyVisitByTab, tabsBeforeRecordingPause,
+    certificateApprovals, blockedCertificateTabs, lastCommittedUrls, networkErrorPageTabs, offlineRetryTabs,
+    mainNavigationGeneration, historyVisitByTab, tabsBeforeRecordingPause,
     pendingPermissionPrompts, permissionPromptCounts, pendingDisplaySourceSelections, recentUserGestureAt,
     blockedPopupTargets, htmlFullscreenTabId, panelHeight, permissionPromptOpen, panelDialogOpen,
     capturePreviewVisible, rendererContentOverlayVisible, selectionWindow, selectionImage, selectionImagePath,
@@ -205,7 +213,8 @@ function applyWindowScopedState(state: WindowScopedState) {
   ({ mainWindow, tabs, activeTabId, auxiliaryBrowsers, zoomByOrigin, historyWindow, panelWindow, findBarWindow, findBarTabId, addressSuggestionsWindow,
     certificateWindow, visibleAddressSuggestions, addressSuggestionAnchor, addressSuggestionGeneration,
     addressSuggestionContentHeight, latestClientSuggestionGeneration, selectedAddressSuggestion, certificateWarnings,
-    certificateApprovals, blockedCertificateTabs, lastCommittedUrls, historyVisitByTab, tabsBeforeRecordingPause,
+    certificateApprovals, blockedCertificateTabs, lastCommittedUrls, networkErrorPageTabs, offlineRetryTabs,
+    mainNavigationGeneration, historyVisitByTab, tabsBeforeRecordingPause,
     pendingPermissionPrompts, permissionPromptCounts, pendingDisplaySourceSelections, recentUserGestureAt,
     blockedPopupTargets, htmlFullscreenTabId, panelHeight, permissionPromptOpen, panelDialogOpen,
     capturePreviewVisible, rendererContentOverlayVisible, selectionWindow, selectionImage, selectionImagePath,
@@ -218,6 +227,7 @@ function resetWindowScopedState() {
   visibleAddressSuggestions = []; addressSuggestionAnchor = null; addressSuggestionGeneration = 0;
   addressSuggestionContentHeight = 0; latestClientSuggestionGeneration = 0; selectedAddressSuggestion = -1;
   certificateWarnings = new Map(); certificateApprovals = new Map(); blockedCertificateTabs = new Set();
+  networkErrorPageTabs = new Set(); offlineRetryTabs = new Map(); mainNavigationGeneration = new Map();
   lastCommittedUrls = new Map(); historyVisitByTab = new Map(); tabsBeforeRecordingPause = null;
   pendingPermissionPrompts = new Map(); permissionPromptCounts = new Map(); pendingDisplaySourceSelections = new Map();
   recentUserGestureAt = new Map(); blockedPopupTargets = new Map(); htmlFullscreenTabId = null; panelHeight = TOOLBAR_HEIGHT;
@@ -395,6 +405,11 @@ function isTrustedAppUiUrl(value: string): boolean {
     if (!app.isPackaged && url.origin === 'http://127.0.0.1:1420') return true;
     return url.protocol === 'file:' && trustedUiFiles.has(path.resolve(fileURLToPath(url)));
   } catch { return false; }
+}
+
+function isNetworkErrorPageUrl(value: string): boolean {
+  try { return new URL(value).protocol === 'file:' && path.resolve(fileURLToPath(new URL(value))) === networkErrorPagePath; }
+  catch { return false; }
 }
 
 function safeDownloadFileName(value: string): string {
@@ -810,8 +825,26 @@ async function captureScreenshot(mode: string): Promise<string | null> {
   if (mode === 'tab') {
     const tab = activeTabId ? tabs.get(activeTabId) : null;
     if (!tab) throw new Error('Ekran görüntüsü alınacak etkin sekme yok.');
-    const image = await tab.view.webContents.capturePage();
-    if (image.isEmpty()) throw new Error('Etkin sekmenin görüntüsü alınamadı.');
+    const owner = mainWindow;
+    if (!owner || owner.isDestroyed() || owner.getContentBounds().width < 1 || owner.getContentBounds().height < 1) {
+      throw new Error('Ekran görüntüsü alınamadı, sayfa henüz yüklenmedi');
+    }
+    const contents = tab.view.webContents;
+    const pageBounds = tab.view.getBounds();
+    if (!contents.getURL() || !tab.view.getVisible() || pageBounds.width < 1 || pageBounds.height < 1) {
+      throw new Error('Ekran görüntüsü alınamadı, sayfa henüz yüklenmedi');
+    }
+    if (contents.isLoading()) {
+      await new Promise<void>((resolve) => {
+        const done = () => { clearTimeout(timer); contents.removeListener('did-stop-loading', done); resolve(); };
+        const timer = setTimeout(done, 5000);
+        contents.once('did-stop-loading', done);
+      });
+      if (contents.isLoading()) throw new Error('Ekran görüntüsü alınamadı, sayfa henüz yüklenmedi');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 17));
+    const image = await contents.capturePage();
+    if (image.isEmpty() || isBlankOrWhiteScreenshot(image)) throw new Error('Ekran görüntüsü alınamadı, sayfa henüz yüklenmedi');
     return image.toPNG().toString('base64');
   }
   if (mode === 'screen') {
@@ -844,6 +877,17 @@ async function captureScreenshot(mode: string): Promise<string | null> {
   throw new Error('Bilinmeyen ekran görüntüsü türü.');
 }
 
+function isBlankOrWhiteScreenshot(image: Electron.NativeImage): boolean {
+  const { width, height } = image.getSize();
+  const bitmap = image.toBitmap();
+  if (width < 1 || height < 1 || bitmap.length < width * height * 4) return true;
+  for (let i = 0; i < width * height * 4; i += 4) {
+    const blue = bitmap[i]; const green = bitmap[i + 1]; const red = bitmap[i + 2]; const alpha = bitmap[i + 3];
+    if (alpha > 8 && (red < 248 || green < 248 || blue < 248)) return false;
+  }
+  return true;
+}
+
 function screenshotBuffer(value: unknown): Buffer {
   if (typeof value !== 'string' || value.length < 16 || value.length > 100_000_000) {
     throw new Error('Ekran görüntüsü verisi geçersiz veya çok büyük.');
@@ -854,7 +898,6 @@ function screenshotBuffer(value: unknown): Buffer {
 }
 
 function tabSnapshot(state: WindowScopedState = readWindowScopedState()) {
-  const warning = state.activeTabId ? state.certificateWarnings.get(state.activeTabId) : null;
   const storedPermissions = database.sitePermissions();
   return {
     tabs: [...state.tabs.values()].map((tab) => ({
@@ -868,12 +911,6 @@ function tabSnapshot(state: WindowScopedState = readWindowScopedState()) {
       blockedPopupTargets: [...(state.blockedPopupTargets.get(tab.info.id) ?? [])],
     })),
     activeId: state.activeTabId,
-    securityWarning: warning ? {
-      tabId: warning.tabId,
-      url: warning.url,
-      error: warning.error,
-      kind: warning.kind,
-    } : null,
   };
 }
 
@@ -928,8 +965,7 @@ function layoutTabs() {
   const { width, height } = mainWindow.getContentBounds();
   const fullscreen = htmlFullscreenTabId === activeTabId;
   active.view.setBounds({ x: 0, y: fullscreen ? 0 : panelHeight, width: Math.max(1, width), height: Math.max(1, height - (fullscreen ? 0 : panelHeight)) });
-  const warningActive = certificateWarnings.has(activeTabId);
-  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !permissionPromptOpen && !warningActive && !blockedCertificateTabs.has(activeTabId));
+  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !permissionPromptOpen);
 }
 
 function requestAddressBarFocus(select = true) {
@@ -1070,17 +1106,45 @@ function activateTab(id: string) {
   if (previous !== next) mainWindow.contentView.addChildView(next.view);
   if (previous && previous.info.id !== id) {
     certificateApprovals.delete(previous.info.id);
-    emit('security-warning-cleared', { tabId: previous.info.id });
   }
   activeTabId = id;
   layoutTabs();
   emitTabs();
-  emitCertificateWarning(id);
+  retryOfflineNavigation(id);
 }
 
-function emitCertificateWarning(id: string) {
-  const warning = certificateWarnings.get(id);
-  if (warning && id === activeTabId) emit('security-warning', { tabId: id, url: warning.url, error: warning.error, kind: warning.kind });
+function retryOfflineNavigation(id: string) {
+  const pending = offlineRetryTabs.get(id);
+  const tab = tabs.get(id);
+  if (!pending || !tab || tab.view.webContents.isDestroyed()) return;
+  if (pending.generation !== (mainNavigationGeneration.get(id) ?? 0) || tab.info.url !== pending.url) {
+    offlineRetryTabs.delete(id);
+    return;
+  }
+  if (activeTabId !== id || !net.isOnline()) return;
+  offlineRetryTabs.delete(id);
+  certificateWarnings.delete(id);
+  networkErrorPageTabs.delete(id);
+  layoutTabs();
+  void loadUrlWithClientIdentity(tab.view.webContents, pending.url).catch(() => undefined);
+}
+
+function showNavigationErrorPage(tab: BrowserTab, warning: CertificateWarning) {
+  const id = tab.info.id;
+  networkErrorPageTabs.add(id);
+  const query = {
+    tabId: id,
+    kind: warning.errorKind,
+    code: warning.errorCode,
+    host: warning.host,
+    language: browserLanguage(),
+    httpFallbackAllowed: String(warning.httpFallbackAllowed),
+  };
+  void tab.view.webContents.loadFile(path.join(here, '../electron/network-error.html'), { query }).catch(() => {
+    networkErrorPageTabs.delete(id);
+    certificateWarnings.delete(id);
+    if (activeTabId === id) layoutTabs();
+  });
 }
 
 function setActivePageZoom(direction: -1 | 0 | 1): number {
@@ -1977,14 +2041,21 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     });
   });
 
-  contents.on('did-start-navigation', (_event, _navigationUrl, _isInPlace, isMainFrame) => {
-      if (isMainFrame) {
-        clearPageTranslation(id, true);
-        if (activeTabId === id) closeAddressSuggestions();
-        if (findBarTabId === id) closeFindBar();
-        cancelPermissionPromptForTab(id);
-        blockedPopupTargets.delete(id);
-      }
+  contents.on('did-start-navigation', (_event, navigationUrl, _isInPlace, isMainFrame) => {
+    if (!isMainFrame) return;
+    if (isNetworkErrorPageUrl(navigationUrl)) return;
+    mainNavigationGeneration.set(id, (mainNavigationGeneration.get(id) ?? 0) + 1);
+    if (certificateWarnings.has(id) || networkErrorPageTabs.has(id)) {
+      certificateWarnings.delete(id);
+      blockedCertificateTabs.delete(id);
+      networkErrorPageTabs.delete(id);
+      offlineRetryTabs.delete(id);
+    }
+    clearPageTranslation(id, true);
+    if (activeTabId === id) closeAddressSuggestions();
+    if (findBarTabId === id) closeFindBar();
+    cancelPermissionPromptForTab(id);
+    blockedPopupTargets.delete(id);
   });
 
   // Do not attach a certificate-error callback to individual WebContents.
@@ -2093,6 +2164,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
   contents.on('did-start-navigation', (_event, target, isInPlace, isMainFrame) => {
     if (!isMainFrame || isInPlace) return;
+    if (isNetworkErrorPageUrl(target)) return;
     configureClientHints(contents, target, false);
     const tab = tabs.get(id);
     const currentUrl = tab ? isWebUrl(tab.info.url) : null;
@@ -2102,6 +2174,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     emitTabs();
   });
   contents.on('did-navigate', (_event, target) => {
+    if (isNetworkErrorPageUrl(target)) return;
     const destination = isWebUrl(target);
     if (destination) contents.setZoomFactor(zoomByOrigin.get(destination.origin) ?? 1);
     if (!options.viewSource && !(isInternalPage && target.startsWith('file://'))) {
@@ -2118,12 +2191,14 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
   contents.on('did-redirect-navigation', (_event, target, _isInPlace, isMainFrame) => {
     if (!isMainFrame || options.viewSource || (isInternalPage && target.startsWith('file://'))) return;
+    if (isNetworkErrorPageUrl(target)) return;
     const destination = isWebUrl(target);
     if (destination) contents.setZoomFactor(zoomByOrigin.get(destination.origin) ?? 1);
     if (certificateWarnings.has(id)) return;
     updateTabLocation(id, target);
   });
   contents.on('did-navigate-in-page', (_event, target, _isInPlace, isMainFrame) => {
+    if (isNetworkErrorPageUrl(target)) return;
     if (isMainFrame && !options.viewSource && !(isInternalPage && target.startsWith('file://'))) updateTabLocation(id, target);
   });
   contents.on('page-favicon-updated', (_event, favicons) => {
@@ -2142,46 +2217,53 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     emit('history-changed', null);
     emitTabs();
   });
-  contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
-    if (code <= -100 && code > -300) writeCrashDiagnostic('Network', isMainFrame ? 'did-fail-load-main-frame' : 'did-fail-load-subresource', code);
+  const handleNavigationFailure = (code: number, description: string, failedUrl: string, isMainFrame: boolean) => {
     if (isMainFrame && code !== -3) {
       const tab = tabs.get(id);
       if (tab?.isLoading) { tab.isLoading = false; emitTabs(); }
     }
-    if (!isMainFrame || code === -3 || certificateWarnings.has(id)) return;
-    // Keep network diagnostics inside Electron and show a local,
-    // human-readable warning for failed main-frame loads, including TLS errors.
-    if (code <= -100 && code > -300) {
-      const ownerAtFailure = mainWindow;
-      if (!ownerAtFailure || activeTabId !== id || tabs.get(id)?.view !== view || view.webContents !== contents || contents.isDestroyed()) return;
-      setImmediate(() => {
-        if (!isLiveActiveTabView(id, view, contents, ownerAtFailure) || certificateWarnings.has(id)) return;
-        const current = tabs.get(id);
-        if (!current) return;
-        const target = isWebUrl(failedUrl);
-        if (!target) return;
-        const warning: CertificateWarning = {
-          tabId: id,
-          url: target.toString(),
-          error: String(description).slice(0, 160),
-          host: target.hostname.toLowerCase(),
-          fingerprint: '',
-          previousUrl: lastCommittedUrls.get(id) ?? null,
-          kind: 'connection',
-        };
-        certificateWarnings.set(id, warning);
-        blockedCertificateTabs.add(id);
-        current.info.url = warning.url;
-        current.info.security = 'insecure';
-        try {
-          if (isLiveActiveTabView(id, view, contents, ownerAtFailure)) view.setVisible(false);
-          emitTabs();
-          if (isLiveActiveTabView(id, view, contents, ownerAtFailure)) {
-            emit('security-warning', { tabId: id, url: warning.url, error: warning.error, kind: warning.kind });
-          }
-        } catch { /* Ignore teardown races; network failures remain contained. */ }
-      });
-    }
+    if (!isMainFrame || code === -3 || networkErrorPageTabs.has(id) || certificateWarnings.has(id)) return;
+    const target = isWebUrl(failedUrl);
+    const failedTab = tabs.get(id);
+    if (!target || !failedTab || failedTab.view !== view || view.webContents !== contents || contents.isDestroyed()) return;
+    const ownerAtFailure = mainWindow;
+    const failedGeneration = mainNavigationGeneration.get(id) ?? 0;
+    networkErrorPageTabs.add(id);
+    const classification = classifyNavigationError(code);
+    setImmediate(() => {
+      if (quitting || ownerAtFailure?.isDestroyed() || tabs.get(id)?.view !== view || contents.isDestroyed() ||
+          !networkErrorPageTabs.has(id) || (mainNavigationGeneration.get(id) ?? 0) !== failedGeneration) return;
+      const current = tabs.get(id);
+      if (!current) return;
+      const warning: CertificateWarning = {
+        tabId: id,
+        url: target.toString(),
+        error: String(description).slice(0, 160),
+        errorCode: classification.code,
+        errorKind: classification.kind,
+        httpFallbackAllowed: target.protocol === 'https:' && classification.kind === 'tls' && classification.httpOnerisi,
+        host: target.hostname.toLowerCase(),
+        fingerprint: '',
+        previousUrl: lastCommittedUrls.get(id) ?? null,
+        kind: 'connection',
+      };
+      certificateWarnings.set(id, warning);
+      current.info.url = warning.url;
+      current.info.security = target.protocol === 'http:' ? 'insecure' : undefined;
+      if (classification.kind === 'offline' || classification.kind === 'dns') {
+        offlineRetryTabs.set(id, { url: warning.url, generation: mainNavigationGeneration.get(id) ?? 0 });
+      }
+      showNavigationErrorPage(current, warning);
+      emitTabsForTab(current);
+      if (activeTabId === id) layoutTabs();
+    });
+  };
+  contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
+    if (code <= -100 && code > -300) writeCrashDiagnostic('Network', isMainFrame ? 'did-fail-load-main-frame' : 'did-fail-load-subresource', code);
+    handleNavigationFailure(code, description, failedUrl, isMainFrame);
+  });
+  contents.on('did-fail-provisional-load', (_event, code, description, failedUrl, isMainFrame) => {
+    handleNavigationFailure(code, description, failedUrl, isMainFrame);
   });
   contents.on('destroyed', () => {
     const existing = tabs.get(id);
@@ -2195,6 +2277,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     certificateWarnings.delete(id);
     certificateApprovals.delete(id);
     blockedCertificateTabs.delete(id);
+    networkErrorPageTabs.delete(id);
+    offlineRetryTabs.delete(id);
+    mainNavigationGeneration.delete(id);
     lastCommittedUrls.delete(id);
     if (activeTabId === id) {
       activeTabId = null;
@@ -2239,7 +2324,6 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     });
   }
   emitTabs();
-  emitCertificateWarning(id);
   return info;
 }
 
@@ -2455,6 +2539,7 @@ async function showCertificateWindow(value: string) {
 
 function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const loginPrompt = loginPromptWindow?.webContents === event.sender;
+  const networkErrorPage = [...tabs.values()].find((tab) => networkErrorPageTabs.has(tab.info.id) && tab.view.webContents === event.sender);
   const launcherTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://newtab' && tab.view.webContents === event.sender)
     ?? [...auxiliaryBrowsers.values()].find((browser) => browser.url === 'bagini://newtab' && browser.view.webContents === event.sender);
   const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => browser.window.webContents === event.sender);
@@ -2471,6 +2556,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
             : suggestions ? 'suggestions'
               : loginPrompt ? 'loginPrompt'
                 : findBar ? 'findBar'
+                  : networkErrorPage ? 'networkErrorPage'
                   : launcherTab ? 'launcher' : null;
   if (!senderKind || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
     throw new Error('IPC çağrısı uygulamanın tanınan ana penceresinden gelmelidir.');
@@ -2494,7 +2580,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history', 'open_downloads_tab',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
-      'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation', 'continue_insecure_http',
+      'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation', 'continue_insecure_http', 'network_online',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
       'get_settings', 'update_settings', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'set_recording_paused', 'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
@@ -2522,6 +2608,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     loginPrompt: new Set(['login_save_confirm', 'login_save_dismiss']),
     suggestions: new Set(['choose_address_suggestion', 'dismiss_address_suggestions', 'address_suggestions_measured']),
     launcher: new Set(['get_settings', 'list_launcher_shortcuts', 'add_launcher_shortcut', 'remove_launcher_shortcut']),
+    networkErrorPage: new Set(['dismiss_security_warning', 'retry_failed_navigation', 'continue_insecure_http']),
   };
   if (!capabilities[senderKind].has(command)) throw new Error('Bu pencere bu uygulama komutuna yetkili değil.');
 }
@@ -2775,12 +2862,20 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     }
     case 'go_back': tabs.get(String(args.id))?.view.webContents.goBack(); return;
+    case 'network_online':
+      if (activeTabId) retryOfflineNavigation(activeTabId);
+      return;
     case 'dismiss_security_warning': {
       const id = String(args.id ?? '');
       const warning = certificateWarnings.get(id);
       const item = tabs.get(id);
       if (!warning || id !== activeTabId || !item || item.view.webContents.isDestroyed()) return;
-      clearCertificateWarning(id);
+      const restoreGeneration = (mainNavigationGeneration.get(id) ?? 0) + 1;
+      mainNavigationGeneration.set(id, restoreGeneration);
+      certificateWarnings.delete(id);
+      blockedCertificateTabs.delete(id);
+      networkErrorPageTabs.delete(id);
+      offlineRetryTabs.delete(id);
       item.info.url = warning.previousUrl ?? 'bagini://newtab';
       item.info.security = isWebUrl(item.info.url)?.protocol === 'http:' ? 'insecure' : 'secure';
       layoutTabs();
@@ -2803,7 +2898,6 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       certificateApprovals.set(id, approvals);
       certificateWarnings.delete(id);
       blockedCertificateTabs.delete(id);
-      emit('security-warning-cleared', { tabId: id });
       layoutTabs();
       void loadUrlWithClientIdentity(item.view.webContents, warning.url).catch(() => undefined);
       return;
@@ -2813,7 +2907,11 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const warning = certificateWarnings.get(id);
       const item = tabs.get(id);
       if (!warning || id !== activeTabId || !item || item.view.webContents.isDestroyed()) return;
-      clearCertificateWarning(id);
+      certificateWarnings.delete(id);
+      blockedCertificateTabs.delete(id);
+      networkErrorPageTabs.delete(id);
+      offlineRetryTabs.delete(id);
+      layoutTabs();
       void loadUrlWithClientIdentity(item.view.webContents, warning.url).catch(() => undefined);
       return;
     }
@@ -2821,7 +2919,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const id = String(args.id ?? '');
       const warning = certificateWarnings.get(id);
       const item = tabs.get(id);
-      if (!warning || warning.kind !== 'connection' || id !== activeTabId || !item || item.view.webContents.isDestroyed()) return;
+      if (!warning || warning.kind !== 'connection' || !warning.httpFallbackAllowed || id !== activeTabId || !item || item.view.webContents.isDestroyed()) return;
       const secureUrl = isWebUrl(warning.url);
       if (!secureUrl || secureUrl.protocol !== 'https:') throw new Error('HTTP alternatifi yalnızca HTTPS adresi için sunulabilir.');
       secureUrl.protocol = 'http:';
@@ -3211,7 +3309,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
 function clearCertificateWarning(id: string) {
   certificateWarnings.delete(id);
   blockedCertificateTabs.delete(id);
-  emit('security-warning-cleared', { tabId: id });
+  networkErrorPageTabs.delete(id);
+  offlineRetryTabs.delete(id);
   layoutTabs();
 }
 
