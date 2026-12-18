@@ -23,6 +23,9 @@
       dt { color: var(--quiet); }
       dd { max-width: 70%; margin: 0; color: var(--text); text-align: right; overflow-wrap: anywhere; }
       .opensource { margin: -7px 0 0; color: var(--quiet); font-size: 12px; line-height: 1.55; text-align: left; }
+      .licenses { margin-top: 12px; color: var(--quiet); font-size: 12px; line-height: 1.55; }
+      .licenses summary { cursor: pointer; color: var(--subtle); }
+      .licenses p { margin: 6px 0 0; font-size: inherit; }
       .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
       a { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 15px; border: 1px solid var(--button-border); border-radius: 9px; background: var(--button); color: var(--button-text); font-weight: 620; text-decoration: none; }
       a.primary { border-color: #59c9c4; background: #65d6d0; color: #101517; }
@@ -42,6 +45,7 @@
         <div><dt id="developer-label">Geliştirici</dt><dd id="developer"></dd></div>
       </dl>
       <p class="opensource" id="opensource"></p>
+      <details class="licenses"><summary id="licenses-title">Üçüncü taraf lisansları</summary><p id="translation-license">Sayfa çevirisinde kullanılan Bergamot Translator ve İngilizce→Türkçe model MPL-2.0 lisanslıdır. Lisans bildirimi uygulama dosyalarındaki THIRD_PARTY_NOTICES.md ve MPL-2.0.txt içindedir.</p></details>
       <div class="actions">
         <a id="pages-link" href="bagini://open-pages" target="_blank" rel="noopener noreferrer">GitHub Pages</a>
         <a id="support-link" href="bagini://open-support" target="_blank" rel="noopener noreferrer">Destek Ol</a>
@@ -60,8 +64,8 @@
       if (theme === 'system') media.addEventListener('change', applyTheme);
       const language = query.get('language') === 'en' ? 'en' : 'tr';
       const labels = language === 'en'
-        ? { title: 'About', version: 'Version', developer: 'Developer', summary: 'Bagin is a Chromium-based desktop web browser. It includes tabs, bookmarks, downloads and screenshot tools.', pages: 'GitHub Pages', support: 'Support Bagin', openSource: 'Bagin is built using the open-source Chromium project and Electron framework. These projects are provided under their respective licenses.' }
-        : { title: 'Hakkında', version: 'Sürüm', developer: 'Geliştirici', summary: 'Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları sunar.', pages: 'GitHub Pages', support: 'Destek Ol', openSource: 'Bagin, Chromium açık kaynak projesi ve Electron framework\'ü kullanılarak geliştirilmiştir. Bu projeler kendi lisansları kapsamında sunulmaktadır.' };
+        ? { title: 'About', version: 'Version', developer: 'Developer', summary: 'Bagin is a Chromium-based desktop web browser. It includes tabs, bookmarks, downloads and screenshot tools.', pages: 'GitHub Pages', support: 'Support Bagin', openSource: 'Bagin is built using the open-source Chromium project and Electron framework. These projects are provided under their respective licenses.', licenses: 'Third-party licenses', translationLicense: 'Bergamot Translator and the English-to-Turkish translation model are licensed under MPL-2.0. See THIRD_PARTY_NOTICES.md and MPL-2.0.txt included with the application.' }
+        : { title: 'Hakkında', version: 'Sürüm', developer: 'Geliştirici', summary: 'Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları sunar.', pages: 'GitHub Pages', support: 'Destek Ol', openSource: 'Bagin, Chromium açık kaynak projesi ve Electron framework\'ü kullanılarak geliştirilmiştir. Bu projeler kendi lisansları kapsamında sunulmaktadır.', licenses: 'Üçüncü taraf lisansları', translationLicense: 'Bergamot Translator ve İngilizce→Türkçe çeviri modeli MPL-2.0 lisanslıdır. Uygulamayla gelen THIRD_PARTY_NOTICES.md ve MPL-2.0.txt dosyalarına bakın.' };
       const display = (value) => value?.trim() || '—';
       document.documentElement.lang = language;
       document.title = `${query.get('name') || 'Bagin'} — ${labels.title}`;
@@ -75,6 +79,8 @@
       document.getElementById('chromium').textContent = display(query.get('chromium'));
       document.getElementById('developer').textContent = display(query.get('developer'));
       document.getElementById('opensource').textContent = labels.openSource;
+      document.getElementById('licenses-title').textContent = labels.licenses;
+      document.getElementById('translation-license').textContent = labels.translationLicense;
       document.getElementById('pages-link').textContent = labels.pages;
       document.getElementById('support-link').textContent = labels.support;
     </script>

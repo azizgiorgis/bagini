@@ -17,6 +17,7 @@ import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
+import { isEnglishPage, prepareTranslationModels, translateText, unloadTranslationModel } from './page-translation.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -104,6 +105,42 @@ let htmlFullscreenTabId: string | null = null;
 let panelHeight = TOOLBAR_HEIGHT;
 let nextTabId = 0;
 let quitting = false;
+type PageTranslationJob = { requestId: string; tabId: string; tab: BrowserTab; contents: Electron.WebContents; modelDir: string | null; cancelled: boolean; modelAbort: AbortController; chain: Promise<void>; done: number; total: number; initialComplete: boolean };
+const pageTranslationJobs = new Map<string, PageTranslationJob>();
+
+function clearPageTranslation(tabId: string, sendRestore = false) {
+  const job = pageTranslationJobs.get(tabId);
+  if (job) { job.cancelled = true; job.modelAbort.abort(); }
+  pageTranslationJobs.delete(tabId);
+  const tab = job?.tab ?? tabs.get(tabId);
+  if (sendRestore && tab && !tab.view.webContents.isDestroyed()) tab.view.webContents.send('bagini:translation:restore');
+  if (tab) { delete tab.info.translationStatus; delete tab.info.translationProgress; }
+}
+
+function canOfferTranslation(tab: BrowserTab) {
+  const url = isWebUrl(tab.info.url);
+  return Boolean(database?.settings().pageTranslationEnabled && url && !database.settings().translationNeverSites.includes(url.hostname.toLowerCase()));
+}
+
+function allBrowserTabs() {
+  const unique = new Map<Electron.WebContents, BrowserTab>();
+  for (const tab of tabs.values()) unique.set(tab.view.webContents, tab);
+  for (const context of browserWindowContexts.values()) for (const tab of context.state.tabs.values()) unique.set(tab.view.webContents, tab);
+  return [...unique.values()];
+}
+
+function detectTranslationOfferForTab(tab: BrowserTab) {
+  if (!canOfferTranslation(tab) || tab.view.webContents.isDestroyed()) return;
+  const tabId = tab.info.id;
+  const contents = tab.view.webContents;
+  void contents.executeJavaScript(`(() => ({ lang: document.documentElement.lang || '', text: (document.body?.innerText || '').slice(0, 6000) }))()`, true)
+    .then((result: { lang?: unknown; text?: unknown }) => {
+      if (tab.view.webContents !== contents || contents.isDestroyed() || !canOfferTranslation(tab)) return;
+      if (isEnglishPage(String(result?.lang ?? ''), String(result?.text ?? ''))) tab.info.translationStatus = 'available';
+      else delete tab.info.translationStatus;
+      emitTabsForTab(tab);
+    }).catch(() => undefined);
+}
 let clearingForWindowClose = false;
 let adBlockEnabled = true;
 let thirdPartyCookiesBlockedEnabled = false;
@@ -816,21 +853,21 @@ function screenshotBuffer(value: unknown): Buffer {
   return image;
 }
 
-function tabSnapshot() {
-  const warning = activeTabId ? certificateWarnings.get(activeTabId) : null;
+function tabSnapshot(state: WindowScopedState = readWindowScopedState()) {
+  const warning = state.activeTabId ? state.certificateWarnings.get(state.activeTabId) : null;
   const storedPermissions = database.sitePermissions();
   return {
-    tabs: [...tabs.values()].map((tab) => ({
+    tabs: [...state.tabs.values()].map((tab) => ({
       ...tab.info,
       zoom: tab.view.webContents.isDestroyed() ? 100 : Math.round(tab.view.webContents.getZoomFactor() * 100),
       loading: tab.isLoading,
       refreshSequence: tab.refreshSequence,
-      permissionPending: !!normalizePermissionOrigin(tab.info.url) && pendingPermissionPrompts.has(normalizePermissionOrigin(tab.info.url)!),
+      permissionPending: !!normalizePermissionOrigin(tab.info.url) && state.pendingPermissionPrompts.has(normalizePermissionOrigin(tab.info.url)!),
       permissionBlocked: storedPermissions.some((item) => item.origin === normalizePermissionOrigin(tab.info.url) && item.setting === 'block'),
-      blockedPopups: blockedPopupTargets.get(tab.info.id)?.length ?? 0,
-      blockedPopupTargets: [...(blockedPopupTargets.get(tab.info.id) ?? [])],
+      blockedPopups: state.blockedPopupTargets.get(tab.info.id)?.length ?? 0,
+      blockedPopupTargets: [...(state.blockedPopupTargets.get(tab.info.id) ?? [])],
     })),
-    activeId: activeTabId,
+    activeId: state.activeTabId,
     securityWarning: warning ? {
       tabId: warning.tabId,
       url: warning.url,
@@ -869,6 +906,20 @@ function syncAddressSuggestionsTheme() {
 }
 
 function emitTabs() { emit('tabs-changed', tabSnapshot()); }
+
+function emitTabsForTab(tab: BrowserTab) {
+  saveActiveWindowContext();
+  const context = [...browserWindowContexts.values()].find((candidate) => candidate.state.tabs.get(tab.info.id) === tab);
+  if (!context) {
+    if (tabs.get(tab.info.id) === tab) emitTabs();
+    return;
+  }
+  if (context === activeWindowContext) { emitTabs(); return; }
+  const window = context.state.mainWindow;
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+    window.webContents.send('bagini:event:tabs-changed', tabSnapshot(context.state));
+  }
+}
 
 function layoutTabs() {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed() || !activeTabId) return;
@@ -1881,6 +1932,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     security: isWebUrl(loadUrl)?.protocol === 'http:' ? 'insecure' : isWebUrl(loadUrl)?.protocol === 'https:' ? 'secure' : undefined,
   };
   tabs.set(id, { info, view, openerTabId: options.openerTabId, isLoading: false, refreshSequence: 0 });
+  const createdTab = tabs.get(id)!;
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
   watchNativeFrameIdentityReset(contents);
@@ -1909,6 +1961,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     tab.isLoading = false;
     emitTabs();
   });
+  contents.on('did-finish-load', () => detectTranslationOfferForTab(createdTab));
   {
     contents.on('preload-error', (_event, _preloadPath, error) => {
       writeCrashDiagnostic('Preload', 'preload-error', error instanceof Error ? error.name : 'Error');
@@ -1926,6 +1979,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
 
   contents.on('did-start-navigation', (_event, _navigationUrl, _isInPlace, isMainFrame) => {
       if (isMainFrame) {
+        clearPageTranslation(id, true);
         if (activeTabId === id) closeAddressSuggestions();
         if (findBarTabId === id) closeFindBar();
         cancelPermissionPromptForTab(id);
@@ -2132,6 +2186,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.on('destroyed', () => {
     const existing = tabs.get(id);
     if (!existing || existing.view.webContents !== contents) return;
+    clearPageTranslation(id);
     tabs.delete(id);
     cancelPermissionPromptForTab(id);
     blockedPopupTargets.delete(id);
@@ -2441,7 +2496,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation', 'continue_insecure_http',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
-      'get_settings', 'update_settings', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
+      'get_settings', 'update_settings', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'set_recording_paused', 'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'list_bookmark_folders',
       'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download', 'download_action', 'retry_download', 'remove_download', 'trash_download', 'check_download_files',
@@ -2451,7 +2506,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
     selection: new Set(['finish_area_capture', 'cancel_area_capture']),
     panel: new Set([
-      'get_settings', 'update_settings', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks',
+      'get_settings', 'update_settings', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks',
       'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'open_certificate_info',
       'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked',
       'list_bookmark_folders', 'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark', 'update_bookmark',
@@ -2848,10 +2903,74 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         nativeTheme.themeSource = args.theme;
       }
       adBlockEnabled = updated.adBlockEnabled;
+      if (args.pageTranslationEnabled === false) {
+        for (const [tabId, job] of pageTranslationJobs) { job.cancelled = true; job.modelAbort.abort(); if (!job.contents.isDestroyed()) job.contents.send('bagini:translation:restore'); pageTranslationJobs.delete(tabId); delete job.tab.info.translationStatus; delete job.tab.info.translationProgress; emitTabsForTab(job.tab); }
+        for (const tab of allBrowserTabs()) { delete tab.info.translationStatus; delete tab.info.translationProgress; emitTabsForTab(tab); }
+        unloadTranslationModel();
+      } else if (args.pageTranslationEnabled === true) {
+        for (const tab of allBrowserTabs()) detectTranslationOfferForTab(tab);
+      }
+      if (Array.isArray(args.translationNeverSites)) {
+        for (const tab of allBrowserTabs()) {
+          if (!canOfferTranslation(tab)) {
+            const job = pageTranslationJobs.get(tab.info.id);
+            if (job) { job.cancelled = true; job.modelAbort.abort(); pageTranslationJobs.delete(tab.info.id); if (!job.contents.isDestroyed()) job.contents.send('bagini:translation:restore'); }
+            delete tab.info.translationStatus; delete tab.info.translationProgress;
+            emitTabsForTab(tab);
+          } else if (!tab.info.translationStatus) detectTranslationOfferForTab(tab);
+        }
+      }
       const settings = { ...updated, recordingPaused };
       emit('settings-changed', settings);
       syncAddressSuggestionsTheme();
       return settings;
+    }
+    case 'start_page_translation': {
+      if (!database.settings().pageTranslationEnabled) throw new Error('Sayfa çevirisi ayarlarda kapalı.');
+      const tab = activeTabId ? tabs.get(activeTabId) : undefined;
+      const pageUrl = tab ? isWebUrl(tab.info.url) : null;
+      if (!tab || !pageUrl || database.settings().translationNeverSites.includes(pageUrl.hostname.toLowerCase())) throw new Error('Bu sayfa çevrilemiyor.');
+      if (!['available', 'failed'].includes(tab.info.translationStatus ?? '')) throw new Error('Bu sayfa için çeviri önerisi yok.');
+      clearPageTranslation(tab.info.id, true);
+      const job: PageTranslationJob = { requestId: randomUUID(), tabId: tab.info.id, tab, contents: tab.view.webContents, modelDir: null, cancelled: false, modelAbort: new AbortController(), chain: Promise.resolve(), done: 0, total: 0, initialComplete: false };
+      pageTranslationJobs.set(tab.info.id, job);
+      tab.info.translationStatus = 'downloading'; tab.info.translationProgress = 0; emitTabs();
+      try {
+        const dir = await prepareTranslationModels((current, total) => {
+          if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job) return;
+          job.tab.info.translationProgress = total ? Math.floor(current / total * 100) : 0; emitTabsForTab(job.tab);
+        }, job.modelAbort.signal);
+        if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job) return;
+        job.modelDir = dir; tab.info.translationStatus = 'translating'; tab.info.translationProgress = 0;
+        tab.view.webContents.send('bagini:translation:start', { requestId: job.requestId }); emitTabsForTab(tab);
+      } catch (error) {
+        if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job) return;
+        if (pageTranslationJobs.get(job.tabId) === job) { tab.info.translationStatus = 'failed'; tab.info.translationProgress = undefined; pageTranslationJobs.delete(job.tabId); emitTabs(); }
+        throw error;
+      }
+      return;
+    }
+    case 'cancel_page_translation': {
+      const tab = activeTabId ? tabs.get(activeTabId) : undefined;
+      if (!tab) return;
+      const job = pageTranslationJobs.get(tab.info.id); if (job) { job.cancelled = true; job.modelAbort.abort(); }
+      pageTranslationJobs.delete(tab.info.id); tab.view.webContents.send('bagini:translation:cancel');
+      tab.info.translationStatus = job?.done ? 'translated' : 'available'; tab.info.translationProgress = job?.done ? Math.floor(job.done / Math.max(job.total, job.done) * 100) : undefined; emitTabs(); return;
+    }
+    case 'restore_page_translation': {
+      const tab = activeTabId ? tabs.get(activeTabId) : undefined; if (!tab) return;
+      const job = pageTranslationJobs.get(tab.info.id); if (job) { job.cancelled = true; job.modelAbort.abort(); }
+      pageTranslationJobs.delete(tab.info.id); tab.view.webContents.send('bagini:translation:restore');
+      if (canOfferTranslation(tab)) tab.info.translationStatus = 'available'; else delete tab.info.translationStatus;
+      delete tab.info.translationProgress; emitTabs(); return;
+    }
+    case 'ignore_translation_site': {
+      const tab = activeTabId ? tabs.get(activeTabId) : undefined; const pageUrl = tab ? isWebUrl(tab.info.url) : null;
+      if (!tab || !pageUrl) return;
+      const settings = database.settings();
+      database.updateSettings({ translationNeverSites: [...new Set([...settings.translationNeverSites, pageUrl.hostname.toLowerCase()])] });
+      clearPageTranslation(tab.info.id, true); emitTabs();
+      emit('settings-changed', { ...database.settings(), recordingPaused }); return;
     }
     case 'set_recording_paused': return setRecordingPaused(args.paused);
     case 'capture_screenshot': {
@@ -3455,6 +3574,43 @@ app.whenReady().then(async () => {
     }
     return response;
   });
+  const translationJobForEvent = (event: Electron.IpcMainEvent, requestId: unknown) => {
+    if (typeof requestId !== 'string' || event.sender.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return null;
+    const job = [...pageTranslationJobs.values()].find((candidate) => candidate.requestId === requestId && candidate.contents === event.sender);
+    return job && !job.cancelled ? job : null;
+  };
+  ipcMain.on('bagini:translation:count', (event, message: { requestId?: unknown; total?: unknown }) => {
+    const job = translationJobForEvent(event, message?.requestId);
+    if (!job || !Number.isSafeInteger(message.total) || Number(message.total) < 0 || Number(message.total) > 200_000) return;
+    job.total = Number(message.total);
+  });
+  ipcMain.on('bagini:translation:nodes', (event, message: { requestId?: unknown; nodes?: unknown }) => {
+    const job = translationJobForEvent(event, message?.requestId);
+    if (!job || !job.modelDir || !Array.isArray(message.nodes) || message.nodes.length > 80) return;
+    const nodes = message.nodes.filter((node): node is { id: string; text: string } => Boolean(node && typeof node === 'object' && typeof node.id === 'string' && node.id.length < 80 && typeof node.text === 'string' && node.text.length > 0 && node.text.length <= 20_000));
+    if (!nodes.length) return;
+    job.chain = job.chain.then(async () => {
+      if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job || !job.modelDir || job.contents.isDestroyed()) return;
+      const translated = await Promise.all(nodes.map(async (node) => ({ id: node.id, text: await translateText(node.text, job.modelDir!) })));
+      if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job || job.contents.isDestroyed()) return;
+      job.done += translated.length;
+      job.contents.send('bagini:translation:apply', { requestId: job.requestId, nodes: translated });
+      if (job.tab.info.translationStatus === 'translating') job.tab.info.translationProgress = job.total ? Math.min(99, Math.floor(job.done / job.total * 100)) : 0;
+      if ([...tabs.values()].includes(job.tab)) emitTabs();
+    }).catch((error) => {
+      if (pageTranslationJobs.get(job.tabId) !== job) return;
+      job.tab.info.translationStatus = 'failed'; job.tab.info.translationProgress = undefined;
+      job.contents.send('bagini:translation:cancel'); pageTranslationJobs.delete(job.tabId); emitTabs();
+      writeCrashDiagnostic('Translation', 'worker-error', error instanceof Error ? error.name : 'Error');
+    });
+  });
+  ipcMain.on('bagini:translation:complete', (event, requestId: unknown) => {
+    const job = translationJobForEvent(event, requestId); if (!job) return;
+    job.chain = job.chain.then(() => {
+      if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job) return;
+      job.initialComplete = true; job.tab.info.translationStatus = 'translated'; job.tab.info.translationProgress = 100; emitTabs();
+    });
+  });
   ipcMain.on('bagini:zoom-wheel', (event, direction: unknown) => {
     if (direction !== 'in' && direction !== 'out') return;
     const tab = [...tabs.values()].find((candidate) => candidate.view.webContents === event.sender);
@@ -3743,6 +3899,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', (event) => {
+  unloadTranslationModel();
   if (tabs.size > 0) persistOpenTabs();
   if (quitting) return;
   quitting = true;

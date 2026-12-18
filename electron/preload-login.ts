@@ -47,6 +47,72 @@ function installCtrlWheelZoomHook() {
   }, { passive: false, capture: true });
 }
 
+function installPageTranslationHooks() {
+  if (window !== window.top || !['http:', 'https:'].includes(location.protocol)) return;
+  type TextRecord = { node: Text; source: string };
+  type Original = { node: Text; original: string; translated: string };
+  let requestId: string | null = null;
+  let sequence = 0;
+  let seen = new WeakSet<Text>();
+  let records = new Map<string, TextRecord>();
+  const originals = new Map<string, Original>();
+  let observer: MutationObserver | null = null;
+  const exclusions = 'code,pre,script,style,form,textarea,input,select,option,button,kbd,[contenteditable="true"]';
+  const sendNodes = (nodes: Text[], id: string, countAll = false) => {
+    const eligible = nodes.filter((node) => node.data.trim() && node.data.length <= 20_000 && node.parentElement && !node.parentElement.closest(exclusions) && !seen.has(node));
+    const entries = eligible.map((node) => {
+      seen.add(node); const key = String(++sequence); records.set(key, { node, source: node.data }); return { id: key, text: node.data };
+    });
+    if (countAll) ipcRenderer.send('bagini:translation:count', { requestId: id, total: entries.length });
+    for (let i = 0; i < entries.length; i += 80) ipcRenderer.send('bagini:translation:nodes', { requestId: id, nodes: entries.slice(i, i + 80) });
+    if (countAll) ipcRenderer.send('bagini:translation:complete', id);
+  };
+  const collectFullPage = (id: string) => {
+    const nodes: Text[] = [];
+    const walker = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_TEXT);
+    let current: Node | null;
+    while ((current = walker.nextNode())) if (current instanceof Text) nodes.push(current);
+    sendNodes(nodes, id, true);
+    observer?.disconnect();
+    observer = new MutationObserver((recordsList) => {
+      const added: Text[] = [];
+      for (const record of recordsList) for (const root of record.addedNodes) {
+        if (root instanceof Text) added.push(root);
+        else if (root instanceof Element) {
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          let current: Node | null; while ((current = walker.nextNode())) if (current instanceof Text) added.push(current);
+        }
+      }
+      if (requestId) sendNodes(added, requestId);
+    });
+    observer.observe(document.body ?? document.documentElement, { childList: true, subtree: true });
+  };
+  ipcRenderer.on('bagini:translation:start', (_event, payload: { requestId?: unknown }) => {
+    if (typeof payload?.requestId !== 'string') return;
+    requestId = payload.requestId; seen = new WeakSet<Text>(); records = new Map(); sequence = 0;
+    collectFullPage(requestId);
+  });
+  ipcRenderer.on('bagini:translation:apply', (_event, payload: { requestId?: unknown; nodes?: unknown }) => {
+    if (payload?.requestId !== requestId || !Array.isArray(payload.nodes)) return;
+    for (const result of payload.nodes) {
+      if (!result || typeof result !== 'object') continue;
+      const item = result as { id?: unknown; text?: unknown };
+      if (typeof item.id !== 'string' || typeof item.text !== 'string') continue;
+      const record = records.get(item.id);
+      if (!record || !record.node.isConnected || record.node.data !== record.source) continue;
+      originals.set(item.id, { node: record.node, original: record.source, translated: item.text });
+      record.node.data = item.text;
+    }
+  });
+  const stop = () => { observer?.disconnect(); observer = null; requestId = null; };
+  ipcRenderer.on('bagini:translation:cancel', stop);
+  ipcRenderer.on('bagini:translation:restore', () => {
+    stop();
+    for (const item of originals.values()) if (item.node.isConnected && item.node.data === item.translated) item.node.data = item.original;
+    originals.clear(); records.clear(); seen = new WeakSet<Text>();
+  });
+}
+
 try {
   if (isLauncher()) {
     contextBridge.exposeInMainWorld('baginLauncher', {
@@ -61,6 +127,7 @@ try {
     });
   }
   installCtrlWheelZoomHook();
+  installPageTranslationHooks();
   installPasswordHooks();
   ipcRenderer.send('bagini:login-preload-ready');
 } catch (error) {

@@ -6,7 +6,7 @@ import { Icon } from './components/Icon';
 import { AddressSuggestionGate } from './lib/address-suggestion-gate';
 import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_SEARCH_ENGINE } from '../shared/default-settings';
 
-type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[] };
+type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
 type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
 type DisplaySourcePrompt = { id: string; origin: string; audioRequested: boolean; sources: { index: number; name: string }[] };
 type SecurityWarning = { tabId: string; url: string; error: string; kind?: 'certificate' | 'connection' };
@@ -20,6 +20,8 @@ type Settings = {
   setupComplete: boolean;
   language: 'tr' | 'en';
   theme: 'dark' | 'light' | 'system';
+  pageTranslationEnabled: boolean;
+  translationNeverSites: string[];
 };
 type Bookmark = { id: number; title: string; url: string; folder: string | null; folderId: number | null; sortOrder: number; createdAt: string };
 type BookmarkFolder = { id: number; name: string; parentId: number | null; sortOrder: number; count: number };
@@ -48,6 +50,8 @@ const defaults: Settings = {
   setupComplete: false,
   language: 'tr',
   theme: 'system',
+  pageTranslationEnabled: true,
+  translationNeverSites: [],
 };
 
 const translations = {
@@ -55,7 +59,7 @@ const translations = {
     tabs: 'Sekmeler', newTab: 'Yeni sekme', closeTab: 'Sekmeyi kapat', back: 'Geri', forward: 'İleri', reload: 'Yenile', copyAddress: 'Adres bağlantısını kopyala', copiedAddress: 'Adres panoya kopyalandı.', credentialSaved: 'Giriş bilgisi parola kasasına kaydedildi.',
     minimizeWindow: 'Küçült', maximizeWindow: 'Büyüt', closeWindow: 'Pencereyi kapat',
     historyView: 'Geçmiş', clearHistory: 'Geçmişi temizle', searchHistory: 'Geçmişte ara', noHistory: 'Kayıtlı gezinme yok.', deleteHistory: 'Geçmiş kaydını sil', newWindow: 'Yeni pencere', printPage: 'Sayfayı yazdır',
-    about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz.',
+    about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz. Sayfa çevirisi cihazda çalışır; sayfa metni dışarı gönderilmez. Çeviri modeli ilk kullanımda indirilir.',
     adBlock: 'Reklamları Gizle', adBlockHint: 'Bilinen reklam ve takip alan adlarını engeller', screenshot: 'Ekran Görüntüsü Al', screenshotTab: 'Geçerli Sekme', screenshotWindow: 'Pencere', screenshotArea: 'Seçili Alan', screenshotScreen: 'Tam Sayfa (kaydırma dahil)', savePng: 'Dosyaya Kaydet (PNG)', copyClipboard: 'Panoya Kopyala', closePreview: 'Kapat', savedScreenshot: 'Ekran görüntüsü kaydedildi.', copiedScreenshot: 'Ekran görüntüsü panoya kopyalandı.',
     address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
@@ -72,7 +76,7 @@ const translations = {
     tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload', copyAddress: 'Copy page address', copiedAddress: 'Address copied to clipboard.', credentialSaved: 'Sign-in saved in the password vault.',
     minimizeWindow: 'Minimize', maximizeWindow: 'Maximize', closeWindow: 'Close window',
     historyView: 'History', clearHistory: 'Clear history', searchHistory: 'Search history', noHistory: 'No history entries.', deleteHistory: 'Delete history entry', newWindow: 'New window', printPage: 'Print page',
-    about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync.',
+    about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync. Page translation runs on this device; page text is not sent elsewhere. The translation model downloads on first use.',
     adBlock: 'Hide ads', adBlockHint: 'Blocks known advertising and tracking domains', screenshot: 'Take screenshot', screenshotTab: 'Current tab', screenshotWindow: 'Window', screenshotArea: 'Selected area', screenshotScreen: 'Full page (including scroll)', savePng: 'Save as PNG', copyClipboard: 'Copy to clipboard', closePreview: 'Close', savedScreenshot: 'Screenshot saved.', copiedScreenshot: 'Screenshot copied to clipboard.',
     address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
@@ -587,6 +591,14 @@ function App() {
     void run(() => invoke(command, { id: activeId }).then(() => undefined));
   };
 
+  const startPageTranslation = () => {
+    const message = settings.language === 'tr'
+      ? 'İngilizce→Türkçe modeli yaklaşık 15,1 MB’tır ve yalnızca ilk kullanımda indirilir. Çeviri cihazınızda yapılır; sayfa metni dışarı gönderilmez. Devam edilsin mi?'
+      : 'The English→Turkish model is about 15.1 MB and downloads only on first use. Translation runs on this device; page text is not sent elsewhere. Continue?';
+    if (!window.confirm(message)) return;
+    void run(() => invoke('start_page_translation').then(() => undefined));
+  };
+
   const openPopover = (target: Exclude<Popover, null>) => {
     setPopover((current) => current === target ? null : target);
     // WebContentsView sits above the app renderer. Keep renderer popovers limited
@@ -840,6 +852,8 @@ function App() {
               ? { adBlockEnabled: value }
               : key === 'checkUpdatesOnStartup'
                 ? { checkUpdatesOnStartup: value }
+                : key === 'pageTranslationEnabled'
+                  ? { pageTranslationEnabled: value }
                 : key === 'restoreLastTabs'
                   ? { restoreLastTabs: value }
                   : { language: value };
@@ -984,6 +998,21 @@ function App() {
               aria-label={settings.language === 'tr' ? `Yakınlaştırma: ${activeTab.zoom}%, sıfırlamak için tıkla` : `Zoom: ${activeTab.zoom}%, click to reset`}
               onClick={() => void invoke('reset_page_zoom').catch((error) => setNotice(String(error)))}
             ><Icon name="search" /><span>{activeTab.zoom}%</span></button>}
+            {!bookmarkPage && activeTab?.translationStatus && <>
+              <button className="translation-action" type="button" disabled={activeTab.translationStatus === 'downloading' || activeTab.translationStatus === 'translating'} onClick={() => {
+                if (activeTab.translationStatus === 'translated') void run(() => invoke('restore_page_translation').then(() => undefined));
+                else startPageTranslation();
+              }} title={settings.language === 'tr' ? 'Çeviri cihazda yapılır; sayfa metni gönderilmez. Model ilk kullanımda indirilir.' : 'Translation runs on this device; page text is not sent. Model downloads on first use.'}>
+                <span>{activeTab.translationStatus === 'available' ? (settings.language === 'tr' ? 'Çevir' : 'Translate')
+                  : activeTab.translationStatus === 'downloading' ? `${settings.language === 'tr' ? 'Model' : 'Model'} ${activeTab.translationProgress ?? 0}%`
+                    : activeTab.translationStatus === 'translating' ? `${settings.language === 'tr' ? 'Çevriliyor' : 'Translating'} ${activeTab.translationProgress ?? 0}%`
+                      : activeTab.translationStatus === 'translated' ? (settings.language === 'tr' ? 'Orijinale dön' : 'Show original')
+                        : (settings.language === 'tr' ? 'Tekrar dene' : 'Retry')}</span>
+                {(activeTab.translationStatus === 'downloading' || activeTab.translationStatus === 'translating') && <progress className="translation-progress-bar" max={100} value={activeTab.translationProgress ?? 0} aria-label={settings.language === 'tr' ? 'Çeviri ilerlemesi' : 'Translation progress'} />}
+              </button>
+              {(activeTab.translationStatus === 'downloading' || activeTab.translationStatus === 'translating') && <button className="translation-stop" type="button" title={settings.language === 'tr' ? 'Çeviriyi iptal et' : 'Cancel translation'} aria-label={settings.language === 'tr' ? 'Çeviriyi iptal et' : 'Cancel translation'} onClick={() => void run(() => invoke('cancel_page_translation').then(() => undefined))}>×</button>}
+              {(activeTab.translationStatus === 'available' || activeTab.translationStatus === 'translated' || activeTab.translationStatus === 'failed') && <button className="translation-stop" type="button" title={settings.language === 'tr' ? 'Bu siteyi çevirme' : 'Never translate this site'} aria-label={settings.language === 'tr' ? 'Bu siteyi çevirme' : 'Never translate this site'} onClick={() => void run(() => invoke('ignore_translation_site').then(() => undefined))}>×</button>}
+            </>}
             {url && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
           </form>
         </div>

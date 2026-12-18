@@ -13,11 +13,13 @@ export type Settings = {
   setupComplete: boolean;
   language: 'tr' | 'en';
   theme: 'dark' | 'light' | 'system';
+  pageTranslationEnabled: boolean;
+  translationNeverSites: string[];
 };
 export type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 export type Bookmark = { id: number; title: string; url: string; folder: string | null; folderId: number | null; sortOrder: number; createdAt: string };
 export type BookmarkFolder = { id: number; name: string; parentId: number | null; sortOrder: number; count: number };
-export type TabInfo = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass' };
+export type TabInfo = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
 export type DownloadEntry = { id: number; url: string; path: string; fileName: string; status: string; startedAt: string; finishedAt: string | null; receivedBytes: number; totalBytes: number };
 export type LoginCredentialRow = { id: number; origin: string; usernameCipher: Uint8Array; passwordCipher: Uint8Array; createdAt: string; updatedAt: string; lastUsedAt: string | null };
 export type HistoryEntry = { id: number; title: string; url: string; visitedAt: string };
@@ -120,6 +122,8 @@ export class LocalDatabase {
     setDefault.run('ad_block_enabled', 'true');
     setDefault.run('language', 'tr');
     setDefault.run('theme', 'system');
+    setDefault.run('page_translation_enabled', 'true');
+    setDefault.run('translation_never_sites', '[]');
     setDefault.run('check_updates_on_startup', String(DEFAULT_CHECK_UPDATES_ON_STARTUP));
     setDefault.run('restore_last_tabs', 'false');
     setDefault.run('setup_complete', String(hadPreviousSettings));
@@ -147,18 +151,21 @@ export class LocalDatabase {
       setupComplete: values.get('setup_complete') === 'true',
       language,
       theme: values.get('theme') === 'dark' || values.get('theme') === 'light' ? values.get('theme') as 'dark' | 'light' : 'system',
+      pageTranslationEnabled: values.get('page_translation_enabled') !== 'false',
+      translationNeverSites: (() => { try { const sites = JSON.parse(values.get('translation_never_sites') ?? '[]'); return Array.isArray(sites) ? sites.filter((site): site is string => typeof site === 'string' && /^[a-z0-9.-]{1,253}$/i.test(site)) : []; } catch { return []; } })(),
     };
   }
 
   updateSettings(values: Partial<Settings>): Settings {
-    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language', 'theme']);
+    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language', 'theme', 'pageTranslationEnabled', 'translationNeverSites']);
     if (Object.keys(values).some((key) => !known.has(key))) throw new Error('Bilinmeyen ayar alanı.');
     if (values.searchEngine !== undefined && (typeof values.searchEngine !== 'string' || !this.searchEngines().some((engine) => engine.id === values.searchEngine))) throw new Error('Arama motoru seçimi geçersiz.');
-    for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete'] as const) {
+    for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'pageTranslationEnabled'] as const) {
       if (values[key] !== undefined && typeof values[key] !== 'boolean') throw new Error(`${key} ayarı boolean olmalı.`);
     }
     if (values.language !== undefined && values.language !== 'tr' && values.language !== 'en') throw new Error('Dil seçimi geçersiz.');
     if (values.theme !== undefined && !['dark', 'light', 'system'].includes(values.theme)) throw new Error('Tema seçimi geçersiz.');
+    if (values.translationNeverSites !== undefined && (!Array.isArray(values.translationNeverSites) || values.translationNeverSites.length > 500 || values.translationNeverSites.some((site) => typeof site !== 'string' || !/^[a-z0-9.-]{1,253}$/i.test(site)))) throw new Error('Çevrilmeyecek site listesi geçersiz.');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     if (values.searchEngine) set.run('search_engine', values.searchEngine);
     if (values.clearDataOnClose !== undefined) set.run('clear_data_on_close', String(values.clearDataOnClose));
@@ -168,6 +175,8 @@ export class LocalDatabase {
     if (values.setupComplete !== undefined) set.run('setup_complete', String(values.setupComplete));
     if (values.language) set.run('language', values.language);
     if (values.theme) set.run('theme', values.theme);
+    if (values.pageTranslationEnabled !== undefined) set.run('page_translation_enabled', String(values.pageTranslationEnabled));
+    if (values.translationNeverSites !== undefined) set.run('translation_never_sites', JSON.stringify([...new Set(values.translationNeverSites.map((site) => site.toLowerCase()))]));
     return this.settings();
   }
 

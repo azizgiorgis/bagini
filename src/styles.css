@@ -88,6 +88,11 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .address-row .icon-button svg { width: 16px; height: 16px; }
 .address-form input::placeholder { color: #777c86; }
 .address-clear { border: 0; background: transparent; color: #878c96; font-size: 1.125rem; line-height: 1; cursor: pointer; }
+.translation-action, .translation-stop { flex: 0 0 auto; min-height: 26px; border: 1px solid #454954; border-radius: 6px; background: #2a2d35; color: #eef1f5; font: inherit; font-size: 12px; cursor: pointer; }
+.translation-action { display: inline-flex; flex-direction: column; justify-content: center; gap: 1px; padding: 2px 8px; }
+.translation-progress-bar { width: 36px; height: 3px; border: 0; border-radius: 4px; accent-color: #19a989; }
+.translation-stop { width: 26px; padding: 0; font-size: 16px; }
+.translation-action:disabled { cursor: progress; opacity: .8; }
 .address-zoom { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; min-width: 54px; height: 30px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent; color: #d7dbe3; font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; }
 .address-zoom:hover { background: #343842; }
 .address-zoom svg { width: 18px; height: 18px; }
@@ -527,6 +532,8 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .engine-inputs input { color: #20232a; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-zoom { color: #3d4654; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-zoom:hover { background: #e7ebf1; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .translation-action,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .translation-stop { background: #f1f4f8; color: #263243; border-color: #cbd1dc; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-form,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .popover-search,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-page-search,
