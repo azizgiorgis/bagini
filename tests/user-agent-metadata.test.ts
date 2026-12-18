@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acceptLanguagesForLocale, buildUserAgentMetadata, serializeLowEntropyClientHints } from '../electron/user-agent-metadata.ts';
+import { acceptLanguageHeaderForLocale, acceptLanguagesForLocale, buildUserAgentMetadata, serializeLowEntropyClientHints } from '../electron/user-agent-metadata.ts';
 
 test('client hints use the runtime Chromium version and Bagin app major without claiming Google Chrome', () => {
   const result = buildUserAgentMetadata({ chromeVersion: '156.0.8123.7', appVersion: '0.1.46', platform: 'linux', arch: 'x64' });
@@ -32,4 +32,5 @@ test('serializes honest low entropy headers consistent with navigator metadata',
 
 test('builds a weighted Accept-Language list from the system locale', () => {
   assert.equal(acceptLanguagesForLocale('tr-TR'), 'tr-TR,tr,en-US,en');
+  assert.equal(acceptLanguageHeaderForLocale('tr-TR'), 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7');
 });

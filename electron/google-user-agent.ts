@@ -1,7 +1,7 @@
 // @ts-ignore Node's strip-types test runner imports the source module directly.
 import { buildUserAgentMetadata, serializeLowEntropyClientHints } from './user-agent-metadata.ts';
 
-export type ClientIdentity = 'bagin' | 'electron';
+export type ClientIdentity = 'bagin' | 'native';
 export type ClientRuntime = {
   chromeVersion: string;
   appVersion: string;
@@ -13,23 +13,23 @@ export type ClientRuntime = {
 export function clientIdentityForUrl(value: string): ClientIdentity {
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' && url.hostname.toLowerCase().replace(/\.$/, '') === 'accounts.google.com'
-      ? 'electron'
-      : 'bagin';
+    if (url.protocol === 'about:') return 'native';
+    const host = url.hostname.toLowerCase().replace(/\.$/, '');
+    const nativeHosts = ['accounts.google.com', 'accounts.youtube.com', 'consent.google.com', 'myaccount.google.com', 'ogs.google.com', 'gstatic.com', 'googleusercontent.com'];
+    return nativeHosts.some((domain) => host === domain || host.endsWith(`.${domain}`)) ? 'native' : 'bagin';
   } catch {
     return 'bagin';
   }
 }
 
-export function metadataForIdentity(runtime: ClientRuntime, identity: ClientIdentity) {
+export function transitionClientIdentity<T>(identity: ClientIdentity, current: ClientIdentity | undefined, apply: (identity: 'bagin') => T, reset: () => T): T | undefined {
+  if (identity === current) return undefined;
+  return identity === 'native' ? reset() : apply(identity);
+}
+
+export function metadataForIdentity(runtime: ClientRuntime, identity: 'bagin') {
   const metadata = buildUserAgentMetadata(runtime);
-  if (identity === 'electron') {
-    metadata.userAgentMetadata.brands = metadata.userAgentMetadata.brands.filter(({ brand }) => brand !== 'Bagin');
-    metadata.userAgentMetadata.fullVersionList = metadata.userAgentMetadata.fullVersionList.filter(({ brand }) => brand !== 'Bagin');
-    const version = runtime.electronVersion || '0.0.0';
-    metadata.userAgentMetadata.brands.push({ brand: 'Electron', version: version.split('.')[0] || '0' });
-    metadata.userAgentMetadata.fullVersionList.push({ brand: 'Electron', version });
-  } else if (!metadata.userAgentMetadata.brands.some(({ brand }) => brand === 'Bagin')) {
+  if (!metadata.userAgentMetadata.brands.some(({ brand }) => brand === 'Bagin')) {
     const version = runtime.appVersion || '0.0.0';
     metadata.userAgentMetadata.brands.push({ brand: 'Bagin', version: version.split('.')[0] || '0' });
     metadata.userAgentMetadata.fullVersionList.push({ brand: 'Bagin', version });

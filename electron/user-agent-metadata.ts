@@ -66,3 +66,9 @@ export function acceptLanguagesForLocale(localeInput: string) {
     return true;
   }).join(',');
 }
+
+export function acceptLanguageHeaderForLocale(localeInput: string) {
+  return acceptLanguagesForLocale(localeInput).split(',').map((language, index) =>
+    index === 0 ? language : `${language};q=${(1 - index / 10).toFixed(1)}`,
+  ).join(',');
+}

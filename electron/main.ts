@@ -11,8 +11,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
 import { DownloadProgressThrottle } from './download-progress.js';
 import { downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
-import { acceptLanguagesForLocale } from './user-agent-metadata.js';
-import { clientIdentityForUrl, metadataForIdentity, requestHeadersForIdentity } from './google-user-agent.js';
+import { acceptLanguageHeaderForLocale } from './user-agent-metadata.js';
+import { clientIdentityForUrl, metadataForIdentity, requestHeadersForIdentity, transitionClientIdentity } from './google-user-agent.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
@@ -66,7 +66,7 @@ const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.jso
   version?: string;
   author?: string;
 };
-const clientHintOverrides = new WeakMap<Electron.WebContents, 'bagin' | 'electron'>();
+const clientHintOverrides = new WeakMap<Electron.WebContents, 'bagin' | 'native'>();
 let database: LocalDatabase;
 const secretStorage = new ElectronSecretStorage();
 let vault: LoginVault;
@@ -213,7 +213,6 @@ function contextForSender(sender: Electron.WebContents): BrowserWindowContext | 
 }
 
 app.setName('Bagin');
-app.userAgentFallback = chromeCompatibleUserAgent;
 const testUserDataPath = loginE2eMode ? loginE2eUserDataPath : securityE2eMode ? securityE2eUserDataPath : uiZoomE2eMode ? uiZoomE2eUserDataPath : undefined;
 if (uiZoomE2eMode && !testUserDataPath) throw new Error('UI zoom E2E requires an isolated userData directory.');
 const requestedDevProfilePath = !app.isPackaged ? process.env.BAGIN_DEV_PROFILE_DIR?.trim() : undefined;
@@ -586,25 +585,33 @@ function clientRuntime() {
 function configureClientHints(contents: Electron.WebContents, navigationUrl = contents.getURL()) {
   if (contents.isDestroyed()) return;
   const identity = clientIdentityForUrl(navigationUrl);
-  if (clientHintOverrides.get(contents) === identity) return;
-  const userAgent = identity === 'electron' ? electronDefaultUserAgent : chromeCompatibleUserAgent;
-  const metadata = metadataForIdentity(clientRuntime(), identity);
-  contents.setUserAgent(userAgent);
-  try {
-    if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
-    clientHintOverrides.set(contents, identity);
-    void contents.debugger.sendCommand('Emulation.setUserAgentOverride', {
-      userAgent,
-      platform: metadata.navigatorPlatform,
-      userAgentMetadata: metadata.userAgentMetadata,
-    }).catch(() => {
-      if (clientHintOverrides.get(contents) === identity) clientHintOverrides.delete(contents);
+  const current = clientHintOverrides.get(contents);
+  transitionClientIdentity(identity, current, (siteIdentity) => {
+    const userAgent = chromeCompatibleUserAgent;
+    const metadata = metadataForIdentity(clientRuntime(), siteIdentity);
+    contents.setUserAgent(userAgent);
+    clientHintOverrides.set(contents, siteIdentity);
+    try {
+      if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
+      void contents.debugger.sendCommand('Emulation.setUserAgentOverride', {
+        userAgent,
+        platform: metadata.navigatorPlatform,
+        userAgentMetadata: metadata.userAgentMetadata,
+      }).catch(() => {
+        if (clientHintOverrides.get(contents) === siteIdentity && !contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach();
+        writeCrashDiagnostic('Browser', 'client-hints-setup-failed');
+      });
+    } catch {
+      writeCrashDiagnostic('Browser', 'client-hints-attach-failed');
       if (!contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach();
-      writeCrashDiagnostic('Browser', 'client-hints-setup-failed');
-    });
-  } catch {
-    writeCrashDiagnostic('Browser', 'client-hints-attach-failed');
-  }
+    }
+  }, () => {
+    if (current === 'bagin') {
+      contents.setUserAgent(electronDefaultUserAgent);
+      if (contents.debugger.isAttached()) contents.debugger.detach();
+    }
+    clientHintOverrides.set(contents, 'native');
+  });
 }
 
 function cookieSiteKey(value: string): string | null {
@@ -631,11 +638,18 @@ function installAdBlocker() {
   });
   webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
     let headers = { ...details.requestHeaders };
-    if (details.url.startsWith('https://')) {
-      const identity = clientIdentityForUrl(details.url);
-      const userAgent = identity === 'electron' ? electronDefaultUserAgent : chromeCompatibleUserAgent;
-      const metadata = metadataForIdentity(clientRuntime(), identity).userAgentMetadata;
-      headers = requestHeadersForIdentity(headers, userAgent, metadata);
+    const identity = clientIdentityForUrl(details.url);
+    if (identity === 'bagin') {
+      const acceptLanguage = acceptLanguageHeaderForLocale(app.getLocale());
+      for (const key of Object.keys(headers)) if (key.toLowerCase() === 'accept-language') delete headers[key];
+      headers['Accept-Language'] = acceptLanguage;
+      if (details.url.startsWith('https://')) {
+        const metadata = metadataForIdentity(clientRuntime(), identity).userAgentMetadata;
+        headers = requestHeadersForIdentity(headers, chromeCompatibleUserAgent, metadata);
+      } else {
+        for (const key of Object.keys(headers)) if (key.toLowerCase() === 'user-agent') delete headers[key];
+        headers['User-Agent'] = chromeCompatibleUserAgent;
+      }
     }
     if (thirdPartyCookiesBlockedEnabled && details.initiatorOrigin) {
       const initiator = cookieSiteKey(details.initiatorOrigin);
@@ -3434,7 +3448,6 @@ app.whenReady().then(async () => {
   ipcMain.on('bagini:login-preload-ready', () => { if (loginE2eMode) console.info('LOGIN_TEST_STAGE preload-ready'); });
   ipcMain.on('bagini:login-preload-failed', (event, name) => { if (loginE2eMode) console.info(`LOGIN_TEST_STAGE preload-failed name=${typeof name === 'string' ? name : 'Error'}`); });
   browserSession = session.fromPartition(sharedSessionPartition);
-  browserSession.setUserAgent(chromeCompatibleUserAgent, acceptLanguagesForLocale(app.getLocale()));
   if (loginE2eMode || securityE2eMode) {
     browserSession.setCertificateVerifyProc((request, callback) => {
       callback(request.hostname === '127.0.0.1' ? 0 : -3);
