@@ -60,11 +60,12 @@ export function panelResizeBounds(input: {
   width: number;
   height: number;
   edge: 'left' | 'right';
+  maxHeight?: number;
 }): { x: number; y: number; width: number; height: number } {
   const { guide, workArea, edge } = input;
   const place = guide.place;
   const width = Math.max(1, Math.min(Math.round(input.width), workArea.width));
-  const height = Math.max(1, Math.min(Math.round(input.height), workArea.height));
+  const height = Math.max(1, Math.min(Math.round(input.height), workArea.height, input.maxHeight ?? workArea.height));
   const x = clamp(
     edge === 'right' ? guide.right - width : guide.left,
     workArea.x,
@@ -76,4 +77,25 @@ export function panelResizeBounds(input: {
     workArea.y + workArea.height - height,
   );
   return { x, y, width, height };
+}
+
+// Computes the final pixel size for a bar menu panel from the menu's measured
+// content size (which already includes the panel chrome padding). Width is
+// clamped to [240, 360]; height is clamped to the work area, and for the overflow
+// menu additionally to 480px and to the space below the toolbar so it can never
+// cover the toolbar.
+export function barMenuSize(input: {
+  width: number;
+  height: number;
+  workArea: PanelWorkArea;
+  top: number;
+  overflow: boolean;
+}): { width: number; height: number } {
+  const { workArea, top, overflow } = input;
+  const width = Math.min(Math.max(240, Math.round(input.width)), 360, workArea.width);
+  const maxHeight = overflow
+    ? Math.min(480, workArea.y + workArea.height - top - 12)
+    : workArea.height - 24;
+  const height = Math.min(Math.max(40, Math.round(input.height)), Math.max(1, maxHeight), workArea.height);
+  return { width: Math.max(1, width), height: Math.max(1, height) };
 }

@@ -18,7 +18,7 @@ import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { contentTopOffset, tabViewBounds } from './tab-bounds.js';
-import { panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
+import { barMenuSize, panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
 import { canOfferSelectedTextTranslation, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, translateText, translationPairForLanguages, unloadTranslationModel, type TranslationPair } from './page-translation.js';
 import { classifyNavigationError } from './navigation-error.js';
 import { localFileUrlsFromArgs } from './open-file-args.js';
@@ -1539,10 +1539,11 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
   barPanelGuide = mode.startsWith('bar-')
     ? { left: rawGuideLeft, top: rawGuideTop, right: rawGuideLeft + panelWidth, bottom: rawGuideTop + panelHeight, place: anchor.place ?? 'below' }
     : null;
+  const isBarMenu = mode.startsWith('bar-');
   panelWindow = new BrowserWindow({
     x, y, width: panelWidth, height: panelHeight, parent: mainWindow, frame: false,
-    resizable: false, show: false, skipTaskbar: true, autoHideMenuBar: true,
-    backgroundColor: database.settings().theme === 'light' || (database.settings().theme === 'system' && nativeTheme.shouldUseDarkColors === false) ? '#eef1f5' : '#191b20',
+    resizable: false, show: false, skipTaskbar: true, autoHideMenuBar: true, transparent: isBarMenu,
+    backgroundColor: isBarMenu ? '#00000000' : database.settings().theme === 'light' || (database.settings().theme === 'system' && nativeTheme.shouldUseDarkColors === false) ? '#eef1f5' : '#191b20',
     webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });
   const opened = panelWindow;
@@ -1569,7 +1570,7 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
       if (opened.isDestroyed() || opened.webContents.isDestroyed()) return;
       if (mode === 'passwords') opened.showInactive();
       else opened.show();
-      if (mode.startsWith('bar-')) opened.setPosition(x, y);
+      if (isBarMenu) opened.setPosition(x, y);
       emit('panel-opened', { mode });
     })
     .catch(() => { if (!opened.isDestroyed()) opened.close(); });
@@ -3242,11 +3243,12 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (!Number.isFinite(width) || !Number.isFinite(height)) throw new Error('Geçersiz panel boyutu.');
       const bounds = panelWindow.getBounds();
       const workArea = screen.getDisplayMatching(bounds).workArea;
+      const overflow = mode === 'bar-overflow';
+      const guide = overflow ? { ...barPanelGuide, place: 'below' as const } : barPanelGuide;
+      const size = barMenuSize({ width, height, workArea, top: guide.top, overflow });
       panelWindow.setBounds(panelResizeBounds({
-        guide: barPanelGuide, workArea,
-        width: Math.max(120, Math.min(600, width)),
-        height: Math.max(40, Math.min(800, Math.min(height, workArea.height - 24))),
-        edge: mode === 'bar-overflow' ? 'right' : 'left',
+        guide, workArea, width: size.width, height: size.height,
+        edge: overflow ? 'right' : 'left',
       }));
       return;
     }

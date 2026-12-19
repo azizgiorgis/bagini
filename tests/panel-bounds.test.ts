@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { panelAnchorPosition, panelResizeBounds } from '../electron/panel-bounds.ts';
+import { barMenuSize, panelAnchorPosition, panelResizeBounds } from '../electron/panel-bounds.ts';
 
 const workArea = { x: 0, y: 0, width: 1280, height: 766 };
 
@@ -51,4 +51,18 @@ test('panelResizeBounds clamps inside the work area', () => {
   assert.equal(result.y + result.height <= workArea.y + workArea.height, true);
   assert.equal(result.x, 940);
   assert.equal(result.y, 566);
+});
+
+test('barMenuSize clamps width to [240,360] and height to the work area', () => {
+  assert.deepEqual(barMenuSize({ width: 150, height: 100, workArea, top: 121, overflow: false }), { width: 240, height: 100 });
+  assert.deepEqual(barMenuSize({ width: 500, height: 100, workArea, top: 121, overflow: false }), { width: 360, height: 100 });
+  assert.deepEqual(barMenuSize({ width: 300, height: 900, workArea, top: 121, overflow: false }), { width: 300, height: 742 });
+});
+
+test('barMenuSize caps the overflow menu at 480px and never covers the toolbar', () => {
+  const size = barMenuSize({ width: 300, height: 900, workArea, top: 122, overflow: true });
+  assert.equal(size.height, 480);
+  // With a top near the bottom of the work area the cap shrinks further.
+  const low = barMenuSize({ width: 300, height: 900, workArea, top: 700, overflow: true });
+  assert.equal(low.height, Math.min(480, workArea.y + workArea.height - 700 - 12));
 });

@@ -1011,10 +1011,11 @@ function App() {
   const openBarListPanel = (kind: 'dropdown' | 'overflow', key: string, rect: { left: number; right: number; top: number; bottom: number }, leaves: BarPanelLeaf[], title: string | null) => {
     const width = 300;
     const height = (title ? 34 : 0) + Math.max(1, leaves.length) * 36 + 14;
-    const below = rect.bottom + height <= window.innerHeight - 8;
+    const below = kind === 'overflow' ? true : rect.bottom + height <= window.innerHeight - 8;
     const x = kind === 'overflow' ? Math.max(8, rect.right - width) : Math.max(8, rect.left);
+    const barBottom = document.querySelector('.bookmark-bar-row')?.getBoundingClientRect().bottom ?? rect.bottom;
     openBarPanel(kind === 'overflow' ? 'bar-overflow' : 'bar-dropdown',
-      barMenuAnchor(x, below ? rect.bottom - 2 : rect.top, width, height, below), { width, height },
+      barMenuAnchor(x, below ? barBottom - 2 : rect.top, width, height, below), { width, height },
       { t: kind, title, leaves });
     setBarMenu({ kind, key });
   };
