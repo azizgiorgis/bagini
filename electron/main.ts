@@ -1,9 +1,9 @@
-import { app, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, net, safeStorage, screen, session, shell } from 'electron';
+import { app, autoUpdater as electronAutoUpdater, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, net, safeStorage, screen, session, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { access } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { appendFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { access, stat } from 'node:fs/promises';
 import { connect as tlsConnect } from 'node:tls';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -32,7 +32,7 @@ const electronDefaultUserAgent = app.userAgentFallback;
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
-  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html', 'network-error.html', 'network-error.js']
+  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html', 'network-error.html', 'network-error.js', 'network-error.css', 'network-error-theme.js']
     .map((file) => path.resolve(here, `../electron/${file}`)),
 ]);
 const networkErrorPagePath = path.resolve(here, '../electron/network-error.html');
@@ -1190,6 +1190,7 @@ function showNavigationErrorPage(tab: BrowserTab, warning: CertificateWarning) {
     code: warning.errorCode,
     host: warning.host,
     language: browserLanguage(),
+    theme: database.settings().theme,
     httpFallbackAllowed: String(warning.httpFallbackAllowed),
   };
   void tab.view.webContents.loadFile(path.join(here, '../electron/network-error.html'), { query }).catch(() => {
@@ -1963,6 +1964,7 @@ function handleBrowserShortcut(
   event: { preventDefault: () => void },
   input: { type: string; key: string; control?: boolean; meta?: boolean; shift?: boolean; alt?: boolean; code?: string },
   targetTabId?: string,
+  allowNewWindow = true,
 ) {
   if (input.type !== 'keyDown') return;
   const key = input.key.toLowerCase();
@@ -1977,6 +1979,7 @@ function handleBrowserShortcut(
     event.preventDefault();
     if (id) closeTab(id);
   } else if (modified && key === 'n') {
+    if (!allowNewWindow) return;
     event.preventDefault();
     openNewBrowserWindow();
   } else if (input.key === 'F5' || (modified && key === 'r')) {
@@ -3314,7 +3317,24 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       }
       return database.downloads().map(downloadEntryForUi);
     }
-    case 'clear_finished_downloads': database.clearFinishedDownloads(); emit('downloads-changed', database.downloads().map(downloadEntryForUi)); return;
+    case 'clear_finished_downloads': {
+      const activeIds = [...activeDownloadItems.keys()];
+      const stats = database.downloadCleanupStats(activeIds);
+      if (!stats.removable) return { removed: 0, activeKept: stats.activeKept };
+      const confirmationOptions: Electron.MessageBoxOptions = {
+        type: 'warning', title: browserLanguage() === 'tr' ? 'İndirmeleri temizle' : 'Clear downloads',
+        message: browserLanguage() === 'tr' ? `${stats.removable} kayıt listeden kaldırılacak. Dosyalar silinmeyecek.` : `${stats.removable} records will be removed from the list. Files will not be deleted.`,
+        buttons: [browserLanguage() === 'tr' ? 'Temizle' : 'Clear', browserLanguage() === 'tr' ? 'İptal' : 'Cancel'], defaultId: 1, cancelId: 1,
+      };
+      const confirmation = mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showMessageBox(mainWindow, confirmationOptions)
+        : await dialog.showMessageBox(confirmationOptions);
+      if (confirmation.response !== 0) return { removed: 0, activeKept: stats.activeKept, cancelled: true };
+      const removed = database.clearFinishedDownloads([...activeDownloadItems.keys()]);
+      const activeKept = database.downloadCleanupStats([...activeDownloadItems.keys()]).activeKept;
+      emit('downloads-changed', database.downloads().map(downloadEntryForUi));
+      return { removed, activeKept };
+    }
     case 'list_login_credentials': {
       if (!secretStorage.isAvailable()) { await showPasswordStorageWarning(); throw new Error('Güvenli yerel depolama kullanılamıyor.'); }
       return vault.list(String(args.search ?? '').slice(0, 200));
@@ -3351,7 +3371,74 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       try { await autoUpdater.downloadUpdate(); } catch (error) { emit('update-status', { state: 'error', message: String(error) }); }
       return;
     }
-    case 'install_update': autoUpdater.quitAndInstall(); return;
+    case 'install_update': {
+      if (process.platform !== 'linux') { autoUpdater.quitAndInstall(); return; }
+      const helper = (autoUpdater as unknown as { downloadedUpdateHelper?: { file?: string; downloadedFileInfo?: { sha512?: string }; fileInfo?: { info?: { size?: number } } } }).downloadedUpdateHelper;
+      const file = helper?.file;
+      const failInstall = async (message: string) => {
+        const options: Electron.MessageBoxOptions = { type: 'error', title: 'Güncelleme kurulamadı', message, buttons: ['Tamam'] };
+        const result = mainWindow && !mainWindow.isDestroyed()
+          ? await dialog.showMessageBox(mainWindow, options)
+          : await dialog.showMessageBox(options);
+        return result.response;
+      };
+      if (!file || !path.isAbsolute(file) || !helper?.downloadedFileInfo) {
+        await failInstall('İndirilen .deb paketi bulunamadı veya yolu geçersiz. Lütfen güncellemeyi yeniden indirin.'); return;
+      }
+      const manualInstallCommand = `sudo dpkg -i '${file.replace(/'/g, "'\\''")}'`;
+      try {
+        const details = await stat(file);
+        if (!details.isFile() || details.size <= 0) throw new Error('empty');
+        const expectedSize = helper.fileInfo?.info?.size;
+        if (typeof expectedSize === 'number' && expectedSize > 0 && details.size !== expectedSize) throw new Error('size mismatch');
+        const expectedHash = helper.downloadedFileInfo?.sha512;
+        if (expectedHash) {
+          const hash = createHash('sha512');
+          await new Promise<void>((resolve, reject) => {
+            const stream = createReadStream(file);
+            stream.on('data', (chunk) => hash.update(chunk));
+            stream.once('error', reject);
+            stream.once('end', resolve);
+          });
+          if (hash.digest('base64') !== expectedHash) throw new Error('checksum mismatch');
+        }
+      } catch {
+        await failInstall(`İndirilen .deb paketi eksik veya doğrulanamadı. Kurulum başlamadı. Elle kurmak için: ${manualInstallCommand}`); return;
+      }
+      const findExecutable = async (name: string) => {
+        for (const directory of (process.env.PATH ?? '').split(path.delimiter).filter(path.isAbsolute)) {
+          const candidate = path.join(directory, name);
+          try { await access(candidate, 1); return candidate; } catch { /* try next PATH entry */ }
+        }
+        return null;
+      };
+      const pkexec = await findExecutable('pkexec');
+      const dpkg = await findExecutable('dpkg');
+      const apt = await findExecutable('apt');
+      const aptGet = await findExecutable('apt-get');
+      if (!pkexec) { await failInstall(`Kurulum için yetki aracı bulunamadı; şu komutla elle kurabilirsiniz: ${manualInstallCommand}`); return; }
+      if (!dpkg && !apt) { await failInstall(`Paket yöneticisi bulunamadı; şu komutla elle kurabilirsiniz: ${manualInstallCommand}`); return; }
+      try {
+        if (dpkg) {
+          try { await execFileAsync(pkexec, ['--disable-internal-agent', dpkg, '-i', file], { timeout: 120_000, maxBuffer: 1024 * 1024 }); }
+          catch (error) {
+            if (!aptGet) throw error;
+            await execFileAsync(pkexec, ['--disable-internal-agent', aptGet, 'install', '-f', '-y'], { timeout: 120_000, maxBuffer: 1024 * 1024 });
+          }
+        } else if (apt) {
+          await execFileAsync(pkexec, ['--disable-internal-agent', apt, 'install', '-y', '--allow-unauthenticated', '--allow-downgrades', '--allow-change-held-packages', file], { timeout: 120_000, maxBuffer: 1024 * 1024 });
+        }
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'INSTALL_FAILED';
+        await failInstall(`Linux paket kurulumu başarısız oldu (${code}). Bagin kapatılmadı. Elle kurmak için: ${manualInstallCommand}`);
+        return;
+      }
+      autoUpdater.autoInstallOnAppQuit = false;
+      app.relaunch();
+      electronAutoUpdater.emit('before-quit-for-update');
+      app.quit();
+      return;
+    }
     case 'clear_all_data': {
       database.clearAll();
       adBlockEnabled = database.settings().adBlockEnabled;
@@ -3430,9 +3517,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
       if (focused !== openedMainWindow && focused !== addressSuggestionsWindow) closeAddressSuggestions();
     }, 80);
   });
-  openedMainWindow.webContents.on('before-input-event', (event, inputEvent) => {
-    handleBrowserShortcut(event, inputEvent);
-  });
+  openedMainWindow.webContents.on('before-input-event', (event, inputEvent) => handleBrowserShortcut(event, inputEvent, undefined, false));
   openedMainWindow.webContents.on('context-menu', (_event, params) => {
     if (!params.isEditable) return;
     closeAddressSuggestions();

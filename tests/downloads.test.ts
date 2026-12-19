@@ -8,7 +8,7 @@ import { DownloadProgressThrottle } from '../electron/download-progress.ts';
 import { assertDownloadCanBeRemoved, downloadEntryForUi, requireDownloadEntry } from '../electron/download-operations.ts';
 import { downloadActionsForStatus } from '../electron/download-notification.ts';
 
-test('download records persist lifecycle states and clear only finished entries', () => {
+test('download records persist lifecycle states and clear terminal entries', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'bagin-downloads-'));
   const db = new LocalDatabase(directory);
   try {
@@ -31,7 +31,7 @@ test('download records persist lifecycle states and clear only finished entries'
     assert.equal(db.download(doneId), null);
     assert.equal(db.download(activeId)?.receivedBytes, 1024);
     assert.equal(db.download(pausedId)?.status, 'paused');
-    assert.equal(db.download(interruptedId)?.status, 'interrupted');
+    assert.equal(db.download(interruptedId), null);
     assert.equal(db.download(failedId), null);
   } finally {
     db.close();
@@ -99,4 +99,23 @@ test('active downloads cannot be removed even if their saved status is stale', (
   assert.throws(() => assertDownloadCanBeRemoved({ status: 'paused' }, false), /İndirme sürerken kaldırılamaz/);
   assert.throws(() => assertDownloadCanBeRemoved({ status: 'completed' }, true), /İndirme sürerken kaldırılamaz/);
   assert.doesNotThrow(() => assertDownloadCanBeRemoved({ status: 'cancelled' }, false));
+});
+
+test('clear downloads removes terminal records transactionally and preserves active and paused records', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'bagin-download-clear-'));
+  const db = new LocalDatabase(directory);
+  try {
+    const ids = [
+      db.insertDownload('https://example.test/a', path.join(directory, 'a'), 'a'),
+      db.insertDownload('https://example.test/b', path.join(directory, 'b'), 'b'),
+      db.insertDownload('https://example.test/c', path.join(directory, 'c'), 'c'),
+      db.insertDownload('https://example.test/d', path.join(directory, 'd'), 'd'),
+    ];
+    db.finishDownload(ids[1], 'completed', 10, 10);
+    db.finishDownload(ids[2], 'cancelled', 4, 10);
+    db.setDownloadStatus(ids[3], 'paused');
+    assert.deepEqual(db.downloadCleanupStats([ids[0]]), { removable: 2, activeKept: 2 });
+    assert.equal(db.clearFinishedDownloads([ids[0]]), 2);
+    assert.deepEqual(ids.map((id) => db.download(id)?.status ?? null), ['downloading', null, null, 'paused']);
+  } finally { db.close(); rmSync(directory, { recursive: true, force: true }); }
 });

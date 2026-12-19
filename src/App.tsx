@@ -510,6 +510,9 @@ function App() {
         setPopover(null);
         closeSuggestions();
         if (capturePreview) closeCapturePreview();
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        void invoke('open_new_window').catch((error) => setNotice(String(error)));
       }
     };
     const onWheel = (event: WheelEvent) => {
@@ -954,9 +957,11 @@ function App() {
   });
 
   const clearFinishedDownloads = () => void run(async () => {
-    await invoke('clear_finished_downloads');
+    const result = await invoke<{ removed: number; activeKept: number; cancelled?: boolean }>('clear_finished_downloads');
     await refreshDownloads();
-    setNotice(tr(settings.language, 'downloadEmpty'));
+    if (!result.cancelled) setNotice(settings.language === 'tr'
+      ? `${result.removed} kayıt kaldırıldı${result.activeKept ? ` · ${result.activeKept} aktif indirme korundu` : ''}. Dosyalar silinmedi.`
+      : `${result.removed} records removed${result.activeKept ? ` · ${result.activeKept} active downloads kept` : ''}. Files were not deleted.`);
   });
 
   return (

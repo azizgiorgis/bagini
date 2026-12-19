@@ -537,7 +537,20 @@ export class LocalDatabase {
     this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   }
 
-  clearFinishedDownloads() { this.db.prepare("DELETE FROM downloads WHERE status IN ('completed','cancelled','failed')").run(); }
+  downloadCleanupStats(activeIds: number[]) {
+    const activeClause = activeIds.length ? ` OR id IN (${activeIds.map(() => '?').join(',')})` : '';
+    const active = this.db.prepare(`SELECT COUNT(*) AS count FROM downloads WHERE status IN ('downloading','paused')${activeClause}`).get(...activeIds) as { count: number };
+    const removable = this.db.prepare("SELECT COUNT(*) AS count FROM downloads WHERE status NOT IN ('downloading','paused')" + (activeIds.length ? ` AND id NOT IN (${activeIds.map(() => '?').join(',')})` : '')).get(...activeIds) as { count: number };
+    return { removable: Number(removable.count), activeKept: Number(active.count) };
+  }
+  clearFinishedDownloads(activeIds: number[] = []) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = this.db.prepare("DELETE FROM downloads WHERE status NOT IN ('downloading','paused')" + (activeIds.length ? ` AND id NOT IN (${activeIds.map(() => '?').join(',')})` : '')).run(...activeIds);
+      this.db.exec('COMMIT');
+      return Number(result.changes);
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
   sitePermission(origin: string, permission: SitePermissionName): SitePermissionSetting | null {
     const row = this.db.prepare('SELECT setting FROM site_permissions WHERE origin=? AND permission=?').get(origin, permission) as { setting: SitePermissionSetting } | undefined;
     return row?.setting ?? null;

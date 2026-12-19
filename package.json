@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.59",
+  "version": "0.1.60",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -91,6 +91,8 @@
       "electron/certificate.html",
       "electron/network-error.html",
       "electron/network-error.js",
+      "electron/network-error.css",
+      "electron/network-error-theme.js",
       "electron/capture-area.html",
       "electron/history.html",
       "electron/newtab.html",

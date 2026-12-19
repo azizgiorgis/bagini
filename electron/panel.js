@@ -174,7 +174,7 @@ async function downloadPanel(){
   search.addEventListener('input',()=>{displayLimit=50;renderAll()});
   showMore.addEventListener('click',()=>{displayLimit+=50;renderAll()});
   unlistenDownloadRemoved=window.bagini.listen('download-removed',event=>removeEntry(event.id));
-  document.getElementById('clearDownloads').addEventListener('click',async()=>{try{await call('clear_finished_downloads');entries=await call('list_downloads');renderAll()}catch(error){notice(String(error))}});
+  document.getElementById('clearDownloads').addEventListener('click',async()=>{try{const result=await call('clear_finished_downloads');entries=await call('list_downloads');renderAll();if(!result.cancelled)notice(tr(`${result.removed} kayıt kaldırıldı${result.activeKept?` · ${result.activeKept} aktif indirme korundu`:''}. Dosyalar silinmedi.`,`${result.removed} records removed${result.activeKept?` · ${result.activeKept} active downloads kept`:''}. Files were not deleted.`))}catch(error){notice(String(error))}});
   renderAll();
   unlistenDownloads=window.bagini.listen('download-changed',item=>{const previous=speedSamples.get(item.id);const now=performance.now();if(previous&&now>previous.time&&item.receivedBytes>=previous.received)speedSamples.set(item.id,{time:now,speed:(item.receivedBytes-previous.received)*1000/(now-previous.time)});else speedSamples.set(item.id,{time:now,speed:0});replaceEntry(item)});
   unlistenDownloadsReset=window.bagini.listen('downloads-changed',fresh=>{entries=fresh;renderAll()});
