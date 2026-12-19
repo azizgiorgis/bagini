@@ -1542,7 +1542,7 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
   const isBarMenu = mode.startsWith('bar-');
   panelWindow = new BrowserWindow({
     x, y, width: panelWidth, height: panelHeight, parent: mainWindow, frame: false,
-    resizable: false, show: false, skipTaskbar: true, autoHideMenuBar: true, transparent: isBarMenu,
+    resizable: false, show: false, skipTaskbar: true, autoHideMenuBar: true, transparent: isBarMenu, hasShadow: !isBarMenu,
     backgroundColor: isBarMenu ? '#00000000' : database.settings().theme === 'light' || (database.settings().theme === 'system' && nativeTheme.shouldUseDarkColors === false) ? '#eef1f5' : '#191b20',
     webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });

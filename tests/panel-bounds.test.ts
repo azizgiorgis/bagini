@@ -59,6 +59,12 @@ test('barMenuSize clamps width to [240,360] and height to the work area', () => 
   assert.deepEqual(barMenuSize({ width: 300, height: 900, workArea, top: 121, overflow: false }), { width: 300, height: 742 });
 });
 
+test('barMenuSize passes through natural content widths inside [240,360]', () => {
+  // Widths measured from the longest label's max-content size pass through unclamped.
+  assert.deepEqual(barMenuSize({ width: 260, height: 120, workArea, top: 121, overflow: false }), { width: 260, height: 120 });
+  assert.deepEqual(barMenuSize({ width: 340.4, height: 120, workArea, top: 121, overflow: false }), { width: 340, height: 120 });
+});
+
 test('barMenuSize caps the overflow menu at 480px and never covers the toolbar', () => {
   const size = barMenuSize({ width: 300, height: 900, workArea, top: 122, overflow: true });
   assert.equal(size.height, 480);
