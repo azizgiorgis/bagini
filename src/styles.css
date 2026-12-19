@@ -50,7 +50,7 @@ button { color: inherit; }
 .app-shell { width: 100%; height: 100%; position: relative; background: var(--bg); user-select: none; }
 .topbar { position: relative; z-index: 110; display: flex; flex-direction: column; gap: 0; height: auto; min-height: 90px; padding: 3px 8px 5px; border-bottom: 1px solid var(--border-soft); background: var(--bg); -webkit-app-region: drag; }
 .topbar [data-no-drag], .topbar button, .topbar input { -webkit-app-region: no-drag; }
-.tab-row, .address-row, .bookmark-bar-row, .bookmark-bar-dropdown, .bookmark-bar-context { -webkit-app-region: no-drag; }
+.tab-row, .address-row, .bookmark-bar-row { -webkit-app-region: no-drag; }
 .tabs { -webkit-app-region: drag; }
 .toolbar-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
 .tab-row { height: 41px; flex: 0 0 41px; }
@@ -737,16 +737,4 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .bookmark-bar-count { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
 .bookmark-bar-caret { flex: 0 0 auto; color: var(--muted); font-size: 10px; }
 .bookmark-bar-hint { padding: 0 10px; color: var(--muted); font-size: 12px; }
-.bookmark-bar-dropdown { position: fixed; z-index: 13000; min-width: 230px; max-width: min(360px, calc(100vw - 16px)); max-height: min(360px, calc(100vh - 120px)); overflow-y: auto; padding: 5px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface); color: var(--text); box-shadow: 0 14px 40px #000a; }
-.bookmark-bar-dropdown-title { padding: 5px 9px 3px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-.bookmark-bar-leaf { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.bookmark-bar-leaf:hover, .bookmark-bar-leaf:focus-visible { background: var(--surface-3); outline: none; }
-.bookmark-bar-leaf > img, .bookmark-bar-leaf > svg { width: 16px; height: 16px; flex: 0 0 16px; }
-.bookmark-bar-leaf-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bookmark-bar-leaf-url { flex: 0 1 auto; max-width: 110px; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.bookmark-bar-empty { margin: 0; padding: 8px 9px; color: var(--muted); font-size: 12px; }
-.bookmark-bar-menu-sep { height: 1px; margin: 5px 4px; background: var(--border); }
-.bookmark-bar-menu-title { padding: 4px 9px 3px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-.bookmark-bar-check { display: inline-block; width: 14px; flex: 0 0 14px; color: var(--accent); font-weight: 700; }
-.bookmark-bar-context .is-selected { color: var(--text); }
 .app-shell input[type="checkbox"], .app-shell input[type="radio"] { accent-color: var(--accent); }

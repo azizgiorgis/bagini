@@ -1515,7 +1515,7 @@ function closeMenuPanel() {
   if (new URLSearchParams(panelWindow.webContents.getURL().split('?')[1] ?? '').get('mode') === 'menu') panelWindow.close();
 }
 
-function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads' | 'bookmark-editor' | 'menu', anchor: { left: number; bottom: number; width: number }, notification = false) {
+function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads' | 'bookmark-editor' | 'menu' | 'bar-context' | 'bar-dropdown' | 'bar-overflow', anchor: { left: number; bottom: number; width: number }, notification = false, extra?: { width?: number; height?: number; data?: string }) {
   if (!mainWindow) return;
   if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
     const existingMode = panelWindow.webContents.getURL().split('mode=')[1]?.split('&')[0];
@@ -1527,8 +1527,8 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
   }
   const mainBounds = mainWindow.getBounds();
   const display = screen.getDisplayMatching(mainBounds);
-  const panelWidth = mode === 'passwords' ? Math.min(400, display.workArea.width) : mode === 'menu' ? 340 : mode === 'bookmark-editor' ? 360 : mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : mode === 'downloads' ? 380 : 390;
-  const panelHeight = mode === 'passwords' ? Math.min(620, Math.floor(display.workArea.height * 0.8)) : mode === 'menu' ? 610 : mode === 'bookmark-editor' ? 300 : mode === 'bookmarks' ? 590 : mode === 'site-settings' || mode === 'site-info' ? 620 : mode === 'screenshots' ? 260 : mode === 'downloads' ? 420 : 610;
+  const panelWidth = extra?.width ?? (mode === 'passwords' ? Math.min(400, display.workArea.width) : mode === 'menu' ? 340 : mode === 'bookmark-editor' ? 360 : mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : mode === 'downloads' ? 380 : 390);
+  const panelHeight = extra?.height ?? (mode === 'passwords' ? Math.min(620, Math.floor(display.workArea.height * 0.8)) : mode === 'menu' ? 610 : mode === 'bookmark-editor' ? 300 : mode === 'bookmarks' ? 590 : mode === 'site-settings' || mode === 'site-info' ? 620 : mode === 'screenshots' ? 260 : mode === 'downloads' ? 420 : 610);
   const x = Math.max(display.workArea.x, Math.min(mainBounds.x + anchor.left + anchor.width - panelWidth,
     display.workArea.x + display.workArea.width - panelWidth));
   const y = Math.max(display.workArea.y, Math.min(mainBounds.y + anchor.bottom + 4,
@@ -1558,7 +1558,7 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
     }, 180);
   });
   opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, notification: notification ? 'true' : 'false', language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
+  void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, notification: notification ? 'true' : 'false', language: browserLanguage(), theme: database.settings().theme, platform: process.platform, data: extra?.data ?? '' } })
     .then(() => {
       if (opened.isDestroyed() || opened.webContents.isDestroyed()) return;
       if (mode === 'passwords') opened.showInactive();
@@ -2995,7 +2995,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
     selection: new Set(['finish_area_capture', 'cancel_area_capture']),
     panel: new Set([
-      'get_settings', 'list_tabs', 'update_settings', 'settings_hash_changed', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'bookmark_editor_state', 'save_active_bookmark', 'remove_active_bookmark',
+      'get_settings', 'list_tabs', 'update_settings', 'settings_hash_changed', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'bookmark_editor_state', 'save_active_bookmark', 'remove_active_bookmark', 'create_tab', 'navigate_tab', 'request_bookmark_edit',
       'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'open_certificate_info',
       'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked',
       'list_bookmark_folders', 'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark', 'update_bookmark',
@@ -3207,18 +3207,32 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'reorder_tab': reorderTab(String(args.fromId), String(args.toId)); return;
     case 'open_panel': {
-      if (!['bookmarks', 'settings', 'site-settings', 'site-info', 'passwords', 'screenshots', 'downloads', 'bookmark-editor', 'menu'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
+      if (!['bookmarks', 'settings', 'site-settings', 'site-info', 'passwords', 'screenshots', 'downloads', 'bookmark-editor', 'menu', 'bar-context', 'bar-dropdown', 'bar-overflow'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
       const callerIsSettingsTab = [...tabs.values()].some((tab) => tab.view.webContents === event.sender && parseSettingsPageUrl(tab.info.url) !== null);
       if (callerIsSettingsTab && args.mode !== 'site-settings') throw new Error('Ayarlar sayfası yalnızca site ayarları panelini açabilir.');
       const anchor = args.anchor;
       if (anchor && ['left', 'bottom', 'width'].some((key) => !Number.isFinite(Number(anchor[key])) || Math.abs(Number(anchor[key])) > 10000)) throw new Error('Panel konumu geçersiz.');
+      const barMode = String(args.mode).startsWith('bar-');
+      const extra = barMode ? {
+        width: Number.isFinite(Number(args.width)) ? Math.max(120, Math.min(600, Number(args.width))) : undefined,
+        height: Number.isFinite(Number(args.height)) ? Math.max(40, Math.min(800, Number(args.height))) : undefined,
+        data: typeof args.data === 'string' ? args.data.slice(0, 60000) : '',
+      } : undefined;
       if (event.sender === panelWindow?.webContents && panelWindow) {
         const bounds = panelWindow.getBounds();
         const old = panelWindow;
-        old.once('closed', () => openPanel(args.mode, { left: bounds.x - (mainWindow?.getBounds().x ?? 0), bottom: bounds.y - (mainWindow?.getBounds().y ?? 0) - 4, width: bounds.width }));
+        old.once('closed', () => openPanel(args.mode, { left: bounds.x - (mainWindow?.getBounds().x ?? 0), bottom: bounds.y - (mainWindow?.getBounds().y ?? 0) - 4, width: bounds.width }, false, extra));
         old.close();
-      } else openPanel(args.mode, anchor ?? { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 }, args.notification === true);
+      } else openPanel(args.mode, anchor ?? { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 }, args.notification === true, extra);
       return;
+    }
+    case 'request_bookmark_edit': {
+      const bookmark = args.bookmark as { id?: unknown; title?: unknown; url?: unknown; folderId?: unknown } | undefined;
+      if (!bookmark || typeof bookmark.id !== 'number' || typeof bookmark.title !== 'string' || typeof bookmark.url !== 'string') throw new Error('Geçersiz yer imi.');
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('bagini:event:bookmark-edit-request', { id: bookmark.id, title: bookmark.title, url: bookmark.url, folderId: typeof bookmark.folderId === 'number' ? bookmark.folderId : null });
+      }
+      return true;
     }
     case 'select_import_file': {
       if (event.sender !== panelWindow?.webContents) throw new Error('Dosya seçimi yalnızca yerel panelden açılabilir.');

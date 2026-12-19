@@ -176,9 +176,9 @@ function App() {
   const [barBookmarks, setBarBookmarks] = useState<Bookmark[]>([]);
   const [barFolders, setBarFolders] = useState<BookmarkFolder[]>([]);
   const [barMenu, setBarMenu] = useState<{ kind: 'dropdown' | 'overflow'; key: string } | null>(null);
-  const [barContext, setBarContext] = useState<{ x: number; y: number; item: BarItem | null } | null>(null);
+  const [barPanelOpen, setBarPanelOpen] = useState(false);
   const [barCount, setBarCount] = useState<number | null>(null);
-  const barRef = useRef<HTMLDivElement>(null);
+
   const barItemsRef = useRef<HTMLDivElement>(null);
   const barWidthCache = useRef(new Map<string, number>());
   const topbarRef = useRef<HTMLElement>(null);
@@ -332,7 +332,10 @@ function App() {
         if (event.payload.mode === 'downloads') setDownloadsPopoverOpen(true);
         setMenuOpen(event.payload.mode === 'menu');
       }),
-      listen<null>('panel-closed', () => { setDownloadsPopoverOpen(false); setMenuOpen(false); }),
+      listen<null>('panel-closed', () => { setDownloadsPopoverOpen(false); setMenuOpen(false); setBarMenu(null); setBarPanelOpen(false); void refreshBar(); }),
+      listen<{ id: number; title: string; url: string; folderId: number | null }>('bookmark-edit-request', (event) => {
+        openBookmarkEditor({ id: event.payload.id, title: event.payload.title, url: event.payload.url, folderId: event.payload.folderId });
+      }),
       listen<null>('open-history', () => { void invoke('open_history'); }),
       listen<{ select: boolean }>('focus-address-bar', (event) => {
         requestAnimationFrame(() => {
@@ -513,7 +516,7 @@ function App() {
 
   useEffect(() => {
     const firstRun = settingsLoaded && !settings.setupComplete;
-    void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun && !securityInfoOpen && !popupListOpen }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')));
+    void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun && !securityInfoOpen && !popupListOpen && !bookmarkEditor }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')));
     const activeChanged = displayedActiveIdRef.current !== activeId;
     displayedActiveIdRef.current = activeId;
     if (bookmarkPage) {
@@ -521,7 +524,7 @@ function App() {
       void Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]).catch((error) => setNotice(String(error)));
     } else if (activeTab && (activeChanged || !addressEditingRef.current)) setUrl(activeTab.url.startsWith('bagini://settings') ? activeTab.url : addressDisplay(activeTab.url));
     else if (!activeTab && !addressEditingRef.current) setUrl('');
-  }, [bookmarkPage, activeId, activeTab?.url, settingsLoaded, settings.setupComplete, securityInfoOpen, popupListOpen, settings.language]);
+  }, [bookmarkPage, activeId, activeTab?.url, settingsLoaded, settings.setupComplete, securityInfoOpen, popupListOpen, bookmarkEditor, settings.language]);
 
   useEffect(() => {
     setBookmarkPage(activeTab?.url === 'bagini://bookmarks');
@@ -796,7 +799,7 @@ function App() {
     setSelectedBookmarkFolder(parentId ?? null);
   };
 
-  const openBookmarkEditor = (bookmark?: Bookmark) => {
+  const openBookmarkEditor = (bookmark?: Pick<Bookmark, 'id' | 'title' | 'url' | 'folderId'>) => {
     const currentUrl = activeTab && /^https?:\/\//i.test(activeTab.url) ? activeTab.url : '';
     setBookmarkEditor(bookmark
       ? { id: bookmark.id, title: bookmark.title, url: bookmark.url, folderId: bookmark.folderId }
@@ -966,7 +969,6 @@ function App() {
 
   const openBarUrl = (target: string, event?: { ctrlKey?: boolean; metaKey?: boolean; button?: number }) => {
     setBarMenu(null);
-    setBarContext(null);
     if (event && (event.ctrlKey || event.metaKey || event.button === 1)) { openBookmarkInNewTab(target); return; }
     openBookmarkUrl(target);
   };
@@ -978,30 +980,47 @@ function App() {
       : item.kind === 'folder' ? item.leaves
         : item.leaves;
 
-  const renderBarDropdown = () => {
-    if (!barMenu) return null;
-    const item = barMenu.kind === 'overflow'
-      ? null
-      : barItems.find((entry) => barItemKey(entry) === barMenu.key) ?? null;
-    const rect = barRef.current?.getBoundingClientRect();
-    const leaves = barMenu.kind === 'overflow'
-      ? barOverflow.flatMap((entry) => barDropdownLeaves(entry).map((leaf) => ({ ...leaf, parent: entry })))
-      : item ? barDropdownLeaves(item) : [];
-    return <div className="bookmark-bar-dropdown" role="menu" style={{ left: rect ? Math.max(8, rect.left + 8) : 8, top: rect ? rect.bottom + 2 : 40 }}>
-      {barMenu.kind === 'overflow' && <div className="bookmark-bar-dropdown-title">{settings.language === 'tr' ? 'Diğerleri' : 'More'}</div>}
-      {leaves.map((leaf) => {
-        const favicon = barLeafFavicon(leaf.url);
-        const parentKind = 'parent' in leaf ? (leaf.parent as BarItem).kind : null;
-        return <button key={`${leaf.id}-${leaf.url}`} className="bookmark-bar-leaf" type="button" role="menuitem"
-          onClick={(event) => openBarUrl(leaf.url, event)}
-          onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); openBarUrl(leaf.url, { button: 1 }); } }}>
-          {favicon ? <img src={favicon} alt="" /> : <Icon name="globe" />}
-          <span className="bookmark-bar-leaf-title" title={leaf.title}>{leaf.title || leaf.url}</span>
-          {parentKind && parentKind !== 'bookmark' ? null : <span className="bookmark-bar-leaf-url" title={leaf.url}>{leaf.url}</span>}
-        </button>;
-      })}
-      {!leaves.length && <p className="bookmark-bar-empty">{settings.language === 'tr' ? 'Boş' : 'Empty'}</p>}
-    </div>;
+  type BarPanelLeaf = { id: number; title: string; url: string; icon: string | null; showUrl: boolean };
+  const barPanelLeaf = (leaf: { id: number; title: string; url: string }, showUrl: boolean): BarPanelLeaf =>
+    ({ id: leaf.id, title: leaf.title, url: leaf.url, icon: bookmarkFavicon(leaf.url) ?? null, showUrl });
+
+  const openBarPanel = (mode: 'bar-context' | 'bar-dropdown' | 'bar-overflow', anchor: { left: number; bottom: number; width: number }, size: { width: number; height: number }, payload: Record<string, unknown>) => {
+    setBarPanelOpen(true);
+    void invoke('open_panel', { mode, anchor, width: size.width, height: size.height, data: JSON.stringify(payload) })
+      .catch((error) => { setBarPanelOpen(false); setNotice(String(error)); });
+  };
+
+  const barMenuAnchor = (x: number, y: number, width: number, height: number, below: boolean) => ({
+    left: x, width,
+    bottom: below ? y : y - height - 8,
+  });
+
+  const openBarContextPanel = (clientX: number, clientY: number, item: BarItem | null) => {
+    const payloadItem = item?.kind === 'bookmark'
+      ? { kind: 'bookmark', id: item.id, title: item.title, url: item.url, folderId: item.folderId }
+      : item ? { kind: item.kind } : null;
+    const rows = (item?.kind === 'bookmark' ? 5 : 0) + 5;
+    const width = 250;
+    const height = rows * 33 + 16;
+    const below = clientY + height <= window.innerHeight - 8;
+    openBarPanel('bar-context', barMenuAnchor(clientX, clientY, width, height, below), { width, height },
+      { t: 'context', item: payloadItem, mode: bookmarkBarMode(settings.bookmarkBarMode), visible: barShown });
+  };
+
+  const openBarListPanel = (kind: 'dropdown' | 'overflow', key: string, rect: { left: number; top: number; bottom: number }, leaves: BarPanelLeaf[], title: string | null) => {
+    const width = 300;
+    const height = (title ? 34 : 0) + Math.max(1, leaves.length) * 36 + 14;
+    const below = rect.bottom + height <= window.innerHeight - 8;
+    openBarPanel(kind === 'overflow' ? 'bar-overflow' : 'bar-dropdown',
+      barMenuAnchor(Math.max(8, rect.left), below ? rect.bottom - 2 : rect.top, width, height, below), { width, height },
+      { t: kind, title, leaves });
+    setBarMenu({ kind, key });
+  };
+
+  const closeBarPanel = () => {
+    setBarMenu(null);
+    setBarPanelOpen(false);
+    void invoke('close_panel').catch(() => undefined);
   };
 
   const renderBarEntry = (item: BarItem) => {
@@ -1024,17 +1043,21 @@ function App() {
         }}
         onClick={(event) => openBarUrl(item.url, event)}
         onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); openBarUrl(item.url, { button: 1 }); } }}
-        onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setBarContext({ x: event.clientX, y: event.clientY, item }); setBarMenu(null); }}>
+        onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openBarContextPanel(event.clientX, event.clientY, item); }}>
         {favicon ? <img className="bookmark-bar-favicon" src={favicon} alt="" /> : <Icon name="globe" />}
         <span className="bookmark-bar-title">{item.title || item.url}</span>
       </button>;
     }
     const label = item.kind === 'folder' ? item.name : OTHER_BOOKMARKS_LABEL;
-    const count = item.kind === 'folder' ? item.leaves.length : item.leaves.length;
+    const count = item.leaves.length;
     return <button key={key} className={`bookmark-bar-item bookmark-bar-folder${isOpen ? ' is-open' : ''}`} type="button" data-bar-key={key}
       aria-haspopup="menu" aria-expanded={isOpen}
-      onClick={() => { setBarContext(null); setBarMenu(isOpen ? null : { kind: 'dropdown', key }); }}
-      onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setBarContext({ x: event.clientX, y: event.clientY, item }); setBarMenu(null); }}>
+      onClick={(event) => {
+        if (isOpen) { closeBarPanel(); return; }
+        const rect = event.currentTarget.getBoundingClientRect();
+        openBarListPanel('dropdown', key, rect, barDropdownLeaves(item).map((leaf) => barPanelLeaf(leaf, false)), null);
+      }}
+      onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openBarContextPanel(event.clientX, event.clientY, item); }}>
       <Icon name="folder" />
       <span className="bookmark-bar-title">{label}</span>
       {count ? <span className="bookmark-bar-count">{count}</span> : null}
@@ -1042,25 +1065,12 @@ function App() {
     </button>;
   };
 
-  const setBarMode = (mode: BookmarkBarMode) => void run(async () => {
-    const next = await invoke<Settings>('update_settings', { bookmarkBarMode: mode });
-    setSettings(next);
-    setBarContext(null);
-  });
-
   useEffect(() => {
-    if (!barMenu && !barContext) return;
-    const dismiss = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (barRef.current?.contains(target) || (target instanceof Element && target.closest('.bookmark-bar-dropdown, .bookmark-bar-context'))) return;
-      setBarMenu(null);
-      setBarContext(null);
-    };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { setBarMenu(null); setBarContext(null); } };
-    window.addEventListener('pointerdown', dismiss);
-    window.addEventListener('keydown', onKeyDown);
-    return () => { window.removeEventListener('pointerdown', dismiss); window.removeEventListener('keydown', onKeyDown); };
-  }, [barMenu, barContext]);
+    if (!barPanelOpen) return;
+    setBarPanelOpen(false);
+    setBarMenu(null);
+    void invoke('close_panel').catch(() => undefined);
+  }, [activeId]);
 
   const renderBookmarkFolder = (folder: BookmarkFolder, depth = 0): ReactNode => {
     const children = bookmarkFoldersByParent.get(folder.id) ?? [];
@@ -1315,39 +1325,23 @@ function App() {
 
         </div>
 
-        {barShown && <div className="toolbar-row bookmark-bar-row" ref={barRef}
+        {barShown && <div className="toolbar-row bookmark-bar-row"
           onDragOver={(event) => { if (event.dataTransfer.types.includes('text/plain')) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } }}
           onDrop={(event) => { event.preventDefault(); const id = Number(event.dataTransfer.getData('text/plain')); if (id > 0) moveBookmarkToFolder(id, barRootId); }}
-          onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setBarContext({ x: event.clientX, y: event.clientY, item: null }); setBarMenu(null); }}>
+          onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openBarContextPanel(event.clientX, event.clientY, null); }}>
           <div className="bookmark-bar-items" ref={barItemsRef}>
             {barItems.length === 0
               ? <span className="bookmark-bar-hint">{tr(settings.language, 'barHint')}</span>
               : <>
                 {shownBarItems.map(renderBarEntry)}
-                {barOverflow.length > 0 && <button className="bookmark-bar-item bookmark-bar-more" type="button" aria-haspopup="menu" aria-expanded={barMenu?.kind === 'overflow'} onClick={() => { setBarContext(null); setBarMenu(barMenu?.kind === 'overflow' ? null : { kind: 'overflow', key: 'overflow' }); }}>»</button>}
+                {barOverflow.length > 0 && <button className="bookmark-bar-item bookmark-bar-more" type="button" aria-haspopup="menu" aria-expanded={barMenu?.kind === 'overflow'} onClick={(event) => {
+                  if (barMenu?.kind === 'overflow') { closeBarPanel(); return; }
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const leaves = barOverflow.flatMap((entry) => barDropdownLeaves(entry).map((leaf) => barPanelLeaf(leaf, entry.kind === 'bookmark')));
+                  openBarListPanel('overflow', 'overflow', rect, leaves, settings.language === 'tr' ? 'Diğerleri' : 'More');
+                }}>»</button>}
               </>}
           </div>
-        </div>}
-
-        {renderBarDropdown()}
-        {barContext && <div className="tab-context-menu bookmark-bar-context" role="menu" style={{ left: Math.min(barContext.x, window.innerWidth - 230), top: Math.min(barContext.y, window.innerHeight - 190) }} onPointerDown={(event) => event.stopPropagation()}>
-          {barContext.item?.kind === 'bookmark' && <>
-            <button type="button" role="menuitem" onClick={() => { const item = barContext.item; setBarContext(null); if (item?.kind === 'bookmark') openBookmarkInNewTab(item.url); }}>{tr(settings.language, 'openInNewTab')}</button>
-            <button type="button" role="menuitem" onClick={() => { const item = barContext.item; setBarContext(null); if (item?.kind === 'bookmark') void invoke('open_new_window', { input: item.url }).catch((error) => setNotice(String(error))); }}>{tr(settings.language, 'openInNewWindow')}</button>
-            <button type="button" role="menuitem" onClick={() => { const item = barContext.item; setBarContext(null); if (item?.kind === 'bookmark') { const bookmark = barBookmarks.find((entry) => entry.id === item.id); if (bookmark) openBookmarkEditor(bookmark); } }}>{tr(settings.language, 'editBookmark')}</button>
-            <button type="button" role="menuitem" onClick={() => { const item = barContext.item; setBarContext(null); if (item?.kind === 'bookmark') void run(async () => { await bookmarkInvoke('remove', item.id); await Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]); }); }}>{tr(settings.language, 'removeBookmark')}</button>
-            <div className="bookmark-bar-menu-sep" />
-          </>}
-          <button type="button" role="menuitemcheckbox" aria-checked={barShown} className={barShown ? 'is-selected' : ''} onClick={() => setBarMode(barShown ? 'never' : 'always')}>
-            <span className="bookmark-bar-check" aria-hidden="true">{barShown ? '✓' : ''}</span>
-            {tr(settings.language, 'barShow')}
-          </button>
-          <div className="bookmark-bar-menu-sep" />
-          <div className="bookmark-bar-menu-title">{tr(settings.language, 'bookmarksBar')}</div>
-          {(['always', 'newtab', 'never'] as BookmarkBarMode[]).map((mode) => <button key={mode} type="button" role="menuitemradio" aria-checked={bookmarkBarMode(settings.bookmarkBarMode) === mode} className={bookmarkBarMode(settings.bookmarkBarMode) === mode ? 'is-selected' : ''} onClick={() => setBarMode(mode)}>
-            <span className="bookmark-bar-check" aria-hidden="true">{bookmarkBarMode(settings.bookmarkBarMode) === mode ? '✓' : ''}</span>
-            {mode === 'always' ? tr(settings.language, 'barAlways') : mode === 'newtab' ? tr(settings.language, 'barNewTabOnly') : tr(settings.language, 'barNever')}
-          </button>)}
         </div>}
 
         {popover && (
