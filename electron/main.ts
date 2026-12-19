@@ -18,6 +18,7 @@ import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { contentTopOffset, tabViewBounds } from './tab-bounds.js';
+import { panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
 import { canOfferSelectedTextTranslation, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, translateText, translationPairForLanguages, unloadTranslationModel, type TranslationPair } from './page-translation.js';
 import { classifyNavigationError } from './navigation-error.js';
 import { localFileUrlsFromArgs } from './open-file-args.js';
@@ -89,6 +90,7 @@ const pendingLoginCandidates = new Map<string, { origin: string; username: strin
 let mainWindow: BrowserWindow | null = null;
 let historyWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
+let barPanelGuide: { left: number; top: number; right: number; bottom: number; place: 'below' | 'above' } | null = null;
 const settingsCategoryByTab = new Map<string, string | null>();
 let findBarWindow: BrowserWindow | null = null;
 let findBarTabId: string | null = null;
@@ -1515,13 +1517,13 @@ function closeMenuPanel() {
   if (new URLSearchParams(panelWindow.webContents.getURL().split('?')[1] ?? '').get('mode') === 'menu') panelWindow.close();
 }
 
-function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads' | 'bookmark-editor' | 'menu' | 'bar-context' | 'bar-dropdown' | 'bar-overflow', anchor: { left: number; bottom: number; width: number }, notification = false, extra?: { width?: number; height?: number; data?: string }) {
+function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads' | 'bookmark-editor' | 'menu' | 'bar-context' | 'bar-dropdown' | 'bar-overflow', anchor: { left: number; bottom: number; width: number; place?: 'below' | 'above' }, notification = false, extra?: { width?: number; height?: number; data?: string }) {
   if (!mainWindow) return;
   if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
     const existingMode = panelWindow.webContents.getURL().split('mode=')[1]?.split('&')[0];
     if (existingMode === mode) { panelWindow.close(); return; }
     const old = panelWindow;
-    old.once('closed', () => openPanel(mode, anchor, notification));
+    old.once('closed', () => openPanel(mode, anchor, notification, extra));
     old.close();
     return;
   }
@@ -1529,10 +1531,14 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
   const display = screen.getDisplayMatching(mainBounds);
   const panelWidth = extra?.width ?? (mode === 'passwords' ? Math.min(400, display.workArea.width) : mode === 'menu' ? 340 : mode === 'bookmark-editor' ? 360 : mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : mode === 'downloads' ? 380 : 390);
   const panelHeight = extra?.height ?? (mode === 'passwords' ? Math.min(620, Math.floor(display.workArea.height * 0.8)) : mode === 'menu' ? 610 : mode === 'bookmark-editor' ? 300 : mode === 'bookmarks' ? 590 : mode === 'site-settings' || mode === 'site-info' ? 620 : mode === 'screenshots' ? 260 : mode === 'downloads' ? 420 : 610);
-  const x = Math.max(display.workArea.x, Math.min(mainBounds.x + anchor.left + anchor.width - panelWidth,
-    display.workArea.x + display.workArea.width - panelWidth));
-  const y = Math.max(display.workArea.y, Math.min(mainBounds.y + anchor.bottom + 4,
-    display.workArea.y + display.workArea.height - panelHeight));
+  const { x, y } = panelAnchorPosition({
+    mainBounds, workArea: display.workArea, anchor, panelWidth, panelHeight,
+  });
+  const rawGuideTop = mainBounds.y + anchor.bottom + 4;
+  const rawGuideLeft = mainBounds.x + anchor.left + anchor.width - panelWidth;
+  barPanelGuide = mode.startsWith('bar-')
+    ? { left: rawGuideLeft, top: rawGuideTop, right: rawGuideLeft + panelWidth, bottom: rawGuideTop + panelHeight, place: anchor.place ?? 'below' }
+    : null;
   panelWindow = new BrowserWindow({
     x, y, width: panelWidth, height: panelHeight, parent: mainWindow, frame: false,
     resizable: false, show: false, skipTaskbar: true, autoHideMenuBar: true,
@@ -1563,6 +1569,7 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
       if (opened.isDestroyed() || opened.webContents.isDestroyed()) return;
       if (mode === 'passwords') opened.showInactive();
       else opened.show();
+      if (mode.startsWith('bar-')) opened.setPosition(x, y);
       emit('panel-opened', { mode });
     })
     .catch(() => { if (!opened.isDestroyed()) opened.close(); });
@@ -3004,7 +3011,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
       'set_recording_paused',
       'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
-      'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel', 'open_find_bar', 'find_next_active',
+      'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel', 'open_find_bar', 'find_next_active', 'resize_bar_panel',
     ]),
     settings: new Set(SETTINGS_PAGE_COMMANDS),
     findBar: new Set(['find_in_page', 'close_find_bar']),
@@ -3224,6 +3231,23 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         old.once('closed', () => openPanel(args.mode, { left: bounds.x - (mainWindow?.getBounds().x ?? 0), bottom: bounds.y - (mainWindow?.getBounds().y ?? 0) - 4, width: bounds.width }, false, extra));
         old.close();
       } else openPanel(args.mode, anchor ?? { left: 0, bottom: TOOLBAR_HEIGHT, width: 320 }, args.notification === true, extra);
+      return;
+    }
+    case 'resize_bar_panel': {
+      if (event.sender !== panelWindow?.webContents || !panelWindow || panelWindow.isDestroyed()) throw new Error('Panel bulunamadı.');
+      const mode = panelWindowMode(panelWindow);
+      if (!mode?.startsWith('bar-') || !barPanelGuide) throw new Error('Yalnızca menü panelleri yeniden boyutlandırılabilir.');
+      const width = Number(args.width);
+      const height = Number(args.height);
+      if (!Number.isFinite(width) || !Number.isFinite(height)) throw new Error('Geçersiz panel boyutu.');
+      const bounds = panelWindow.getBounds();
+      const workArea = screen.getDisplayMatching(bounds).workArea;
+      panelWindow.setBounds(panelResizeBounds({
+        guide: barPanelGuide, workArea,
+        width: Math.max(120, Math.min(600, width)),
+        height: Math.max(40, Math.min(800, Math.min(height, workArea.height - 24))),
+        edge: mode === 'bar-overflow' ? 'right' : 'left',
+      }));
       return;
     }
     case 'request_bookmark_edit': {

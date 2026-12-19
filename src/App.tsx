@@ -984,7 +984,7 @@ function App() {
   const barPanelLeaf = (leaf: { id: number; title: string; url: string }, showUrl: boolean): BarPanelLeaf =>
     ({ id: leaf.id, title: leaf.title, url: leaf.url, icon: bookmarkFavicon(leaf.url) ?? null, showUrl });
 
-  const openBarPanel = (mode: 'bar-context' | 'bar-dropdown' | 'bar-overflow', anchor: { left: number; bottom: number; width: number }, size: { width: number; height: number }, payload: Record<string, unknown>) => {
+  const openBarPanel = (mode: 'bar-context' | 'bar-dropdown' | 'bar-overflow', anchor: { left: number; bottom: number; width: number; place?: 'below' | 'above' }, size: { width: number; height: number }, payload: Record<string, unknown>) => {
     setBarPanelOpen(true);
     void invoke('open_panel', { mode, anchor, width: size.width, height: size.height, data: JSON.stringify(payload) })
       .catch((error) => { setBarPanelOpen(false); setNotice(String(error)); });
@@ -993,6 +993,7 @@ function App() {
   const barMenuAnchor = (x: number, y: number, width: number, height: number, below: boolean) => ({
     left: x, width,
     bottom: below ? y : y - height - 8,
+    place: below ? 'below' as const : 'above' as const,
   });
 
   const openBarContextPanel = (clientX: number, clientY: number, item: BarItem | null) => {
@@ -1007,12 +1008,13 @@ function App() {
       { t: 'context', item: payloadItem, mode: bookmarkBarMode(settings.bookmarkBarMode), visible: barShown });
   };
 
-  const openBarListPanel = (kind: 'dropdown' | 'overflow', key: string, rect: { left: number; top: number; bottom: number }, leaves: BarPanelLeaf[], title: string | null) => {
+  const openBarListPanel = (kind: 'dropdown' | 'overflow', key: string, rect: { left: number; right: number; top: number; bottom: number }, leaves: BarPanelLeaf[], title: string | null) => {
     const width = 300;
     const height = (title ? 34 : 0) + Math.max(1, leaves.length) * 36 + 14;
     const below = rect.bottom + height <= window.innerHeight - 8;
+    const x = kind === 'overflow' ? Math.max(8, rect.right - width) : Math.max(8, rect.left);
     openBarPanel(kind === 'overflow' ? 'bar-overflow' : 'bar-dropdown',
-      barMenuAnchor(Math.max(8, rect.left), below ? rect.bottom - 2 : rect.top, width, height, below), { width, height },
+      barMenuAnchor(x, below ? rect.bottom - 2 : rect.top, width, height, below), { width, height },
       { t: kind, title, leaves });
     setBarMenu({ kind, key });
   };

@@ -269,9 +269,10 @@ body:has(.settings-fullpage) { min-width: 0; overflow: auto; }
 .accent-swatch { width: 26px; height: 26px; padding: 0; border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
 .accent-swatch.selected { border-color: var(--text); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
 
-body.bar-menu-body { min-width: 0; }
-.bar-menu { display: flex; flex-direction: column; gap: 1px; margin: 4px; padding: 5px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface); box-shadow: 0 10px 28px #0007; }
-.bar-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 5px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+body.bar-menu-body { min-width: 0; height: 100vh; }
+body.bar-menu-body #app { height: 100%; display: flex; }
+.bar-menu { display: flex; flex: 1; flex-direction: column; gap: 1px; margin: 4px; padding: 5px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface); box-shadow: 0 10px 28px #0007; overflow-y: auto; min-height: 0; }
+.bar-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 5px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
 .bar-item:hover, .bar-item:focus-visible { background: var(--surface-hover); outline: none; }
 .bar-check { width: 16px; flex: 0 0 16px; text-align: center; color: var(--accent); }
 .bar-title-row { padding: 7px 9px 3px; color: var(--text-secondary); font-size: var(--fs-xs); letter-spacing: .04em; text-transform: uppercase; }
