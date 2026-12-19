@@ -441,6 +441,12 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .tab-close svg { width: 12px; height: 12px; }
 .new-tab { width: var(--hit); flex-basis: var(--hit); }
 .icon-button:disabled { opacity: .4; color: #fff; }
+.icon-button:disabled { cursor: default; }
+.navigation-history-button:disabled { opacity: .4; }
+.address-bookmark svg { width: 20px !important; height: 20px !important; }
+.address-bookmark.is-bookmarked { color: #e4b84c; }
+.address-bookmark.is-bookmarked svg { fill: currentColor; stroke: currentColor; }
+.address-bookmark:disabled { opacity: .4; cursor: default; }
 .icon-button:focus-visible, .window-button:focus-visible, .tab-close:focus-visible,
 .address-security:focus-visible, .address-clear:focus-visible { outline: 2px solid #8bd8ff; outline-offset: 2px; }
 
@@ -532,6 +538,7 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .bookmark-page-search input,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .engine-inputs input { color: #20232a; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-zoom { color: #3d4654; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-bookmark.is-bookmarked { color: #8a6500; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-zoom:hover { background: #e7ebf1; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .translation-action,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .translation-stop { background: #f1f4f8; color: #263243; border-color: #cbd1dc; }

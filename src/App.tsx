@@ -6,7 +6,7 @@ import { Icon } from './components/Icon';
 import { AddressSuggestionGate } from './lib/address-suggestion-gate';
 import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_SEARCH_ENGINE } from '../shared/default-settings';
 
-type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
+type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; canGoBack?: boolean; canGoForward?: boolean; bookmarkable?: boolean; bookmarked?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
 type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
 type DisplaySourcePrompt = { id: string; origin: string; audioRequested: boolean; sources: { index: number; name: string }[] };
 type Settings = {
@@ -62,7 +62,7 @@ const translations = {
     historyView: 'Geçmiş', clearHistory: 'Geçmişi temizle', searchHistory: 'Geçmişte ara', noHistory: 'Kayıtlı gezinme yok.', deleteHistory: 'Geçmiş kaydını sil', newWindow: 'Yeni pencere', printPage: 'Sayfayı yazdır',
     about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz. Sayfa çevirisi cihazda çalışır; sayfa metni dışarı gönderilmez. Çeviri modelleri uygulamaya gömülüdür.',
     adBlock: 'Reklamları Gizle', adBlockHint: 'Bilinen reklam ve takip alan adlarını engeller', screenshot: 'Ekran Görüntüsü Al', screenshotTab: 'Geçerli Sekme', screenshotWindow: 'Pencere', screenshotArea: 'Seçili Alan', screenshotScreen: 'Tam Sayfa (kaydırma dahil)', savePng: 'Dosyaya Kaydet (PNG)', copyClipboard: 'Panoya Kopyala', closePreview: 'Kapat', savedScreenshot: 'Ekran görüntüsü kaydedildi.', copiedScreenshot: 'Ekran görüntüsü panoya kopyalandı.',
-    address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
+    address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarkAddTip: 'Bu sayfayı yer imlerine ekle (Ctrl+D)', bookmarkEditTip: 'Yer imini düzenle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
     privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', pauseRecording: 'Geçmiş ve yeni kayıtları durdur', pauseRecordingHint: 'Açık site oturumları etkilenmez. Bu mod açılışta kapalıdır.', pausedNotice: 'Geçmiş ve parola kaydı duraklatıldı.', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili', theme: 'Tema', darkTheme: 'Koyu', lightTheme: 'Açık', systemTheme: 'Sistem',
     clearLocal: 'Yerel verileri ve yer imlerini sil', clearAll: 'Tüm Verileri Temizle', customEngine: 'Arama motoru ekle', engineName: 'Ad', engineTemplate: 'HTTPS adresi ({query})', add: 'Ekle', remove: 'Sil',
@@ -79,7 +79,7 @@ const translations = {
     historyView: 'History', clearHistory: 'Clear history', searchHistory: 'Search history', noHistory: 'No history entries.', deleteHistory: 'Delete history entry', newWindow: 'New window', printPage: 'Print page',
     about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync. Page translation runs on this device; page text is not sent elsewhere. Translation models are bundled with the app.',
     adBlock: 'Hide ads', adBlockHint: 'Blocks known advertising and tracking domains', screenshot: 'Take screenshot', screenshotTab: 'Current tab', screenshotWindow: 'Window', screenshotArea: 'Selected area', screenshotScreen: 'Full page (including scroll)', savePng: 'Save as PNG', copyClipboard: 'Copy to clipboard', closePreview: 'Close', savedScreenshot: 'Screenshot saved.', copiedScreenshot: 'Screenshot copied to clipboard.',
-    address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
+    address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarkAddTip: 'Bookmark this page (Ctrl+D)', bookmarkEditTip: 'Edit bookmark', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
     privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', pauseRecording: 'Pause history and new saves', pauseRecordingHint: 'Open site sessions stay active. This mode turns off when Bagin closes.', pausedNotice: 'History and password saving are paused.', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language', theme: 'Theme', darkTheme: 'Dark', lightTheme: 'Light', systemTheme: 'System',
     clearLocal: 'Clear local data and bookmarks', clearAll: 'Clear all data', customEngine: 'Add search engine', engineName: 'Name', engineTemplate: 'HTTPS URL ({query})', add: 'Add', remove: 'Remove',
@@ -791,6 +791,14 @@ function App() {
     }).catch((error) => setNotice(String(error)));
   };
 
+  const openAddressBookmarkEditor = () => {
+    if (!activeTab?.bookmarkable) return;
+    const rect = addressAreaRef.current?.querySelector<HTMLElement>('.address-bookmark')?.getBoundingClientRect();
+    void invoke('open_active_bookmark_editor', {
+      anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 80, width: 32 },
+    }).catch((error) => setNotice(String(error)));
+  };
+
   const chooseSuggestion = (item: AddressSuggestion) => {
     closeSuggestions();
     void openBookmarkUrl(item.url);
@@ -1004,8 +1012,8 @@ function App() {
 
         <div className="toolbar-row address-row">
           <div className="navigation">
-          <button className="icon-button" type="button" title={tr(settings.language, 'back')} aria-label={tr(settings.language, 'back')} disabled={!activeId} onClick={() => navigateAction('go_back')}><Icon name="back" /></button>
-          <button className="icon-button" type="button" title={tr(settings.language, 'forward')} aria-label={tr(settings.language, 'forward')} disabled={!activeId} onClick={() => navigateAction('go_forward')}><Icon name="forward" /></button>
+          <button className="icon-button navigation-history-button" type="button" title={tr(settings.language, 'back')} aria-label={tr(settings.language, 'back')} aria-disabled={!activeTab?.canGoBack} disabled={!activeTab?.canGoBack} onClick={() => navigateAction('go_back')}><Icon name="back" /></button>
+          <button className="icon-button navigation-history-button" type="button" title={tr(settings.language, 'forward')} aria-label={tr(settings.language, 'forward')} aria-disabled={!activeTab?.canGoForward} disabled={!activeTab?.canGoForward} onClick={() => navigateAction('go_forward')}><Icon name="forward" /></button>
           <button className={`icon-button refresh-button${activeTab && (activeTab.loading || refreshAnimationTabId === activeTab.id) ? ' is-loading' : ''}`} type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')} onAnimationIteration={() => { if (!activeTab?.loading) setRefreshAnimationTabId(null); }}><Icon name="reload" /></button>
           </div>
 
@@ -1072,6 +1080,15 @@ function App() {
               {(activeTab.translationStatus === 'available' || activeTab.translationStatus === 'translated' || activeTab.translationStatus === 'failed') && <button className="translation-stop" type="button" title={settings.language === 'tr' ? 'Bu siteyi çevirme' : 'Never translate this site'} aria-label={settings.language === 'tr' ? 'Bu siteyi çevirme' : 'Never translate this site'} onClick={() => void run(() => invoke('ignore_translation_site').then(() => undefined))}>×</button>}
             </>}
             {url && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
+            <button
+              className={`icon-button address-bookmark${activeTab?.bookmarked ? ' is-bookmarked' : ''}`}
+              type="button"
+              title={tr(settings.language, activeTab?.bookmarked ? 'bookmarkEditTip' : 'bookmarkAddTip')}
+              aria-label={tr(settings.language, activeTab?.bookmarked ? 'bookmarkEditTip' : 'bookmarkAddTip')}
+              aria-pressed={activeTab?.bookmarked === true}
+              disabled={!activeTab?.bookmarkable}
+              onClick={openAddressBookmarkEditor}
+            ><Icon name="star" /></button>
           </form>
         </div>
 

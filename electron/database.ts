@@ -30,6 +30,14 @@ export type SitePermissionName = 'notifications' | 'geolocation' | 'camera' | 'm
 export type SitePermissionSetting = 'ask' | 'allow' | 'block';
 export type SitePermissionRow = { origin: string; permission: SitePermissionName; setting: SitePermissionSetting; updatedAt: string };
 
+function canonicalBookmarkUrl(value: string): string {
+  const parsed = new URL(value);
+  if (!['http:', 'https:', 'file:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+    throw new Error('Yer imi yalnızca kullanıcı bilgisi içermeyen HTTP, HTTPS veya yerel dosya adresi olabilir.');
+  }
+  return parsed.toString();
+}
+
 const defaultEngines: SearchEngine[] = [
   { id: 'duckduckgo', name: 'DuckDuckGo', template: 'https://duckduckgo.com/?q={query}', builtIn: true },
   { id: 'startpage', name: 'Startpage', template: 'https://www.startpage.com/sp/search?query={query}', builtIn: true },
@@ -344,6 +352,15 @@ export class LocalDatabase {
     `).all(query, query, query) as Bookmark[];
   }
 
+  bookmarkByUrl(url: string): Bookmark | null {
+    let canonical: string;
+    try { canonical = canonicalBookmarkUrl(url); } catch { return null; }
+    return this.db.prepare(`${this.bookmarkFolderPathCte()}
+      SELECT b.id,b.title,b.url,fp.path AS folder,b.folder_id AS folderId,b.sort_order AS sortOrder,b.created_at AS createdAt
+      FROM bookmarks b LEFT JOIN folder_paths fp ON fp.id=b.folder_id WHERE b.url=? LIMIT 1
+    `).get(canonical) as Bookmark | undefined ?? null;
+  }
+
   addressSuggestions(search: string): { title: string; url: string; source: 'bookmark' | 'history' }[] {
     const query = `%${search.trim()}%`;
     const bookmarks = this.db.prepare(`SELECT title,url FROM bookmarks WHERE title LIKE ? OR url LIKE ? ORDER BY title COLLATE NOCASE LIMIT 8`).all(query, query) as { title: string; url: string }[];
@@ -356,13 +373,12 @@ export class LocalDatabase {
 
   addBookmark(title: string, url: string, folder: number | string | null = null) {
     if (title.length > 500 || url.length > 8192 || (typeof folder === 'string' && folder.length > 500)) throw new Error('Yer imi alanı izin verilen uzunluğu aşıyor.');
-    const parsed = new URL(url);
-    if (!['https:', 'http:'].includes(parsed.protocol)) throw new Error('Yer imi yalnızca HTTP veya HTTPS adresi olabilir.');
+    const canonical = canonicalBookmarkUrl(url);
     const folderId = this.resolveBookmarkFolder(folder);
     const next = Number((this.db.prepare('SELECT COALESCE(MAX(sort_order),-1)+1 AS next FROM bookmarks WHERE folder_id IS ?').get(folderId) as { next: number }).next);
     this.db.prepare(`INSERT INTO bookmarks(title,url,folder,folder_id,sort_order) VALUES (?,?,?,?,?)
       ON CONFLICT(url) DO UPDATE SET title=excluded.title,folder=excluded.folder,folder_id=excluded.folder_id,sort_order=excluded.sort_order`)
-      .run(title, parsed.toString(), this.bookmarkFolderPath(folderId), folderId, next);
+      .run(title, canonical, this.bookmarkFolderPath(folderId), folderId, next);
   }
 
   removeBookmark(id: number) { this.db.prepare('DELETE FROM bookmarks WHERE id=?').run(id); }
@@ -423,10 +439,9 @@ export class LocalDatabase {
   }
   updateBookmark(id: number, title: string, url: string, folder: number | string | null) {
     if (!Number.isSafeInteger(id) || id <= 0 || title.trim().length > 500 || url.length > 8192) throw new Error('Yer imi bilgisi geçersiz.');
-    const parsed = new URL(url);
-    if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error('Yer imi yalnızca kullanıcı bilgisi içermeyen HTTP veya HTTPS adresi olabilir.');
+    const canonical = canonicalBookmarkUrl(url);
     const folderId = this.resolveBookmarkFolder(folder);
-    const result = this.db.prepare('UPDATE bookmarks SET title=?,url=?,folder=?,folder_id=? WHERE id=?').run(title.trim(), parsed.toString(), this.bookmarkFolderPath(folderId), folderId, id);
+    const result = this.db.prepare('UPDATE bookmarks SET title=?,url=?,folder=?,folder_id=? WHERE id=?').run(title.trim(), canonical, this.bookmarkFolderPath(folderId), folderId, id);
     if (!result.changes) throw new Error('Yer imi bulunamadı.');
   }
   moveBookmark(id: number, folder: number | string | null, position?: number) {

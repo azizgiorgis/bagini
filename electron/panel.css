@@ -71,6 +71,15 @@ body { min-width: 300px; margin: 0; overflow: hidden; background: var(--surface-
 .setting select { min-width: 132px; padding: 6px; }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; padding: 10px 0; }
 .actions .button { text-align: left; }
+.bookmark-save-form { display: flex; flex-direction: column; gap: 15px; }
+.bookmark-save-form label { display: flex; flex-direction: column; gap: 6px; color: var(--text-secondary); font-size: 13px; }
+.bookmark-save-form input, .bookmark-save-form select { width: 100%; height: 38px; padding: 0 10px; font-size: 14px; }
+.bookmark-save-form input:focus, .bookmark-save-form select:focus { border-color: #378f91; box-shadow: 0 0 0 2px #16878944; }
+.bookmark-save-actions { display: flex; align-items: center; gap: 7px; padding-top: 2px; }
+.bookmark-save-actions > span { flex: 1; }
+.bookmark-save-actions .button { min-height: 36px; font-size: 13px; }
+.bookmark-save-actions .danger { color: #ffb8be; }
+.bookmark-save-url { display: block; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .foot { padding: 10px 12px; border-top: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: var(--fs-xs); }
 .progress { height: 4px; margin-top: 7px; overflow: hidden; border-radius: 4px; background: var(--border); }
 .progress span { display: block; height: 100%; background: #36c3c5; transition: width .18s linear; }
