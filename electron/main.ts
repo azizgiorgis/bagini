@@ -2036,8 +2036,20 @@ async function showSelectedTextTranslation(contents: Electron.WebContents, tabId
   const x = Math.max(workArea.x + 8, Math.min(wantedX, workArea.x + workArea.width - width - 8));
   const y = Math.max(workArea.y + 8, Math.min(wantedY, workArea.y + workArea.height - height - 8));
   panel.setBounds({ x, y, width, height });
-  try { await panel.loadFile(path.join(here, 'translation-popover.html')); }
-  catch { if (!panel.isDestroyed()) panel.close(); return; }
+  try { await panel.loadFile(path.join(here, '../electron/translation-popover.html')); }
+  catch (error) {
+    const errorCode = (error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.name : 'Error');
+    writeCrashDiagnostic('Translation', 'selected-text-ui-load-failed', errorCode);
+    if (!owner.isDestroyed() && !owner.webContents.isDestroyed()) {
+      owner.webContents.send('bagini:event:translation-ui-error', {
+        message: database.settings().language === 'tr'
+          ? 'Seçili metin çeviri kartı açılamadı. Bagin’ı yeniden başlatıp tekrar deneyin.'
+          : 'The selected text translation card could not be opened. Restart Bagin and try again.',
+      });
+    }
+    if (!panel.isDestroyed()) panel.close();
+    return;
+  }
   if (panel.isDestroyed() || controller.signal.aborted) return;
   panel.showInactive();
 
