@@ -3959,6 +3959,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
   openedMainWindow.on('restore', repositionSuggestions);
   openedMainWindow.on('enter-full-screen', repositionSuggestions);
   openedMainWindow.on('leave-full-screen', repositionSuggestions);
+  openedMainWindow.on('system-context-menu', (event) => event.preventDefault());
   openedMainWindow.on('blur', () => {
     setTimeout(() => {
       const focused = BrowserWindow.getFocusedWindow();
