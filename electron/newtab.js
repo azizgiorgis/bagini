@@ -19,6 +19,7 @@
   let activeWallpaperLayer = null;
   let wallpaperState = null;
   let scenicMode = false;
+  const dormant = new URLSearchParams(location.search).get('dormant') === '1';
   const language = new URLSearchParams(location.search).get('language') === 'en' ? 'en' : 'tr';
   const setTheme = (theme) => { document.documentElement.dataset.theme = theme; const resolved = theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme; document.documentElement.dataset.colorMode = resolved; document.documentElement.style.colorScheme = resolved; };
   const initialTheme = new URLSearchParams(location.search).get('theme');
@@ -216,5 +217,5 @@
     }
   });
 
-  void render().catch((error) => { status.textContent = `${copy.loadError}: ${String(error)}`; });
+  if (!dormant) void render().catch((error) => { status.textContent = `${copy.loadError}: ${String(error)}`; });
 })();

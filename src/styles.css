@@ -424,6 +424,8 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .address-form { height: 38px; }
 .icon-button, .window-button { width: var(--hit); height: var(--hit); min-width: var(--hit); min-height: var(--hit); flex-basis: var(--hit); border-radius: var(--radius); }
 .icon-button svg, .window-button svg { width: var(--icon-md); height: var(--icon-md); stroke-width: 1.7; }
+.brand-menu-button img { display: block; width: 22px; height: 22px; object-fit: contain; }
+.brand-menu-button { width: 36px; height: 36px; min-width: 36px; min-height: 36px; flex-basis: 36px; }
 .navigation, .right-actions, .upper-actions, .window-controls { gap: 4px; }
 .address-row .icon-button { width: var(--hit); height: var(--hit); flex-basis: var(--hit); }
 .address-row .icon-button svg { width: var(--icon-md); height: var(--icon-md); }

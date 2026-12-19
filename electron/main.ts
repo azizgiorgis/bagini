@@ -21,6 +21,9 @@ import { canOfferSelectedTextTranslation, detectPageLanguage, detectSelectedText
 import { classifyNavigationError } from './navigation-error.js';
 import { localFileUrlsFromArgs } from './open-file-args.js';
 import { navigationAvailability } from './navigation-state.js';
+import { parseSettingsPageUrl, safeSettingsCategory } from './settings-menu.js';
+import { internalPageAction } from './internal-page-action.js';
+import { SETTINGS_PAGE_COMMANDS } from './settings-capabilities.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -85,6 +88,7 @@ const pendingLoginCandidates = new Map<string, { origin: string; username: strin
 let mainWindow: BrowserWindow | null = null;
 let historyWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
+const settingsCategoryByTab = new Map<string, string | null>();
 let findBarWindow: BrowserWindow | null = null;
 let findBarTabId: string | null = null;
 let addressSuggestionsWindow: BrowserWindow | null = null;
@@ -313,12 +317,19 @@ function activateWindowContext(context: BrowserWindowContext) {
 }
 
 function contextForSender(sender: Electron.WebContents): BrowserWindowContext | null {
+  if (sender.isDestroyed()) return null;
   for (const context of browserWindowContexts.values()) {
-    if (context.window.webContents === sender || context.state.mainWindow?.webContents === sender ||
-        [...context.state.tabs.values()].some(({ view }) => view.webContents === sender)) return context;
-    for (const candidate of [context.state.historyWindow, context.state.panelWindow, context.state.findBarWindow, context.state.addressSuggestionsWindow, context.state.certificateWindow, context.state.selectionWindow]) {
-      if (candidate?.webContents === sender) return context;
-    }
+    try {
+      if (context.window.isDestroyed()) continue;
+      if (!context.window.webContents.isDestroyed() && context.window.webContents === sender) return context;
+      const stateMainWindow = context.state.mainWindow;
+      if (stateMainWindow && !stateMainWindow.isDestroyed() && !stateMainWindow.webContents.isDestroyed() && stateMainWindow.webContents === sender) return context;
+      if ([...context.state.tabs.values()].some(({ view }) => !view.webContents.isDestroyed() && view.webContents === sender)) return context;
+      if ([...context.state.auxiliaryBrowsers.values()].some(({ view }) => !view.webContents.isDestroyed() && view.webContents === sender)) return context;
+      for (const candidate of [context.state.historyWindow, context.state.panelWindow, context.state.findBarWindow, context.state.addressSuggestionsWindow, context.state.certificateWindow, context.state.selectionWindow]) {
+        if (candidate && !candidate.isDestroyed() && !candidate.webContents.isDestroyed() && candidate.webContents === sender) return context;
+      }
+    } catch { /* Ignore stale window state after a renderer/window has been destroyed. */ }
   }
   return null;
 }
@@ -542,6 +553,8 @@ function uniqueDownloadPath(directory: string, fileName: string): string {
 function resolveInput(input: string): string {
   const value = input.trim();
   if (value.length > 8192) throw new Error('Adres çok uzun.');
+  const settingsPage = parseSettingsPageUrl(value);
+  if (settingsPage) return settingsPage.url;
   if (value === 'bagini://newtab' || value === 'bagini://downloads') return value;
   if (!value) {
     const template = database.searchEngines().find((engine) => engine.id === database.settings().searchEngine)?.template;
@@ -690,8 +703,8 @@ function emit(channel: string, payload: unknown) {
     if (channel === 'settings-changed' || channel === 'update-status' || channel === 'history-changed') {
       for (const tab of state.tabs.values()) {
       const shouldSend = channel === 'settings-changed'
-        ? tab.info.url === 'bagini://newtab' || tab.info.url === 'bagini://settings' || tab.info.url === 'bagini://downloads'
-        : channel === 'update-status' ? tab.info.url === 'bagini://settings'
+        ? tab.info.url === 'bagini://newtab' || parseSettingsPageUrl(tab.info.url) !== null || tab.info.url === 'bagini://downloads'
+        : channel === 'update-status' ? parseSettingsPageUrl(tab.info.url) !== null
           : tab.info.url === 'bagini://history';
       if (shouldSend && !tab.view.webContents.isDestroyed()) {
           tab.view.webContents.send(`bagini:event:${channel}`, payload);
@@ -1007,6 +1020,7 @@ function tabSnapshot(state: WindowScopedState = readWindowScopedState()) {
         ...navigationAvailability(history ?? { canGoBack: () => false, canGoForward: () => false }),
         bookmarkable: bookmarkUrl !== null,
         bookmarked: bookmarkUrl !== null && database.bookmarkByUrl(bookmarkUrl) !== null,
+        errorPage: networkErrorPageTabs.has(tab.info.id) || certificateWarnings.has(tab.info.id),
         loading: tab.isLoading,
         refreshSequence: tab.refreshSequence,
         permissionPending: !!normalizePermissionOrigin(tab.info.url) && state.pendingPermissionPrompts.has(normalizePermissionOrigin(tab.info.url)!),
@@ -1090,7 +1104,7 @@ function persistOpenTabs() {
     database.saveOpenTabs(tabsBeforeRecordingPause);
     return;
   }
-  const visibleTabs = [...tabs.values()].filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://settings', 'bagini://downloads'].includes(info.url) || Boolean(isWebUrl(info.url)));
+  const visibleTabs = [...tabs.values()].filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://downloads'].includes(info.url) || parseSettingsPageUrl(info.url) !== null || Boolean(isWebUrl(info.url)));
   const activeIndex = visibleTabs.findIndex(({ info }) => info.id === activeTabId);
   database.saveOpenTabs(visibleTabs.map(({ info }, index) => ({ url: info.url, active: index === activeIndex })));
 }
@@ -1104,7 +1118,7 @@ function setRecordingPaused(paused: unknown) {
   if (paused === recordingPaused) return appSettings();
   if (paused) {
     tabsBeforeRecordingPause = [...tabs.values()]
-      .filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://settings', 'bagini://downloads'].includes(info.url) || Boolean(isWebUrl(info.url)))
+      .filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://downloads'].includes(info.url) || parseSettingsPageUrl(info.url) !== null || Boolean(isWebUrl(info.url)))
       .map(({ info }) => ({ url: info.url, active: info.id === activeTabId }));
     recordingPaused = true;
   } else {
@@ -1203,6 +1217,7 @@ function showScreenshotPreview(image: string) {
 function activateTab(id: string) {
   const next = tabs.get(id);
   if (!next || next.view.webContents.isDestroyed() || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Sekme bulunamadı.');
+  closeMenuPanel();
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
   if (previous && previous.info.id !== id) { closeAddressSuggestions(); closeSelectedTranslation(previous.info.id); }
   if (previous && previous.info.id !== id && findBarTabId === previous.info.id) closeFindBar();
@@ -1494,7 +1509,12 @@ function reorderTab(fromId: string, toId: string) {
   emitTabs();
 }
 
-function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads' | 'bookmark-editor', anchor: { left: number; bottom: number; width: number }, notification = false) {
+function closeMenuPanel() {
+  if (!panelWindow || panelWindow.isDestroyed() || panelWindow.webContents.isDestroyed()) return;
+  if (new URLSearchParams(panelWindow.webContents.getURL().split('?')[1] ?? '').get('mode') === 'menu') panelWindow.close();
+}
+
+function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads' | 'bookmark-editor' | 'menu', anchor: { left: number; bottom: number; width: number }, notification = false) {
   if (!mainWindow) return;
   if (panelWindow && !panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
     const existingMode = panelWindow.webContents.getURL().split('mode=')[1]?.split('&')[0];
@@ -1504,10 +1524,10 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
     old.close();
     return;
   }
-  const panelWidth = mode === 'bookmark-editor' ? 360 : mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : mode === 'downloads' ? 380 : 390;
-  const panelHeight = mode === 'bookmark-editor' ? 300 : mode === 'bookmarks' ? 590 : mode === 'passwords' || mode === 'site-settings' || mode === 'site-info' ? 620 : mode === 'screenshots' ? 260 : mode === 'downloads' ? 420 : 610;
   const mainBounds = mainWindow.getBounds();
   const display = screen.getDisplayMatching(mainBounds);
+  const panelWidth = mode === 'passwords' ? Math.min(400, display.workArea.width) : mode === 'menu' ? 340 : mode === 'bookmark-editor' ? 360 : mode === 'bookmarks' ? 420 : mode === 'screenshots' ? 300 : mode === 'downloads' ? 380 : 390;
+  const panelHeight = mode === 'passwords' ? Math.min(620, Math.floor(display.workArea.height * 0.8)) : mode === 'menu' ? 610 : mode === 'bookmark-editor' ? 300 : mode === 'bookmarks' ? 590 : mode === 'site-settings' || mode === 'site-info' ? 620 : mode === 'screenshots' ? 260 : mode === 'downloads' ? 420 : 610;
   const x = Math.max(display.workArea.x, Math.min(mainBounds.x + anchor.left + anchor.width - panelWidth,
     display.workArea.x + display.workArea.width - panelWidth));
   const y = Math.max(display.workArea.y, Math.min(mainBounds.y + anchor.bottom + 4,
@@ -1540,7 +1560,8 @@ function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info
   void opened.loadFile(path.join(here, '../electron/panel.html'), { query: { mode, notification: notification ? 'true' : 'false', language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
     .then(() => {
       if (opened.isDestroyed() || opened.webContents.isDestroyed()) return;
-      opened.show();
+      if (mode === 'passwords') opened.showInactive();
+      else opened.show();
       emit('panel-opened', { mode });
     })
     .catch(() => { if (!opened.isDestroyed()) opened.close(); });
@@ -1864,20 +1885,59 @@ function createSourceTab(url: string, sourceTabId?: string) {
   createTab(source.toString(), { viewSource: true, ...relatedTabOptions(sourceTabId) });
 }
 
-function openSettingsTab() {
-  const existing = [...tabs.values()].find((tab) => tab.info.url === 'bagini://settings');
-  if (existing) activateTab(existing.info.id);
-  else createTab('bagini://settings');
+type InternalPageName = 'settings' | 'about' | 'bookmarks' | 'downloads' | 'history' | 'passwords' | 'support';
+
+function panelWindowMode(window: BrowserWindow | null) {
+  if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return null;
+  try { return new URL(window.webContents.getURL()).searchParams.get('mode'); } catch { return null; }
 }
 
-function openDownloadsTab() {
-  const existing = [...tabs.values()].find((tab) => tab.info.url === 'bagini://downloads');
-  if (existing) {
-    activateTab(existing.info.id);
-    if (!existing.view.webContents.isDestroyed()) existing.view.webContents.send('bagini:event:downloads-refresh', null);
+function openOrActivateInternalPage(page: InternalPageName, category: string | null = null) {
+  if (page === 'history') {
+    const open = Boolean(historyWindow && !historyWindow.isDestroyed() && !historyWindow.webContents.isDestroyed());
+    const action = internalPageAction(open, open && historyWindow!.isFocused());
+    if (action === 'open') createHistoryWindow();
+    else if (action === 'activate') { historyWindow!.show(); historyWindow!.focus(); }
+    return action;
   }
-  else createTab('bagini://downloads');
+  if (page === 'passwords') {
+    const open = panelWindowMode(panelWindow) === 'passwords';
+    if (open && panelWindow && !panelWindow.isDestroyed()) { panelWindow.close(); return 'close'; }
+    const action = internalPageAction(false, false);
+    if (action === 'open') {
+      const contentWidth = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getContentBounds().width : 400;
+      openPanel('passwords', { left: Math.max(0, contentWidth - 40), bottom: TOOLBAR_HEIGHT, width: 36 });
+    }
+    return action;
+  }
+  const internalUrl = page === 'settings'
+    ? (category ? `bagini://settings#${category}` : 'bagini://settings')
+    : page === 'about' ? 'bagini://about'
+      : page === 'bookmarks' ? 'bagini://bookmarks'
+        : page === 'downloads' ? 'bagini://downloads'
+          : 'bagini://support';
+  const matchesPage = (url: string) => page === 'settings'
+    ? parseSettingsPageUrl(url) !== null
+    : url === internalUrl;
+  const existing = [...tabs.values()].find((tab) => matchesPage(tab.info.url));
+  const action = internalPageAction(Boolean(existing), existing?.info.id === activeTabId);
+  if (action === 'open') createTab(internalUrl);
+  else if (action === 'activate' && existing) activateTab(existing.info.id);
+  if (page === 'settings' && existing && category && settingsCategoryByTab.get(existing.info.id) !== category) {
+    settingsCategoryByTab.set(existing.info.id, category);
+    existing.info.url = `bagini://settings#${category}`;
+    database.updateVisitUrl(historyVisitByTab.get(existing.info.id) ?? null, existing.info.url);
+    void existing.view.webContents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'settings', fullpage: 'true', tabId: existing.info.id, category, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } }).catch((error) => emit('browser-error', { tabId: existing.info.id, message: String(error) }));
+    emitTabs();
+  }
+  if (page === 'downloads' && existing && action === 'activate' && !existing.view.webContents.isDestroyed()) existing.view.webContents.send('bagini:event:downloads-refresh', null);
+  return action;
 }
+
+function openSettingsTab() { openOrActivateInternalPage('settings'); }
+function openSettingsPage(category: string | null) { openOrActivateInternalPage('settings', category); }
+function openBookmarksTab() { openOrActivateInternalPage('bookmarks'); }
+function openDownloadsTab() { openOrActivateInternalPage('downloads'); }
 
 function openWebTargetAsTab(target: string, disposition: string, sourceTabId?: string) {
   const destination = isWebUrl(target);
@@ -2192,10 +2252,16 @@ function handleBrowserShortcut(
     requestAddressBarFocus(true);
   } else if (modified && key === 'h') {
     event.preventDefault();
-    emit('open-history', null);
+    openOrActivateInternalPage('history');
+  } else if (modified && input.shift && key === 'o') {
+    event.preventDefault();
+    openOrActivateInternalPage('bookmarks');
+  } else if (modified && input.shift && (key === 'delete' || key === 'backspace' || input.code === 'Delete')) {
+    event.preventDefault();
+    void clearAllLocalData();
   } else if (modified && key === 'j') {
     event.preventDefault();
-    openDownloadsTab();
+    openOrActivateInternalPage('downloads');
   } else if (modified && key === 'p') {
     event.preventDefault();
     contents?.print();
@@ -2203,6 +2269,34 @@ function handleBrowserShortcut(
     event.preventDefault();
     contents?.openDevTools({ mode: 'detach' });
   }
+}
+
+async function clearAllLocalData(): Promise<boolean> {
+  const isTurkish = browserLanguage() === 'tr';
+  const options: Electron.MessageBoxOptions = {
+    type: 'warning',
+    title: isTurkish ? 'Tüm yerel verileri temizle' : 'Clear all local data',
+    message: isTurkish
+      ? 'Yer imleri, geçmiş, indirme kayıtları, kayıtlı girişler ve ayarlar silinecek.'
+      : 'Bookmarks, history, download records, saved sign-ins, and settings will be deleted.',
+    detail: isTurkish
+      ? 'Bu işlem geri alınamaz. Uygulama varsayılan ayarlarla yeniden başlar.'
+      : 'This cannot be undone. The app will return to its default settings.',
+    buttons: [isTurkish ? 'İptal' : 'Cancel', isTurkish ? 'Tüm verileri sil' : 'Clear all data'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+  const confirmation = mainWindow && !mainWindow.isDestroyed()
+    ? await dialog.showMessageBox(mainWindow, options)
+    : await dialog.showMessageBox(options);
+  if (confirmation.response !== 1) return false;
+  database.clearAll();
+  adBlockEnabled = database.settings().adBlockEnabled;
+  await getBrowserSession().clearStorageData();
+  await getBrowserSession().clearCache();
+  emit('downloads-changed', []);
+  return true;
 }
 
 function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string; openerTabId?: string; localFile?: boolean } = {}): TabInfo {
@@ -2220,12 +2314,14 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const isAboutPage = input === 'bagini://about';
   const isNewTabPage = input === 'bagini://newtab';
   const isBookmarksPage = input === 'bagini://bookmarks';
-  const isSettingsPage = input === 'bagini://settings';
+  const settingsPage = parseSettingsPageUrl(input);
+  const isSettingsPage = settingsPage !== null;
   const isDownloadsPage = input === 'bagini://downloads';
   const isInternalPage = isSupportPage || isAboutPage || isNewTabPage || isBookmarksPage || isSettingsPage || isDownloadsPage;
-  const url = isInternalPage ? input : localFileUrl ?? resolveInput(input);
+  const url = isSettingsPage ? settingsPage.url : isInternalPage ? input : localFileUrl ?? resolveInput(input);
   const loadUrl = options.viewSource ? `view-source:${url}` : url;
   const id = `page-${++nextTabId}`;
+  if (isSettingsPage) settingsCategoryByTab.set(id, settingsPage.category);
   const view = new WebContentsView({
     webPreferences: {
       session: getBrowserSession(),
@@ -2435,6 +2531,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
   contents.on('did-start-navigation', (_event, target, isInPlace, isMainFrame) => {
     if (!isMainFrame || isInPlace) return;
+    if (activeTabId === id) closeMenuPanel();
     if (isNetworkErrorPageUrl(target)) return;
     if (!tabs.get(id)?.localFile || !target.startsWith('file:')) configureClientHints(contents, target, false);
     const tab = tabs.get(id);
@@ -2451,7 +2548,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     if (isInternalPage && target.startsWith('file://')) {
       const tab = tabs.get(id);
       if (tab) {
-        tab.info.url = input;
+        tab.info.url = isSettingsPage ? (settingsCategoryByTab.get(id) ? `bagini://settings#${settingsCategoryByTab.get(id)}` : 'bagini://settings') : input;
         tab.info.title = isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : isNewTabPage ? 'Yeni sekme' : isBookmarksPage ? 'Yer imleri' : isSettingsPage ? 'Ayarlar' : 'İndirilenler';
         tab.info.security = undefined;
         tab.info.favicon = undefined;
@@ -2496,7 +2593,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.on('page-title-updated', (_event, title) => {
     const tab = tabs.get(id);
     if (!tab) return;
-    const internalTitle = tab.info.url === 'bagini://settings' ? (browserLanguage() === 'tr' ? 'Ayarlar' : 'Settings') : tab.info.url === 'bagini://downloads' ? (browserLanguage() === 'tr' ? 'İndirilenler' : 'Downloads') : null;
+    const internalTitle = parseSettingsPageUrl(tab.info.url) ? (browserLanguage() === 'tr' ? 'Ayarlar' : 'Settings') : tab.info.url === 'bagini://downloads' ? (browserLanguage() === 'tr' ? 'İndirilenler' : 'Downloads') : null;
     const fallbackTitle = new URL(tab.info.url).hostname || (tab.localFile ? path.basename(fileURLToPath(tab.info.url)) : '');
     tab.info.title = internalTitle ?? (title.slice(0, 160) || fallbackTitle);
     database.updateVisitTitle(historyVisitByTab.get(id) ?? null, tab.info.title);
@@ -2558,6 +2655,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     translationPairsByTab.delete(id);
     closeSelectedTranslation(id);
     tabs.delete(id);
+    settingsCategoryByTab.delete(id);
     cancelPermissionPromptForTab(id);
     blockedPopupTargets.delete(id);
     recentUserGestureAt.delete(id);
@@ -2595,9 +2693,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
         theme: database.settings().theme,
       } })
       : isNewTabPage || isBookmarksPage
-        ? contents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage(), theme: database.settings().theme } })
+        ? contents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage(), theme: database.settings().theme, ...(isBookmarksPage ? { dormant: '1' } : {}) } })
         : isSettingsPage
-          ? contents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'settings', fullpage: 'true', tabId: id, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
+          ? contents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'settings', fullpage: 'true', tabId: id, category: settingsPage.category ?? '', language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
         : isDownloadsPage
           ? contents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'downloads', fullpage: 'true', tabId: id, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
         : contents.loadURL(loadUrl);
@@ -2638,6 +2736,7 @@ function closeTab(id: string) {
     htmlFullscreenTabId = null;
   }
   tabs.delete(id);
+  settingsCategoryByTab.delete(id);
   translationPairsByTab.delete(id);
   closeSelectedTranslation(id);
   cancelPermissionPromptForTab(id);
@@ -2828,45 +2927,58 @@ async function showCertificateWindow(value: string) {
 }
 
 function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
-  const loginPrompt = loginPromptWindow?.webContents === event.sender;
+  if (event.sender.isDestroyed()) {
+    if (!app.isPackaged) console.warn(`[IPC] rejected command=${command} sender=destroyed reason=destroyed-sender`);
+    throw new Error('Gönderici pencere artık kullanılamıyor.');
+  }
+  const windowHasSender = (window: BrowserWindow | null) => Boolean(window && !window.isDestroyed() && !window.webContents.isDestroyed() && window.webContents === event.sender);
+  const loginPrompt = windowHasSender(loginPromptWindow);
   const networkErrorPage = [...tabs.values()].find((tab) => networkErrorPageTabs.has(tab.info.id) && tab.view.webContents === event.sender);
   const launcherTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://newtab' && tab.view.webContents === event.sender)
     ?? [...auxiliaryBrowsers.values()].find((browser) => browser.url === 'bagini://newtab' && browser.view.webContents === event.sender);
-  const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => browser.window.webContents === event.sender);
-  const settingsTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://settings' && tab.view.webContents === event.sender);
+  const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => !browser.window.isDestroyed() && !browser.window.webContents.isDestroyed() && browser.window.webContents === event.sender);
+  const settingsTab = [...tabs.values()].find((tab) => parseSettingsPageUrl(tab.info.url) !== null && tab.view.webContents === event.sender);
   const downloadsTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://downloads' && tab.view.webContents === event.sender);
-  const findBar = findBarWindow?.webContents === event.sender;
-  const suggestions = addressSuggestionsWindow?.webContents === event.sender;
-  const senderKind = event.sender === mainWindow?.webContents ? 'main'
-    : event.sender === historyWindow?.webContents ? 'history'
-      : event.sender === selectionWindow?.webContents ? 'selection'
-        : event.sender === panelWindow?.webContents ? 'panel'
+  const findBar = windowHasSender(findBarWindow);
+  const suggestions = windowHasSender(addressSuggestionsWindow);
+  const senderKind = windowHasSender(mainWindow) ? 'main'
+    : windowHasSender(historyWindow) ? 'history'
+      : windowHasSender(selectionWindow) ? 'selection'
+        : windowHasSender(panelWindow) ? 'panel'
         : auxiliary ? 'auxiliary'
-          : settingsTab || downloadsTab ? 'panel'
+          : settingsTab ? 'settings'
+            : downloadsTab ? 'panel'
             : suggestions ? 'suggestions'
               : loginPrompt ? 'loginPrompt'
                 : findBar ? 'findBar'
                   : networkErrorPage ? 'networkErrorPage'
                   : launcherTab ? 'launcher' : null;
-  if (!senderKind || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
-    throw new Error('IPC çağrısı uygulamanın tanınan ana penceresinden gelmelidir.');
-  }
+  const reject = (reason: string, message: string): never => {
+    if (!app.isPackaged) {
+      console.warn(`[IPC] rejected command=${command} sender=${senderKind ?? 'unknown'} reason=${reason}`);
+      try { event.sender.send('bagini:event:ipc-rejected', command); } catch { /* sender may already be gone */ }
+    }
+    throw new Error(message);
+  };
+  if (event.sender.isDestroyed()) reject('destroyed-sender', 'Gönderici pencere artık kullanılamıyor.');
+  const senderFrame = event.senderFrame;
+  if (!senderKind || !senderFrame || senderFrame !== event.sender.mainFrame) return reject('untrusted-sender-or-frame', 'IPC çağrısı uygulamanın tanınan ana penceresinden gelmelidir.');
 
-  const frameUrl = new URL(event.senderFrame.url);
+  const frameUrl = new URL(senderFrame.url);
   const trustedFrame = isTrustedAppUiUrl(frameUrl.toString());
-  if (!trustedFrame) throw new Error('IPC yalnızca imzalı yerel uygulama arayüzünden kullanılabilir.');
+  if (!trustedFrame) return reject('untrusted-frame-url', 'IPC yalnızca imzalı yerel uygulama arayüzünden kullanılabilir.');
   if (senderKind === 'launcher') {
     const expectedLauncher = path.resolve(here, '../electron/newtab.html');
     let launcherPath = '';
     try { launcherPath = path.resolve(fileURLToPath(frameUrl)); } catch { /* invalid launcher frame */ }
     if (launcherPath !== expectedLauncher || event.sender.getURL() !== frameUrl.toString()) {
-      throw new Error('Başlatıcı kısayollarına yalnızca yerel başlatıcı sayfasından erişilebilir.');
+      return reject('launcher-frame-mismatch', 'Başlatıcı kısayollarına yalnızca yerel başlatıcı sayfasından erişilebilir.');
     }
   }
 
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
-      'window:minimize', 'window:toggle-maximize', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab', 'open_settings_tab', 'open_find_bar', 'find_next_active', 'open_active_bookmark_editor',
+      'window:minimize', 'window:toggle-maximize', 'window:toggle-fullscreen', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab', 'open_settings_tab', 'open_internal_page', 'open_bookmarks_tab', 'settings_hash_changed', 'open_find_bar', 'find_next_active', 'open_active_bookmark_editor',
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history', 'open_downloads_tab',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
@@ -2882,17 +2994,18 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
     selection: new Set(['finish_area_capture', 'cancel_area_capture']),
     panel: new Set([
-      'get_settings', 'update_settings', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'bookmark_editor_state', 'save_active_bookmark', 'remove_active_bookmark',
+      'get_settings', 'list_tabs', 'update_settings', 'settings_hash_changed', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'bookmark_editor_state', 'save_active_bookmark', 'remove_active_bookmark',
       'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'open_certificate_info',
       'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked',
       'list_bookmark_folders', 'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark', 'update_bookmark',
       'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'export_bookmarks', 'select_import_file', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'list_downloads', 'open_download', 'reveal_download', 'download_action', 'retry_download', 'remove_download', 'trash_download', 'check_download_files', 'open_downloads_tab',
-      'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_new_window', 'open_about', 'open_support',
+      'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_internal_page', 'open_bookmarks_tab', 'open_new_window', 'open_about', 'open_support', 'window:toggle-fullscreen',
       'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
       'set_recording_paused',
       'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
       'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel', 'open_find_bar', 'find_next_active',
     ]),
+    settings: new Set(SETTINGS_PAGE_COMMANDS),
     findBar: new Set(['find_in_page', 'close_find_bar']),
     auxiliary: new Set(['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload']),
     loginPrompt: new Set(['login_save_confirm', 'login_save_dismiss']),
@@ -2900,7 +3013,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     launcher: new Set(['get_settings', 'list_launcher_shortcuts', 'add_launcher_shortcut', 'remove_launcher_shortcut']),
     networkErrorPage: new Set(['dismiss_security_warning', 'retry_failed_navigation', 'continue_insecure_http']),
   };
-  if (!capabilities[senderKind].has(command)) throw new Error('Bu pencere bu uygulama komutuna yetkili değil.');
+  if (!capabilities[senderKind].has(command)) return reject('command-not-allowed', 'Bu pencere bu uygulama komutuna yetkili değil.');
 }
 
 async function isDefaultBrowser(): Promise<boolean> {
@@ -2933,7 +3046,9 @@ async function setDefaultBrowser(): Promise<boolean> {
   return isDefaultBrowser();
 }
 
-function openHistoryWindow() {
+function openHistoryWindow() { openOrActivateInternalPage('history'); }
+
+function createHistoryWindow() {
   if (historyWindow && !historyWindow.isDestroyed() && !historyWindow.webContents.isDestroyed()) {
     historyWindow.show();
     historyWindow.focus();
@@ -2970,6 +3085,9 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'window:minimize': mainWindow?.minimize(); return;
     case 'window:toggle-maximize':
       if (mainWindow?.isMaximized()) mainWindow.unmaximize(); else mainWindow?.maximize();
+      return;
+    case 'window:toggle-fullscreen':
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setFullScreen(!mainWindow.isFullScreen());
       return;
     case 'window:close': if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); return;
     case 'list_tabs': return tabSnapshot();
@@ -3042,6 +3160,28 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return createTab(input, { focusAddressBar: input === 'bagini://newtab' });
     }
     case 'open_settings_tab': openSettingsTab(); return;
+    case 'open_internal_page': {
+      const page = String(args.page ?? '');
+      if (!['settings', 'about', 'bookmarks', 'downloads', 'history', 'passwords', 'support'].includes(page)) throw new Error('İç sayfa geçersiz.');
+      const category = page === 'settings' && args.category !== undefined
+        ? safeSettingsCategory(String(args.category))
+        : null;
+      if (page === 'settings' && args.category !== undefined && !category) throw new Error('Ayarlar kategorisi geçersiz.');
+      return openOrActivateInternalPage(page as InternalPageName, category);
+    }
+    case 'settings_hash_changed': {
+      const tab = [...tabs.values()].find((candidate) => candidate.view.webContents === event.sender);
+      if (!tab || tab.info.url !== 'bagini://settings' && !parseSettingsPageUrl(tab.info.url)) throw new Error('Ayarlar sekmesi bulunamadı.');
+      if (String(args.tabId ?? '') !== tab.info.id) throw new Error('Ayarlar sekmesi eşleşmedi.');
+      const category = args.category === null ? null : safeSettingsCategory(String(args.category ?? ''));
+      if (args.category !== null && !category) throw new Error('Ayarlar kategorisi geçersiz.');
+      settingsCategoryByTab.set(tab.info.id, category);
+      tab.info.url = category ? `bagini://settings#${category}` : 'bagini://settings';
+      database.updateVisitUrl(historyVisitByTab.get(tab.info.id) ?? null, tab.info.url);
+      emitTabs();
+      return tab.info.url;
+    }
+    case 'open_bookmarks_tab': openBookmarksTab(); return;
     case 'open_downloads_tab': openDownloadsTab(); return;
     case 'open_active_bookmark_editor': {
       const anchor = args.anchor;
@@ -3059,9 +3199,16 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'close_find_bar': closeFindBar(); return;
     case 'activate_tab': activateTab(String(args.id)); return;
     case 'close_tab': return closeTab(String(args.id));
+    case 'close_settings_page': {
+      const ownSettingsTab = [...tabs.values()].find((tab) => tab.view.webContents === event.sender && parseSettingsPageUrl(tab.info.url) !== null);
+      if (ownSettingsTab) return closeTab(ownSettingsTab.info.id);
+      throw new Error('Ayarlar sekmesi artık açık değil.');
+    }
     case 'reorder_tab': reorderTab(String(args.fromId), String(args.toId)); return;
     case 'open_panel': {
-      if (!['bookmarks', 'settings', 'site-settings', 'site-info', 'passwords', 'screenshots', 'downloads', 'bookmark-editor'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
+      if (!['bookmarks', 'settings', 'site-settings', 'site-info', 'passwords', 'screenshots', 'downloads', 'bookmark-editor', 'menu'].includes(String(args.mode))) throw new Error('Panel türü geçersiz.');
+      const callerIsSettingsTab = [...tabs.values()].some((tab) => tab.view.webContents === event.sender && parseSettingsPageUrl(tab.info.url) !== null);
+      if (callerIsSettingsTab && args.mode !== 'site-settings') throw new Error('Ayarlar sayfası yalnızca site ayarları panelini açabilir.');
       const anchor = args.anchor;
       if (anchor && ['left', 'bottom', 'width'].some((key) => !Number.isFinite(Number(anchor[key])) || Math.abs(Number(anchor[key])) > 10000)) throw new Error('Panel konumu geçersiz.');
       if (event.sender === panelWindow?.webContents && panelWindow) {
@@ -3091,6 +3238,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (activeTabId === tab.info.id) closeAddressSuggestions();
       clearCertificateWarning(tab.info.id);
       certificateApprovals.delete(tab.info.id);
+      const settingsPage = parseSettingsPageUrl(String(args.input ?? ''));
+      if (settingsPage) { openSettingsPage(settingsPage.category); return settingsPage.url; }
       const url = resolveInput(String(args.input ?? ''));
       if (tab.localFile) {
         closeTab(tab.info.id);
@@ -3102,15 +3251,15 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return url;
     }
     case 'open_history': {
-      openHistoryWindow();
+      openOrActivateInternalPage('history');
       return;
     }
     case 'open_support': {
-      createTab('bagini://support');
+      openOrActivateInternalPage('support');
       return;
     }
     case 'open_about': {
-      createTab('bagini://about');
+      openOrActivateInternalPage('about');
       return;
     }
     case 'list_history': return database.history(String(args.search ?? ''));
@@ -3156,6 +3305,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     }
     case 'open_tab_url': {
+      const settingsPage = parseSettingsPageUrl(String(args.input ?? ''));
+      if (settingsPage) { openSettingsPage(settingsPage.category); return; }
       const target = resolveInput(String(args.input ?? ''));
       if (!mainWindow) createMainWindow();
       createTab(target);
@@ -3734,12 +3885,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     }
     case 'clear_all_data': {
-      database.clearAll();
-      adBlockEnabled = database.settings().adBlockEnabled;
-      await getBrowserSession().clearStorageData();
-      await getBrowserSession().clearCache();
-      emit('downloads-changed', []);
-      return;
+      return clearAllLocalData();
     }
     case 'close_session': {
       for (const id of [...tabs.keys()]) closeTab(id);
@@ -3799,6 +3945,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
   browserWindowContexts.set(openedMainWindow.id, context);
   activeWindowContext = context;
   openedMainWindow.on('focus', () => activateWindowContext(context));
+  openedMainWindow.on('resize', closeMenuPanel);
   const repositionSuggestions = () => repositionAddressSuggestions();
   screen.on('display-metrics-changed', repositionSuggestions);
   openedMainWindow.on('move', repositionSuggestions);

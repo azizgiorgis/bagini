@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { bookmarkInvoke, invoke, listen, type UnlistenFn } from './lib/desktop';
 import blackLogo from './assets/bagin-logo-black.png';
 import whiteLogo from './assets/bagin-logo-white.png';
+import colorLogo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 import { AddressSuggestionGate } from './lib/address-suggestion-gate';
 import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_SEARCH_ENGINE } from '../shared/default-settings';
 
-type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; canGoBack?: boolean; canGoForward?: boolean; bookmarkable?: boolean; bookmarked?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
+type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; canGoBack?: boolean; canGoForward?: boolean; bookmarkable?: boolean; bookmarked?: boolean; errorPage?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
 type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
 type DisplaySourcePrompt = { id: string; origin: string; audioRequested: boolean; sources: { index: number; name: string }[] };
 type Settings = {
@@ -155,6 +156,7 @@ function App() {
   const [popover, setPopover] = useState<Popover>(null);
   const [capturePreview, setCapturePreview] = useState<string | null>(null);
   const [downloadsPopoverOpen, setDownloadsPopoverOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [downloadFlash, setDownloadFlash] = useState(false);
   const [notice, setNotice] = useState('');
   const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
@@ -181,9 +183,9 @@ function App() {
   const displayedActiveIdRef = useRef<string | null>(null);
   const addressAreaRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const screenshotButtonRef = useRef<HTMLButtonElement>(null);
   const downloadsButtonRef = useRef<HTMLButtonElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const downloadFlashTimer = useRef<number | null>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
@@ -303,8 +305,9 @@ function App() {
       }),
       listen<{ mode: string }>('panel-opened', (event) => {
         if (event.payload.mode === 'downloads') setDownloadsPopoverOpen(true);
+        setMenuOpen(event.payload.mode === 'menu');
       }),
-      listen<null>('panel-closed', () => setDownloadsPopoverOpen(false)),
+      listen<null>('panel-closed', () => { setDownloadsPopoverOpen(false); setMenuOpen(false); }),
       listen<null>('open-history', () => { void invoke('open_history'); }),
       listen<{ select: boolean }>('focus-address-bar', (event) => {
         requestAnimationFrame(() => {
@@ -491,7 +494,7 @@ function App() {
     if (bookmarkPage) {
       setUrl('bagini://bookmarks');
       void Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]).catch((error) => setNotice(String(error)));
-    } else if (activeTab && (activeChanged || !addressEditingRef.current)) setUrl(activeTab.url === 'bagini://settings' ? activeTab.url : addressDisplay(activeTab.url));
+    } else if (activeTab && (activeChanged || !addressEditingRef.current)) setUrl(activeTab.url.startsWith('bagini://settings') ? activeTab.url : addressDisplay(activeTab.url));
     else if (!activeTab && !addressEditingRef.current) setUrl('');
   }, [bookmarkPage, activeId, activeTab?.url, settingsLoaded, settings.setupComplete, securityInfoOpen, popupListOpen, settings.language]);
 
@@ -675,9 +678,14 @@ function App() {
     }).catch((error) => { setDownloadsPopoverOpen(false); setNotice(String(error)); });
   };
 
-  const openSettingsPanel = () => {
-    setPopover(null);
-    void invoke('open_settings_tab').catch((error) => setNotice(String(error)));
+  const openMoreMenu = () => {
+    if (menuOpen) {
+      void invoke('close_panel').catch((error) => setNotice(String(error)));
+      return;
+    }
+    const anchor = menuButtonRef.current?.getBoundingClientRect();
+    void invoke('open_panel', { mode: 'menu', anchor: anchor ? { left: anchor.left, bottom: anchor.bottom, width: anchor.width } : { left: 0, bottom: 90, width: 36 } })
+      .catch((error) => setNotice(String(error)));
   };
 
   const openBookmarksPage = () => void run(async () => {
@@ -685,9 +693,7 @@ function App() {
     setBookmarkPageSearch('');
     setSelectedBookmarkFolder(null);
     setBookmarkPage(true);
-    const existing = tabs.find((tab) => tab.url === 'bagini://bookmarks');
-    if (existing) await invoke('activate_tab', { id: existing.id });
-    else await invoke('create_tab', { input: 'bagini://bookmarks' });
+    await invoke('open_bookmarks_tab');
     await refreshTabs();
   });
 
@@ -1105,8 +1111,8 @@ function App() {
           <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
             <Icon name="bookmark" />
           </button>
-          <button ref={settingsButtonRef} className="icon-button" type="button" title={tr(settings.language, 'settings')} aria-label={tr(settings.language, 'settings')} onClick={openSettingsPanel}>
-            <ThemeLogo className="brand-mark" alt="Bagin" />
+          <button ref={menuButtonRef} className={`icon-button brand-menu-button${menuOpen ? ' button-selected' : ''}`} type="button" title="Bagin menüsü" aria-label="Bagin menüsü" aria-haspopup="menu" aria-expanded={menuOpen} onClick={openMoreMenu}>
+            <img src={colorLogo} alt="" />
           </button>
         </div>
 

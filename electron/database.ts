@@ -602,6 +602,10 @@ export class LocalDatabase {
     if (id === null) return;
     this.db.prepare('UPDATE history SET title=? WHERE id=?').run(title, id);
   }
+  updateVisitUrl(id: number | null, url: string) {
+    if (id === null) return;
+    this.db.prepare('UPDATE history SET url=? WHERE id=?').run(url, id);
+  }
   close() { this.db.close(); }
 }
 
