@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.66",
+  "version": "0.1.67",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -28,6 +28,7 @@
     "test:address-suggestions": "node --experimental-strip-types -e \"import('./tests/address-suggestion-gate.test.mjs')\"",
     "test:navigation-error": "node --experimental-strip-types --test tests/navigation-error.test.ts",
     "test:open-file-args": "node --experimental-strip-types --test tests/open-file-args.test.ts",
+    "test:external-links": "node --experimental-strip-types --test tests/external-links.test.ts",
     "test:google-identity": "node --experimental-strip-types --test tests/google-user-agent.test.ts",
     "test:ui-zoom": "npm run build && node electron/run-ui-zoom-test.mjs",
     "test:login": "npm run compile:electron && node electron/run-login-test.mjs",
@@ -179,6 +180,7 @@
         "application/xhtml+xml"
       ],
       "executableArgs": [
+        "%U",
         "%F"
       ]
     },

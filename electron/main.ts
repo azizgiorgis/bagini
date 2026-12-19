@@ -22,6 +22,7 @@ import { barMenuSize, panelAnchorPosition, panelResizeBounds } from './panel-bou
 import { canOfferSelectedTextTranslation, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, translateText, translationPairForLanguages, unloadTranslationModel, type TranslationPair } from './page-translation.js';
 import { classifyNavigationError } from './navigation-error.js';
 import { localFileUrlsFromArgs } from './open-file-args.js';
+import { externalSchemeFromUrl, webUrlsFromArgs } from './external-url-args.js';
 import { navigationAvailability } from './navigation-state.js';
 import { parseSettingsPageUrl, safeSettingsCategory } from './settings-menu.js';
 import { internalPageAction } from './internal-page-action.js';
@@ -401,19 +402,10 @@ app.commandLine.appendSwitch('disable-sync');
 app.commandLine.appendSwitch('disable-default-apps');
 app.commandLine.appendSwitch('no-pings');
 
-function externalUrlFromArgs(args: string[]): string | null {
-  for (const value of args) {
-    const candidate = isWebUrl(value);
-    if (candidate) return candidate.toString();
-  }
-  return null;
-}
-
 const pendingExternalUrls: string[] = [];
 const pendingLocalFiles: string[] = [];
 let pendingNewWindowRequests = 0;
-const initialExternalUrl = externalUrlFromArgs(process.argv);
-if (initialExternalUrl) pendingExternalUrls.push(initialExternalUrl);
+pendingExternalUrls.push(...webUrlsFromArgs(process.argv));
 pendingLocalFiles.push(...localFileUrlsFromArgs(process.argv));
 
 function openExternalUrl(value: string) {
@@ -454,6 +446,36 @@ function openPendingExternalUrls() {
   }
 }
 
+const pendingExternalSchemePrompts = new Set<string>();
+async function promptExternalScheme(value: string) {
+  if (pendingExternalSchemePrompts.has(value)) return;
+  pendingExternalSchemePrompts.add(value);
+  try {
+    const scheme = externalSchemeFromUrl(value);
+    if (!scheme) return;
+    const isTurkish = browserLanguage() === 'tr';
+    const label = scheme.replace(/:$/, '');
+    const options: Electron.MessageBoxOptions = {
+      type: 'question',
+      title: isTurkish ? 'Dış bağlantı' : 'External link',
+      message: isTurkish ? `${label} bağlantısı harici bir uygulamada açılsın mı?` : `Open ${label} link in an external app?`,
+      detail: value,
+      buttons: [isTurkish ? 'Aç' : 'Open', isTurkish ? 'İptal' : 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    };
+    const answer = mainWindow && !mainWindow.isDestroyed()
+      ? await dialog.showMessageBox(mainWindow, options)
+      : await dialog.showMessageBox(options);
+    if (answer.response === 0) await shell.openExternal(value);
+  } catch {
+    // Prompt or hand-off failed; leave the page untouched.
+  } finally {
+    pendingExternalSchemePrompts.delete(value);
+  }
+}
+
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 app.on('second-instance', (_event, argv) => {
@@ -464,9 +486,9 @@ app.on('second-instance', (_event, argv) => {
     if (localFiles.length) openLocalFiles(localFiles);
     return;
   }
-  const target = externalUrlFromArgs(argv);
+  const targets = webUrlsFromArgs(argv);
   if (localFiles.length) openLocalFiles(localFiles);
-  if (target) openExternalUrl(target);
+  if (targets.length) for (const target of targets) openExternalUrl(target);
   else if (!localFiles.length && mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
@@ -2497,6 +2519,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       const existing = blockedPopupTargets.get(id) ?? [];
       if (!existing.includes(target.toString())) blockedPopupTargets.set(id, [...existing, target.toString()].slice(-20));
       emitTabs();
+    } else if (!target && userGesture && externalSchemeFromUrl(details.url)) {
+      void promptExternalScheme(details.url);
     }
     return { action: 'deny' };
   });
@@ -2530,7 +2554,10 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       return;
     }
     if (options.viewSource && target.startsWith('view-source:https://')) return;
-    if (!isWebUrl(target)) event.preventDefault();
+    if (!isWebUrl(target)) {
+      event.preventDefault();
+      if (externalSchemeFromUrl(target)) void promptExternalScheme(target);
+    }
   });
   contents.on('will-redirect', (event, target, _inPlace, isMainFrame) => {
     if (tabs.get(id)?.localFile && target.startsWith('file:') && target !== url) { event.preventDefault(); return; }
