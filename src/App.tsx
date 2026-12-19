@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { bookmarkInvoke, invoke, listen, type UnlistenFn } from './lib/desktop';
+import { OTHER_BOOKMARKS_LABEL, accentColor, bookmarkBarItems, bookmarkBarMode, bookmarkBarVisible, estimateBarItemWidth, layoutBookmarkBar, type BarItem, type BookmarkBarMode } from './lib/bookmark-bar';
 import blackLogo from './assets/bagin-logo-black.png';
 import whiteLogo from './assets/bagin-logo-white.png';
 import colorLogo from './assets/bagin-logo.png';
@@ -20,6 +21,8 @@ type Settings = {
   setupComplete: boolean;
   language: 'tr' | 'en';
   theme: 'dark' | 'light' | 'system';
+  bookmarkBarMode: BookmarkBarMode;
+  accentColor: string;
   pageTranslationEnabled: boolean;
   translationTargetLanguage: 'tr' | 'en';
   translationNeverSites: string[];
@@ -51,6 +54,8 @@ const defaults: Settings = {
   setupComplete: false,
   language: 'tr',
   theme: 'system',
+  bookmarkBarMode: 'always',
+  accentColor: '#4849f5',
   pageTranslationEnabled: true,
   translationTargetLanguage: 'tr',
   translationNeverSites: [],
@@ -70,6 +75,7 @@ const translations = {
     downloadTitle: 'İndirilenler', clearFinished: 'Tamamlananları temizle', downloading: 'İndiriliyor', completed: 'Tamamlandı', failed: 'Başarısız', noDownloads: 'Henüz indirme yok.',
     welcome: 'Bir adres yazın veya arayın.', focusAddress: 'Adres çubuğuna git', saved: 'Yer imi kaydedildi', importedBookmarks: 'yer imi içe aktarıldı', downloadEmpty: 'İndirilenler temizlendi', startupMode: 'Başlangıçta açılacak sayfa', startWithLauncher: 'Başlatıcı sayfası ile başla', restoreLastTabs: 'Son sekmeler ile başla', restoreLastTabsHint: 'Açık sekmeler ve sıraları kapanışta bu cihazda saklanır', defaultBrowserReady: 'Bagin varsayılan tarayıcınız', makeDefaultBrowser: 'Varsayılan tarayıcı yap',
     bookmarkPageTitle: 'Yer imleri', allBookmarks: 'Tüm yer imleri', newFolder: 'Yeni klasör', uncategorized: 'Sınıflandırılmamış', open: 'Aç', folder: 'Klasör', removeBookmark: 'Yer imini sil', backToPage: 'Sayfaya dön', noSuggestions: 'Eşleşme bulunamadı', fromBookmark: 'Yer imi', fromHistory: 'Geçmiş', sslInfo: 'Bağlantı güvenliği', secureConnection: 'Güvenli bağlantı', certificateSubject: 'Sertifika sahibi', certificateIssuer: 'Veren kuruluş', certificateValid: 'Geçerlilik', certificateFingerprint: 'SHA-256 parmak izi', certificateNames: 'Alan adları', certificateProtocol: 'Bağlantı protokolü', certificateCipher: 'Şifreleme', certificateTrusted: 'Sertifika geçerli ve güvenilir', certificateUntrusted: 'Sertifika doğrulaması başarısız', clipboardCut: 'Kes', clipboardCopy: 'Kopyala', clipboardPaste: 'Yapıştır', selectAll: 'Tümünü seç',
+    bookmarksBar: 'Yer imleri çubuğu', barHint: 'Yer imlerini hızlı erişim için buraya ekleyin.', barAlways: 'Her zaman göster', barNewTabOnly: 'Yalnızca yeni sekmede göster', barNever: 'Hiçbir zaman gösterme', barMore: 'Diğerleri', openInNewTab: 'Yeni sekmede aç', openInNewWindow: 'Yeni pencerede aç',
     bookmarkWebsite: 'Ad / Web sitesi', bookmarkAddress: 'Adres', addBookmark: 'Yeni yer imi ekle', exportHtml: 'HTML dışa aktar', addSubfolder: 'Alt klasör ekle', renameFolder: 'Adını değiştir', deleteFolder: 'Klasörü sil', editBookmark: 'Düzenle', moveToFolder: 'Klasöre taşı', bookmarkFolderDeleteHint: 'İçindeki yer imleri ve alt klasörler üst klasöre taşınır.', saveChanges: 'Değişiklikleri kaydet', cancel: 'İptal', folderName: 'Klasör adı', selectFolder: 'Klasör seç', noBookmarksInFolder: 'Bu klasörde yer imi yok.', noSearchResults: 'Eşleşen yer imi bulunamadı.',
     securityWarningTitle: 'Bağlantınız güvenli değil', securityWarningBody: 'Sunucu bağlantıyı kesmiş veya güvenli bağlantı doğrulanamamış olabilir. Bu sayfaya devam ederseniz verileriniz şifrelenmeden gönderilebilir.', securityWarningReason: 'Bağlantı sorunu', certificateWarningTitle: 'Bağlantınız güvenli değil', certificateWarningBody: 'Bu sitenin güvenlik sertifikası doğrulanamadı. Devam ederseniz gönderdiğiniz bilgiler veya oturumunuz başkaları tarafından görülebilir.', retryConnection: 'Yeniden dene', insecureHttpFallback: 'Güvenli olmayan HTTP ile devam et', goBackSafe: 'Geri dön', continueUnsafe: 'Yine de devam et', insecureLabel: 'Güvenli değil', httpRiskBody: 'Bu sayfa HTTPS kullanmıyor. Gönderdiğiniz bilgiler şifrelenmeden iletilebilir ve aynı ağdaki kişilerce görülebilir.', certificateRiskBody: 'Bu site için sertifika doğrulamasını bu sekmede geçtiniz. Bağlantı şifreli olsa da karşı tarafın kimliği doğrulanmış değildir.', closeRiskInfo: 'Kapat',
     setupTitle: 'Bagin’i kişiselleştirin', setupIntro: 'Tercihleriniz yalnızca bu cihazda saklanır. İstediğiniz zaman ayarlardan değiştirebilirsiniz.', defaultBrowserChoice: 'Bagin’ı varsayılan tarayıcı yap', defaultBrowserHint: 'İşletim sisteminin varsayılan uygulama ekranı açılır; son onayı siz verirsiniz.', checkUpdatesChoice: 'Başlangıçta güncellemeleri denetle', checkUpdatesHint: 'Varsayılan olarak açıktır. Güncelleme indirme veya kurulum için onayınız gerekir.', startUsing: 'Bagin’ı kullanmaya başla',
@@ -87,6 +93,7 @@ const translations = {
     downloadTitle: 'Downloads', clearFinished: 'Clear completed', downloading: 'Downloading', completed: 'Completed', failed: 'Failed', noDownloads: 'No downloads yet.',
     welcome: 'Enter an address or search.', focusAddress: 'Go to address bar', saved: 'Bookmark saved', importedBookmarks: 'bookmarks imported', downloadEmpty: 'Downloads cleared', startupMode: 'Page to open at startup', startWithLauncher: 'Start with launcher page', restoreLastTabs: 'Start with previous tabs', restoreLastTabsHint: 'Open tabs and their order are saved on this device when you close Bagin', defaultBrowserReady: 'Bagin is your default browser', makeDefaultBrowser: 'Make default browser',
     bookmarkPageTitle: 'Bookmarks', allBookmarks: 'All bookmarks', newFolder: 'New folder', uncategorized: 'Unfiled', open: 'Open', folder: 'Folder', removeBookmark: 'Remove bookmark', backToPage: 'Return to page', noSuggestions: 'No matches found', fromBookmark: 'Bookmark', fromHistory: 'History', sslInfo: 'Connection security', secureConnection: 'Secure connection', certificateSubject: 'Certificate subject', certificateIssuer: 'Issued by', certificateValid: 'Validity', certificateFingerprint: 'SHA-256 fingerprint', certificateNames: 'Names', certificateProtocol: 'Connection protocol', certificateCipher: 'Encryption', certificateTrusted: 'Certificate is valid and trusted', certificateUntrusted: 'Certificate validation failed', clipboardCut: 'Cut', clipboardCopy: 'Copy', clipboardPaste: 'Paste', selectAll: 'Select all',
+    bookmarksBar: 'Bookmarks bar', barHint: 'Add bookmarks here for quick access.', barAlways: 'Always show', barNewTabOnly: 'Show only on New Tab', barNever: 'Never show', barMore: 'More', openInNewTab: 'Open in new tab', openInNewWindow: 'Open in new window',
     bookmarkWebsite: 'Name / Website', bookmarkAddress: 'Address', addBookmark: 'Add bookmark', exportHtml: 'Export HTML', addSubfolder: 'Add subfolder', renameFolder: 'Rename', deleteFolder: 'Delete folder', editBookmark: 'Edit', moveToFolder: 'Move to folder', bookmarkFolderDeleteHint: 'Bookmarks and subfolders inside it will move to its parent folder.', saveChanges: 'Save changes', cancel: 'Cancel', folderName: 'Folder name', selectFolder: 'Choose folder', noBookmarksInFolder: 'No bookmarks in this folder.', noSearchResults: 'No matching bookmarks.',
     securityWarningTitle: 'Your connection is not secure', securityWarningBody: 'The server may have closed the connection or the secure connection could not be verified. Continuing may send your data without encryption.', securityWarningReason: 'Connection problem', certificateWarningTitle: 'Your connection is not secure', certificateWarningBody: 'This site’s security certificate could not be verified. If you continue, information you send or your session may be visible to others.', retryConnection: 'Try again', insecureHttpFallback: 'Continue over HTTP (not secure)', goBackSafe: 'Go back', continueUnsafe: 'Continue anyway', insecureLabel: 'Not secure', httpRiskBody: 'This page does not use HTTPS. Information you send may be transmitted without encryption and could be seen by people on the same network.', certificateRiskBody: 'You bypassed certificate verification for this site in this tab. The connection may be encrypted, but the site identity is not verified.', closeRiskInfo: 'Close',
     setupTitle: 'Set up Bagin', setupIntro: 'Your choices stay on this device. You can change them later in Settings.', defaultBrowserChoice: 'Make Bagin the default browser', defaultBrowserHint: 'Your operating system settings will open so you can confirm the default app.', checkUpdatesChoice: 'Check for updates on startup', checkUpdatesHint: 'Enabled by default. Bagin asks before downloading or installing an update.', startUsing: 'Start using Bagin',
@@ -166,6 +173,15 @@ function App() {
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
   const [refreshAnimationTabId, setRefreshAnimationTabId] = useState<string | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [barBookmarks, setBarBookmarks] = useState<Bookmark[]>([]);
+  const [barFolders, setBarFolders] = useState<BookmarkFolder[]>([]);
+  const [barMenu, setBarMenu] = useState<{ kind: 'dropdown' | 'overflow'; key: string } | null>(null);
+  const [barContext, setBarContext] = useState<{ x: number; y: number; item: BarItem | null } | null>(null);
+  const [barCount, setBarCount] = useState<number | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const barItemsRef = useRef<HTMLDivElement>(null);
+  const barWidthCache = useRef(new Map<string, number>());
+  const topbarRef = useRef<HTMLElement>(null);
   const closeCapturePreview = useCallback(() => {
     setCapturePreview(null);
     void invoke('set_capture_preview', { visible: false }).catch((error) => setNotice(String(error)));
@@ -252,10 +268,19 @@ function App() {
     applySnapshot(snapshot);
   }, [applySnapshot]);
 
+  const refreshBar = useCallback(async () => {
+    try {
+      const [items, folders] = await Promise.all([bookmarkInvoke<Bookmark[]>('list', ''), bookmarkInvoke<BookmarkFolder[]>('folders')]);
+      setBarBookmarks(items);
+      setBarFolders(folders);
+    } catch { /* bar stays with last known data */ }
+  }, []);
+
   const refreshBookmarks = useCallback(async (search = '') => {
     const result = await bookmarkInvoke<Bookmark[]>('list', search);
     setBookmarks(result);
-  }, []);
+    void refreshBar();
+  }, [refreshBar]);
   const refreshBookmarkFolders = useCallback(async () => {
     setBookmarkFolders(await bookmarkInvoke<BookmarkFolder[]>('folders'));
   }, []);
@@ -526,6 +551,12 @@ function App() {
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
         event.preventDefault();
         void invoke('open_new_window').catch((error) => setNotice(String(error)));
+      } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        const visibleNow = bookmarkBarVisible(bookmarkBarMode(settings.bookmarkBarMode), !activeTab || activeTab.url === 'bagini://newtab');
+        void invoke<Settings>('update_settings', { bookmarkBarMode: visibleNow ? 'never' : 'always' })
+          .then(setSettings)
+          .catch((error) => setNotice(String(error)));
       }
     };
     const onWheel = (event: WheelEvent) => {
@@ -539,7 +570,7 @@ function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('wheel', onWheel);
     };
-  }, [popover, activeId, capturePreview, closeCapturePreview, refreshTabs, closeSuggestions]);
+  }, [popover, activeId, activeTab?.url, settings.bookmarkBarMode, capturePreview, closeCapturePreview, refreshTabs, closeSuggestions]);
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -871,6 +902,166 @@ function App() {
     } catch { return undefined; }
   };
 
+  const barRootId = barFolders.find((folder) => folder.parentId === null && folder.name === 'Yer işaretleri çubuğu')?.id ?? null;
+  const barItems = useMemo(() => bookmarkBarItems(barFolders, barBookmarks), [barFolders, barBookmarks]);
+  const barItemKey = (item: BarItem) => item.kind === 'other' ? 'other' : `${item.kind}-${item.id}`;
+  const launcherActive = !activeTab || activeTab.url === 'bagini://newtab';
+  const barShown = bookmarkBarVisible(bookmarkBarMode(settings.bookmarkBarMode), launcherActive);
+  const shownBarItems = barCount === null ? barItems : barItems.slice(0, barCount);
+  const barOverflow = barCount === null ? [] : barItems.slice(barCount);
+
+  const prevBarItemsRef = useRef<BarItem[]>([]);
+  useLayoutEffect(() => {
+    if (prevBarItemsRef.current !== barItems) {
+      prevBarItemsRef.current = barItems;
+      setBarCount(null);
+      barWidthCache.current.clear();
+    }
+    if (!barShown) { setBarCount(null); return; }
+    const itemsEl = barItemsRef.current;
+    if (!itemsEl) return;
+    const compute = () => {
+      const available = itemsEl.clientWidth;
+      if (!available) return;
+      itemsEl.querySelectorAll<HTMLElement>('[data-bar-key]').forEach((el) => {
+        if (el.dataset.barKey) barWidthCache.current.set(el.dataset.barKey, el.offsetWidth);
+      });
+      const widths = barItems.map((item) => {
+        const key = barItemKey(item);
+        const cached = barWidthCache.current.get(key);
+        if (cached !== undefined) return cached;
+        const title = item.kind === 'bookmark' ? item.title : item.kind === 'folder' ? item.name : OTHER_BOOKMARKS_LABEL;
+        return estimateBarItemWidth(title, item.kind === 'other' ? 'other' : item.kind);
+      });
+      const { visible } = layoutBookmarkBar(barItems, widths, available, 36);
+      setBarCount(visible.length);
+    };
+    if (barCount === null) compute();
+    const observer = new ResizeObserver(compute);
+    observer.observe(itemsEl);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [barItems, barShown, barCount === null]);
+
+  useEffect(() => {
+    const el = topbarRef.current;
+    if (!el) return;
+    const report = () => {
+      const height = Math.round(el.getBoundingClientRect().height);
+      document.documentElement.style.setProperty('--toolbar-height', `${height}px`);
+      void invoke('set_toolbar_height', { height }).catch(() => undefined);
+    };
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    void refreshBar();
+    const onFocus = () => void refreshBar();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refreshBar]);
+
+  const openBarUrl = (target: string, event?: { ctrlKey?: boolean; metaKey?: boolean; button?: number }) => {
+    setBarMenu(null);
+    setBarContext(null);
+    if (event && (event.ctrlKey || event.metaKey || event.button === 1)) { openBookmarkInNewTab(target); return; }
+    openBookmarkUrl(target);
+  };
+
+  const barLeafFavicon = (url: string) => bookmarkFavicon(url);
+
+  const barDropdownLeaves = (item: BarItem): { id: number; title: string; url: string }[] =>
+    item.kind === 'bookmark' ? [{ id: item.id, title: item.title, url: item.url }]
+      : item.kind === 'folder' ? item.leaves
+        : item.leaves;
+
+  const renderBarDropdown = () => {
+    if (!barMenu) return null;
+    const item = barMenu.kind === 'overflow'
+      ? null
+      : barItems.find((entry) => barItemKey(entry) === barMenu.key) ?? null;
+    const rect = barRef.current?.getBoundingClientRect();
+    const leaves = barMenu.kind === 'overflow'
+      ? barOverflow.flatMap((entry) => barDropdownLeaves(entry).map((leaf) => ({ ...leaf, parent: entry })))
+      : item ? barDropdownLeaves(item) : [];
+    return <div className="bookmark-bar-dropdown" role="menu" style={{ left: rect ? Math.max(8, rect.left + 8) : 8, top: rect ? rect.bottom + 2 : 40 }}>
+      {barMenu.kind === 'overflow' && <div className="bookmark-bar-dropdown-title">{settings.language === 'tr' ? 'Diğerleri' : 'More'}</div>}
+      {leaves.map((leaf) => {
+        const favicon = barLeafFavicon(leaf.url);
+        const parentKind = 'parent' in leaf ? (leaf.parent as BarItem).kind : null;
+        return <button key={`${leaf.id}-${leaf.url}`} className="bookmark-bar-leaf" type="button" role="menuitem"
+          onClick={(event) => openBarUrl(leaf.url, event)}
+          onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); openBarUrl(leaf.url, { button: 1 }); } }}>
+          {favicon ? <img src={favicon} alt="" /> : <Icon name="globe" />}
+          <span className="bookmark-bar-leaf-title" title={leaf.title}>{leaf.title || leaf.url}</span>
+          {parentKind && parentKind !== 'bookmark' ? null : <span className="bookmark-bar-leaf-url" title={leaf.url}>{leaf.url}</span>}
+        </button>;
+      })}
+      {!leaves.length && <p className="bookmark-bar-empty">{settings.language === 'tr' ? 'Boş' : 'Empty'}</p>}
+    </div>;
+  };
+
+  const renderBarEntry = (item: BarItem) => {
+    const key = barItemKey(item);
+    const isOpen = barMenu?.kind === 'dropdown' && barMenu.key === key;
+    if (item.kind === 'bookmark') {
+      const favicon = barLeafFavicon(item.url);
+      return <button key={key} className="bookmark-bar-item" type="button" data-bar-key={key} title={item.url}
+        draggable
+        onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(item.id)); }}
+        onDragOver={(event) => { if (event.dataTransfer.types.includes('text/plain')) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } }}
+        onDrop={(event) => {
+          event.preventDefault(); event.stopPropagation();
+          const draggedId = Number(event.dataTransfer.getData('text/plain'));
+          if (!Number.isSafeInteger(draggedId) || draggedId <= 0 || draggedId === item.id) return;
+          const siblings = barBookmarks.filter((entry) => entry.folderId === item.folderId && entry.id !== draggedId)
+            .sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title));
+          const position = Math.max(0, siblings.findIndex((entry) => entry.id === item.id));
+          moveBookmarkToFolder(draggedId, item.folderId, position < 0 ? undefined : position);
+        }}
+        onClick={(event) => openBarUrl(item.url, event)}
+        onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); openBarUrl(item.url, { button: 1 }); } }}
+        onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setBarContext({ x: event.clientX, y: event.clientY, item }); setBarMenu(null); }}>
+        {favicon ? <img className="bookmark-bar-favicon" src={favicon} alt="" /> : <Icon name="globe" />}
+        <span className="bookmark-bar-title">{item.title || item.url}</span>
+      </button>;
+    }
+    const label = item.kind === 'folder' ? item.name : OTHER_BOOKMARKS_LABEL;
+    const count = item.kind === 'folder' ? item.leaves.length : item.leaves.length;
+    return <button key={key} className={`bookmark-bar-item bookmark-bar-folder${isOpen ? ' is-open' : ''}`} type="button" data-bar-key={key}
+      aria-haspopup="menu" aria-expanded={isOpen}
+      onClick={() => { setBarContext(null); setBarMenu(isOpen ? null : { kind: 'dropdown', key }); }}
+      onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setBarContext({ x: event.clientX, y: event.clientY, item }); setBarMenu(null); }}>
+      <Icon name="folder" />
+      <span className="bookmark-bar-title">{label}</span>
+      {count ? <span className="bookmark-bar-count">{count}</span> : null}
+      <span className="bookmark-bar-caret" aria-hidden="true">▾</span>
+    </button>;
+  };
+
+  const setBarMode = (mode: BookmarkBarMode) => void run(async () => {
+    const next = await invoke<Settings>('update_settings', { bookmarkBarMode: mode });
+    setSettings(next);
+    setBarContext(null);
+  });
+
+  useEffect(() => {
+    if (!barMenu && !barContext) return;
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (barRef.current?.contains(target) || (target instanceof Element && target.closest('.bookmark-bar-dropdown, .bookmark-bar-context'))) return;
+      setBarMenu(null);
+      setBarContext(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { setBarMenu(null); setBarContext(null); } };
+    window.addEventListener('pointerdown', dismiss);
+    window.addEventListener('keydown', onKeyDown);
+    return () => { window.removeEventListener('pointerdown', dismiss); window.removeEventListener('keydown', onKeyDown); };
+  }, [barMenu, barContext]);
+
   const renderBookmarkFolder = (folder: BookmarkFolder, depth = 0): ReactNode => {
     const children = bookmarkFoldersByParent.get(folder.id) ?? [];
     const expanded = expandedBookmarkFolders.has(folder.id);
@@ -926,7 +1117,13 @@ function App() {
                   ? { translationTargetLanguage: value }
                 : key === 'restoreLastTabs'
                   ? { restoreLastTabs: value }
-                  : { language: value };
+                  : key === 'bookmarkBarMode'
+                    ? { bookmarkBarMode: value }
+                    : key === 'accentColor'
+                      ? { accentColor: value }
+                      : key === 'theme'
+                        ? { theme: value }
+                        : { language: value };
       const next = await invoke<Settings>('update_settings', payload);
       setSettings(next);
     });
@@ -987,8 +1184,8 @@ function App() {
   });
 
   return (
-    <main className="app-shell">
-      <header className="topbar" aria-label={settings.language === 'tr' ? 'Tarayıcı araç çubuğu' : 'Browser toolbar'}>
+    <main className="app-shell" style={{ '--accent': accentColor(settings.accentColor) } as CSSProperties}>
+      <header className="topbar" ref={topbarRef} aria-label={settings.language === 'tr' ? 'Tarayıcı araç çubuğu' : 'Browser toolbar'}>
         <div className="toolbar-row tab-row">
           <nav className="tabs" aria-label={tr(settings.language, 'tabs')} onContextMenu={(event) => { event.preventDefault(); setTabContextMenu({ x: event.clientX, y: event.clientY }); }}>
             {tabs.map((tab) => (
@@ -1117,6 +1314,36 @@ function App() {
         </div>
 
         </div>
+
+        {barShown && <div className="toolbar-row bookmark-bar-row" ref={barRef}
+          onDragOver={(event) => { if (event.dataTransfer.types.includes('text/plain')) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } }}
+          onDrop={(event) => { event.preventDefault(); const id = Number(event.dataTransfer.getData('text/plain')); if (id > 0) moveBookmarkToFolder(id, barRootId); }}
+          onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setBarContext({ x: event.clientX, y: event.clientY, item: null }); setBarMenu(null); }}>
+          <div className="bookmark-bar-items" ref={barItemsRef}>
+            {barItems.length === 0
+              ? <span className="bookmark-bar-hint">{tr(settings.language, 'barHint')}</span>
+              : <>
+                {shownBarItems.map(renderBarEntry)}
+                {barOverflow.length > 0 && <button className="bookmark-bar-item bookmark-bar-more" type="button" aria-haspopup="menu" aria-expanded={barMenu?.kind === 'overflow'} onClick={() => { setBarContext(null); setBarMenu(barMenu?.kind === 'overflow' ? null : { kind: 'overflow', key: 'overflow' }); }}>»</button>}
+              </>}
+          </div>
+        </div>}
+
+        {renderBarDropdown()}
+        {barContext && <div className="tab-context-menu bookmark-bar-context" role="menu" style={{ left: Math.min(barContext.x, window.innerWidth - 230), top: Math.min(barContext.y, window.innerHeight - 190) }} onPointerDown={(event) => event.stopPropagation()}>
+          {barContext.item?.kind === 'bookmark' && <>
+            <button type="button" role="menuitem" onClick={() => { const item = barContext.item; setBarContext(null); if (item?.kind === 'bookmark') openBookmarkInNewTab(item.url); }}>{tr(settings.language, 'openInNewTab')}</button>
+            <button type="button" role="menuitem" onClick={() => { const item = barContext.item; setBarContext(null); if (item?.kind === 'bookmark') void invoke('open_new_window', { input: item.url }).catch((error) => setNotice(String(error))); }}>{tr(settings.language, 'openInNewWindow')}</button>
+            <button type="button" role="menuitem" onClick={() => { const item = barContext.item; setBarContext(null); if (item?.kind === 'bookmark') { const bookmark = barBookmarks.find((entry) => entry.id === item.id); if (bookmark) openBookmarkEditor(bookmark); } }}>{tr(settings.language, 'editBookmark')}</button>
+            <button type="button" role="menuitem" onClick={() => { const item = barContext.item; setBarContext(null); if (item?.kind === 'bookmark') void run(async () => { await bookmarkInvoke('remove', item.id); await Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]); }); }}>{tr(settings.language, 'removeBookmark')}</button>
+            <div className="bookmark-bar-menu-sep" />
+          </>}
+          <div className="bookmark-bar-menu-title">{tr(settings.language, 'bookmarksBar')}</div>
+          {(['always', 'newtab', 'never'] as BookmarkBarMode[]).map((mode) => <button key={mode} type="button" role="menuitemradio" aria-checked={bookmarkBarMode(settings.bookmarkBarMode) === mode} className={bookmarkBarMode(settings.bookmarkBarMode) === mode ? 'is-selected' : ''} onClick={() => setBarMode(mode)}>
+            <span className="bookmark-bar-check" aria-hidden="true">{bookmarkBarMode(settings.bookmarkBarMode) === mode ? '✓' : ''}</span>
+            {mode === 'always' ? tr(settings.language, 'barAlways') : mode === 'newtab' ? tr(settings.language, 'barNewTabOnly') : tr(settings.language, 'barNever')}
+          </button>)}
+        </div>}
 
         {popover && (
           <div className="popover bookmarks-popover" ref={popoverRef} data-no-drag>

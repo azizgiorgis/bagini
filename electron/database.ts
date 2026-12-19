@@ -13,6 +13,8 @@ export type Settings = {
   setupComplete: boolean;
   language: 'tr' | 'en';
   theme: 'dark' | 'light' | 'system';
+  bookmarkBarMode: 'always' | 'newtab' | 'never';
+  accentColor: string;
   pageTranslationEnabled: boolean;
   translationTargetLanguage: 'tr' | 'en';
   translationNeverSites: string[];
@@ -160,6 +162,8 @@ export class LocalDatabase {
       setupComplete: values.get('setup_complete') === 'true',
       language,
       theme: values.get('theme') === 'dark' || values.get('theme') === 'light' ? values.get('theme') as 'dark' | 'light' : 'system',
+      bookmarkBarMode: values.get('bookmark_bar_mode') === 'never' || values.get('bookmark_bar_mode') === 'newtab' ? values.get('bookmark_bar_mode') as 'newtab' | 'never' : 'always',
+      accentColor: typeof values.get('accent_color') === 'string' && /^#[0-9a-fA-F]{6}$/.test(values.get('accent_color')!) ? values.get('accent_color')! : '#4849f5',
       pageTranslationEnabled: values.get('page_translation_enabled') !== 'false',
       translationTargetLanguage: values.get('translation_target_language') === 'en' ? 'en' : 'tr',
       translationNeverSites: (() => { try { const sites = JSON.parse(values.get('translation_never_sites') ?? '[]'); return Array.isArray(sites) ? sites.filter((site): site is string => typeof site === 'string' && /^[a-z0-9.-]{1,253}$/i.test(site)) : []; } catch { return []; } })(),
@@ -167,7 +171,7 @@ export class LocalDatabase {
   }
 
   updateSettings(values: Partial<Settings>): Settings {
-    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language', 'theme', 'pageTranslationEnabled', 'translationTargetLanguage', 'translationNeverSites']);
+    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language', 'theme', 'bookmarkBarMode', 'accentColor', 'pageTranslationEnabled', 'translationTargetLanguage', 'translationNeverSites']);
     if (Object.keys(values).some((key) => !known.has(key))) throw new Error('Bilinmeyen ayar alanı.');
     if (values.searchEngine !== undefined && (typeof values.searchEngine !== 'string' || !this.searchEngines().some((engine) => engine.id === values.searchEngine))) throw new Error('Arama motoru seçimi geçersiz.');
     for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'pageTranslationEnabled'] as const) {
@@ -176,6 +180,8 @@ export class LocalDatabase {
     if (values.language !== undefined && values.language !== 'tr' && values.language !== 'en') throw new Error('Dil seçimi geçersiz.');
     if (values.translationTargetLanguage !== undefined && values.translationTargetLanguage !== 'tr' && values.translationTargetLanguage !== 'en') throw new Error('Çeviri hedef dili geçersiz.');
     if (values.theme !== undefined && !['dark', 'light', 'system'].includes(values.theme)) throw new Error('Tema seçimi geçersiz.');
+    if (values.bookmarkBarMode !== undefined && !['always', 'newtab', 'never'].includes(values.bookmarkBarMode)) throw new Error('Yer imleri çubuğu seçimi geçersiz.');
+    if (values.accentColor !== undefined && (typeof values.accentColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(values.accentColor))) throw new Error('Vurgu rengi geçersiz.');
     if (values.translationNeverSites !== undefined && (!Array.isArray(values.translationNeverSites) || values.translationNeverSites.length > 500 || values.translationNeverSites.some((site) => typeof site !== 'string' || !/^[a-z0-9.-]{1,253}$/i.test(site)))) throw new Error('Çevrilmeyecek site listesi geçersiz.');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     if (values.searchEngine) set.run('search_engine', values.searchEngine);
@@ -186,6 +192,8 @@ export class LocalDatabase {
     if (values.setupComplete !== undefined) set.run('setup_complete', String(values.setupComplete));
     if (values.language) set.run('language', values.language);
     if (values.theme) set.run('theme', values.theme);
+    if (values.bookmarkBarMode) set.run('bookmark_bar_mode', values.bookmarkBarMode);
+    if (values.accentColor) set.run('accent_color', values.accentColor.toLowerCase());
     if (values.pageTranslationEnabled !== undefined) set.run('page_translation_enabled', String(values.pageTranslationEnabled));
     if (values.translationTargetLanguage !== undefined) set.run('translation_target_language', values.translationTargetLanguage);
     if (values.translationNeverSites !== undefined) set.run('translation_never_sites', JSON.stringify([...new Set(values.translationNeverSites.map((site) => site.toLowerCase()))]));

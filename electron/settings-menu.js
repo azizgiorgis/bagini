@@ -1,5 +1,5 @@
 export const SETTINGS_CATEGORIES = [
-  { id: 'appearance', title: 'Görünüm', keys: ['theme', 'language', 'pageZoom'] },
+  { id: 'appearance', title: 'Görünüm', keys: ['theme', 'language', 'pageZoom', 'bookmarkBarMode', 'accentColor'] },
   { id: 'startup', title: 'Başlangıç ve yeni sekme', keys: ['restoreLastTabs'] },
   { id: 'search-settings', title: 'Arama', keys: ['searchEngine', 'addSearchEngine'] },
   { id: 'privacy', title: 'Gizlilik ve güvenlik', keys: ['siteSettings', 'clearDataOnClose', 'recordingPaused', 'adBlockEnabled', 'block_third_party_cookies', 'clearAll'] },

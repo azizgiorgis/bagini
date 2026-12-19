@@ -41,7 +41,7 @@ const trustedUiFiles = new Set([
     .map((file) => path.resolve(here, `../electron/${file}`)),
 ]);
 const networkErrorPagePath = path.resolve(here, '../electron/network-error.html');
-const TOOLBAR_HEIGHT = 90;
+let TOOLBAR_HEIGHT = 90;
 const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
 type BrowserTab = { info: TabInfo; view: WebContentsView; openerTabId?: string; isLoading: boolean; refreshSequence: number; localFile?: boolean };
@@ -2983,7 +2983,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation', 'continue_insecure_http', 'network_online',
-      'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_browser_content_visible', 'set_capture_preview',
+      'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_toolbar_height', 'set_browser_content_visible', 'set_capture_preview',
       'get_settings', 'update_settings', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'set_recording_paused', 'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'list_bookmark_folders',
@@ -3448,6 +3448,11 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     }
     case 'set_panel_height': panelHeight = Math.max(80, Math.min(700, Number(args.height) || 80)); layoutTabs(); return;
+    case 'set_toolbar_height': {
+      const height = Math.round(Number(args.height) || 0);
+      if (height >= 80 && height <= 160 && height !== TOOLBAR_HEIGHT) { TOOLBAR_HEIGHT = height; layoutTabs(); }
+      return;
+    }
     case 'set_browser_content_visible': rendererContentOverlayVisible = args.visible === false; layoutTabs(); return;
     case 'set_capture_preview': {
       capturePreviewVisible = Boolean(args.visible);
@@ -3921,6 +3926,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
     icon: nativeImage.createFromPath(path.join(here, `../src/assets/bagin-logo-${resolvedColorTheme() === 'light' ? 'black' : 'white'}.png`)),
     frame: false,
     autoHideMenuBar: true,
+    backgroundColor: resolvedColorTheme() === 'light' ? '#f3f5f8' : '#17191f',
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
       nodeIntegration: false,

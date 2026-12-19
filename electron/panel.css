@@ -264,3 +264,7 @@ body:has(.settings-fullpage) { min-width: 0; overflow: auto; }
   .settings-row-card { align-items: flex-start; }
   .settings-row-control { flex-wrap: wrap; }
 }
+
+.accent-swatches { display: flex; gap: 8px; }
+.accent-swatch { width: 26px; height: 26px; padding: 0; border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
+.accent-swatch.selected { border-color: var(--text); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
