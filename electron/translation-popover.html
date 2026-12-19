@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="translation-popover.css">
+  <script defer src="translation-popover.js"></script>
+  <title>Seçili metni çevir</title>
+</head>
+<body>
+  <main class="card" aria-live="polite">
+    <header><div><span id="eyebrow">SEÇİLİ METİN</span><strong id="pair">— → —</strong></div><button id="close" class="icon" type="button" aria-label="Kapat" title="Kapat">×</button></header>
+    <div id="message" class="message" hidden></div>
+    <div id="progress-wrap" class="progress-wrap" hidden><div id="progress" class="progress"></div></div>
+    <div id="result" class="result" tabindex="0"></div>
+    <footer><span id="note"></span><button id="copy" type="button">Kopyala</button></footer>
+  </main>
+</body>
+</html>

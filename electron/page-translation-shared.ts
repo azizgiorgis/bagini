@@ -1,18 +1,70 @@
-export const EN_TR_MODEL_FILES = [
-  { key: 'shortlist', file: 'lex.50.50.entr.s2t.bin.gz', bytes: 1_546_258, sha256: 'cf74d4edec0b51affd30a43e6bd2c2274bf4ce7fd54c24fd293db2c5c4bf043d', remote: 'models/en-tr/spring-2024_LiFGeNrEQpKdNlziG2qP_A/exported/lex.50.50.entr.s2t.bin.gz' },
-  { key: 'model', file: 'model.entr.intgemm.alphas.bin.gz', bytes: 13_159_314, sha256: '52d10136b1a4804879989aa9ee146e83ced75aa0ce2d371b4e582473ed6b9020', remote: 'models/en-tr/spring-2024_LiFGeNrEQpKdNlziG2qP_A/exported/model.entr.intgemm.alphas.bin.gz' },
-  { key: 'vocab', file: 'vocab.entr.spm.gz', bytes: 395_473, sha256: '01e55973e65a34c5efbdce3968857d4e53998b4bef131c5125a19f8e44d8f87c', remote: 'models/en-tr/spring-2024_LiFGeNrEQpKdNlziG2qP_A/exported/vocab.entr.spm.gz' },
-] as const;
+import path from 'node:path';
+
+export type TranslationPair = 'en-tr' | 'tr-en';
+export type TranslationLanguage = 'en' | 'tr';
+export const TRANSLATION_MODELS: Record<TranslationPair, { from: TranslationLanguage; to: TranslationLanguage; files: readonly { key: string; file: string; bytes: number; sha256: string; uncompressedSha256: string }[] }> = {
+  'en-tr': { from: 'en', to: 'tr', files: [
+    { key: 'shortlist', file: 'lex.50.50.entr.s2t.bin.gz', bytes: 1_546_258, sha256: 'cf74d4edec0b51affd30a43e6bd2c2274bf4ce7fd54c24fd293db2c5c4bf043d', uncompressedSha256: '' },
+    { key: 'model', file: 'model.entr.intgemm.alphas.bin.gz', bytes: 13_159_314, sha256: '52d10136b1a4804879989aa9ee146e83ced75aa0ce2d371b4e582473ed6b9020', uncompressedSha256: 'ea3cd4ee09de190df265c78d84260e277a9a8a3ddff05eb55d72afe7fc0fdbf4' },
+    { key: 'vocab', file: 'vocab.entr.spm.gz', bytes: 395_473, sha256: '01e55973e65a34c5efbdce3968857d4e53998b4bef131c5125a19f8e44d8f87c', uncompressedSha256: '' },
+  ] },
+  'tr-en': { from: 'tr', to: 'en', files: [
+    { key: 'shortlist', file: 'lex.50.50.tren.s2t.bin.gz', bytes: 2_470_683, sha256: 'e06304247fc4dfd55fcab21bfc9656a28f81fcf8efb2ccb0a5796b296bfeac1b', uncompressedSha256: '' },
+    { key: 'model', file: 'model.tren.intgemm.alphas.bin.gz', bytes: 12_362_908, sha256: '0939c2d12325a2f80a92d3c3ddaf718510837d03ee59303aa963b179368ec68a', uncompressedSha256: 'bd18594ac5a7f1d9997e7ea5bd80272082219cf8b1ce604766e4f207eb86abbf' },
+    { key: 'vocab', file: 'vocab.tren.spm.gz', bytes: 409_060, sha256: 'dfa22c3d15a6bdfb7765edc9e42c77daff8597a9ebe088fe886094ff0baeaef1', uncompressedSha256: '' },
+  ] },
+};
+export const EN_TR_MODEL_FILES = TRANSLATION_MODELS['en-tr'].files;
 export const EN_TR_MODEL_TOTAL_BYTES = EN_TR_MODEL_FILES.reduce((sum, file) => sum + file.bytes, 0);
+export const EMBEDDED_MODEL_TOTAL_BYTES = Object.values(TRANSLATION_MODELS).flatMap((model) => model.files).reduce((sum, file) => sum + file.bytes, 0);
+
+export function resolveTranslationModelsRoot(appPath: string, resourcesPath: string, isPackaged: boolean, pathApi: typeof path = path): string {
+  return isPackaged ? pathApi.join(resourcesPath, 'translation-models') : pathApi.join(appPath, 'resources', 'translation-models');
+}
+
+export function translationModelDirectory(root: string, pair: TranslationPair, pathApi: typeof path = path): string {
+  return pathApi.join(root, pair);
+}
+
+export function translationPairForLanguages(from: string, to: string): TranslationPair | null {
+  return (from === 'en' && to === 'tr') || (from === 'tr' && to === 'en') ? `${from}-${to}` as TranslationPair : null;
+}
+
+export function detectPageLanguage(language: string, sample: string): TranslationLanguage | null {
+  const declared = language.trim().toLowerCase().split(/[-_]/)[0];
+  if (declared === 'en' || declared === 'tr') return declared;
+  if (declared && declared !== 'und' && declared !== 'x-default') return null;
+  const text = sample.toLowerCase();
+  const turkishChars = (text.match(/[çğıöşü]/g) ?? []).length;
+  const turkishWords = (text.match(/\b(ve|bir|bu|için|ile|olarak|değil|olan|daha|çok|gibi|üzerinde|tarafından)\b/g) ?? []).length;
+  if (turkishChars >= 2 || turkishWords >= 3) return 'tr';
+  const words = text.match(/[a-z]+/g) ?? [];
+  if (words.length < 20) return null;
+  const common = new Set(['the', 'and', 'is', 'are', 'for', 'with', 'that', 'this', 'from', 'you', 'your', 'to', 'of', 'in', 'on', 'as', 'it', 'we', 'can', 'will']);
+  return words.filter((word) => common.has(word)).length / words.length >= 0.12 ? 'en' : null;
+}
+
+export function detectSelectedTextLanguage(sample: string): TranslationLanguage | null {
+  const text = sample.toLowerCase();
+  const turkishChars = (text.match(/[çğıöşü]/g) ?? []).length;
+  const turkishWords = (text.match(/\b(ve|bir|bu|için|ile|olarak|değil|olan|daha|çok|gibi|üzerinde|tarafından|merhaba|nasıl)\b/g) ?? []).length;
+  if (turkishChars > 0 || turkishWords >= 1) return 'tr';
+  const englishWords = (text.match(/\b(the|and|is|are|for|with|that|this|from|you|your|to|of|in|on|as|it|we|can|will|hello|how|what|where|when|have|has|was|were)\b/g) ?? []).length;
+  if (englishWords >= 1 || /\b(hello|thanks|please|good|morning|world)\b/i.test(text)) return 'en';
+  return detectPageLanguage('', sample);
+}
 
 export function isEnglishPage(language: string, sample: string): boolean {
-  const declared = language.trim().toLowerCase().split(/[-_]/)[0];
-  if (declared === 'en') return true;
-  if (declared && declared !== 'und' && declared !== 'x-default') return false;
-  const words = sample.toLowerCase().match(/[a-z]+/g) ?? [];
-  if (words.length < 20) return false;
-  const common = new Set(['the', 'and', 'is', 'are', 'for', 'with', 'that', 'this', 'from', 'you', 'your', 'to', 'of', 'in', 'on', 'as', 'it', 'we', 'can', 'will']);
-  return words.filter((word) => common.has(word)).length / words.length >= 0.12;
+  return detectPageLanguage(language, sample) === 'en';
+}
+
+export function prepareSelectedText(selection: string, maxLength = 2000): { text: string; truncated: boolean } {
+  const normalized = selection.trim();
+  return { text: normalized.slice(0, maxLength), truncated: normalized.length > maxLength };
+}
+
+export function canOfferSelectedTextTranslation(isEditable: boolean, formControlType: string, selection: string): boolean {
+  return !isEditable && formControlType === 'none' && selection.trim().length > 0;
 }
 
 export function shouldTranslateTextNode(node: { parentElement: { closest(selector: string): unknown } | null; textContent: string | null }): boolean {

@@ -22,6 +22,7 @@ test('new profiles use the shared first-run preferences', () => {
     assert.equal(settings.clearDataOnClose, false);
     assert.equal(settings.checkUpdatesOnStartup, true);
     assert.equal(settings.pageTranslationEnabled, true);
+    assert.equal(settings.translationTargetLanguage, 'tr');
     assert.deepEqual(settings.translationNeverSites, []);
   } finally {
     db.close();
@@ -34,6 +35,7 @@ test('opening an existing profile preserves its saved preferences', () => {
   const first = new LocalDatabase(directory);
   first.updateSettings({ searchEngine: 'duckduckgo', clearDataOnClose: true, checkUpdatesOnStartup: false });
   first.updateSettings({ pageTranslationEnabled: false, translationNeverSites: ['example.com'] });
+  first.updateSettings({ translationTargetLanguage: 'en' });
   first.close();
 
   const reopened = new LocalDatabase(directory);
@@ -42,6 +44,7 @@ test('opening an existing profile preserves its saved preferences', () => {
     assert.equal(reopened.settings().clearDataOnClose, true);
     assert.equal(reopened.settings().checkUpdatesOnStartup, false);
     assert.equal(reopened.settings().pageTranslationEnabled, false);
+    assert.equal(reopened.settings().translationTargetLanguage, 'en');
     assert.deepEqual(reopened.settings().translationNeverSites, ['example.com']);
   } finally {
     reopened.close();

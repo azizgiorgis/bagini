@@ -1,0 +1,19 @@
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; background: #17191d; color: #f4f6f8; color-scheme: dark; font: 14px/1.45 system-ui, sans-serif; }
+body { padding: 8px; }
+.card { height: 100%; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #454a53; border-radius: 12px; background: #202329; box-shadow: 0 10px 28px #0008; }
+header { min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid #3b4048; }
+header div { display: flex; flex-direction: column; gap: 2px; }
+#eyebrow { color: #b4bdca; font-size: 12px; letter-spacing: .04em; }
+#pair { font-size: 13px; font-weight: 600; }
+button { min-height: 34px; border: 1px solid #58616d; border-radius: 8px; background: #30353d; color: #fff; font: inherit; cursor: pointer; }
+button:hover { background: #3a414a; }
+button:focus-visible, .result:focus-visible { outline: 2px solid #69c9c5; outline-offset: 2px; }
+.icon { width: 34px; min-width: 34px; min-height: 34px; padding: 0; font-size: 20px; line-height: 1; }
+.message { padding: 7px 12px 0; color: #c2cad4; font-size: 13px; }
+.progress-wrap { height: 4px; margin: 9px 12px 0; overflow: hidden; border-radius: 4px; background: #3d434c; }
+.progress { width: 0; height: 100%; background: #52c4bc; transition: width .15s ease; }
+.result { flex: 1; min-height: 0; overflow: auto; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: #f4f6f8; font-size: 14px; }
+footer { min-height: 50px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid #3b4048; }
+#note { color: #bac2ce; font-size: 12px; }
+#copy { min-width: 86px; padding: 4px 12px; }

@@ -1,10 +1,13 @@
 import { app } from 'electron';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { ensureTranslationModels } from './translation-model-cache.js';
-export { EN_TR_MODEL_FILES, EN_TR_MODEL_TOTAL_BYTES, isEnglishPage, shouldTranslateTextNode } from './page-translation-shared.js';
+import { createHash } from 'node:crypto';
+import { createReadStream, statSync } from 'node:fs';
+import { resolveTranslationModelsRoot, shouldTranslateTextNode, TRANSLATION_MODELS, translationModelDirectory, type TranslationPair } from './page-translation-shared.js';
+export { EN_TR_MODEL_FILES, EN_TR_MODEL_TOTAL_BYTES, EMBEDDED_MODEL_TOTAL_BYTES, isEnglishPage, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, canOfferSelectedTextTranslation, resolveTranslationModelsRoot, translationModelDirectory, translationPairForLanguages, shouldTranslateTextNode } from './page-translation-shared.js';
+export type { TranslationPair } from './page-translation-shared.js';
 
-const modelDirectory = () => path.join(app.getPath('userData'), 'translation-models', 'en-tr');
+const modelRoot = () => resolveTranslationModelsRoot(app.getAppPath(), process.resourcesPath, app.isPackaged);
 
 let worker: Worker | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -37,11 +40,38 @@ function getWorker() {
   if (idleTimer) clearTimeout(idleTimer);
   return worker;
 }
-export async function translateText(text: string, modelDir: string): Promise<string> {
+export async function translateText(text: string, modelDir: string, pair: TranslationPair = 'en-tr', signal?: AbortSignal): Promise<string> {
   const current = getWorker(); const id = ++serial;
-  const result = new Promise<string>((resolve, reject) => pending.set(id, { resolve, reject }));
-  current.postMessage({ id, text, modelDir });
+  const result = new Promise<string>((resolve, reject) => {
+    if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+    const onAbort = () => { pending.delete(id); reject(new DOMException('Aborted', 'AbortError')); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    pending.set(id, {
+      resolve(value) { signal?.removeEventListener('abort', onAbort); resolve(value); },
+      reject(error) { signal?.removeEventListener('abort', onAbort); reject(error); },
+    });
+  });
+  if (pending.has(id)) current.postMessage({ id, text, modelDir, pair });
   try { return await result; } finally { idleTimer = setTimeout(terminateWorker, 60_000); idleTimer.unref(); }
 }
-export async function prepareTranslationModels(onProgress: (current: number, total: number) => void, signal?: AbortSignal) { return ensureTranslationModels(modelDirectory(), onProgress, signal); }
+export async function prepareTranslationModels(pair: TranslationPair, onProgress: (current: number, total: number) => void = () => undefined, signal?: AbortSignal) {
+  const model = TRANSLATION_MODELS[pair];
+  if (!model) throw new Error('Bu dil çifti için gömülü çeviri modeli bulunamadı.');
+  const directory = translationModelDirectory(modelRoot(), pair);
+  let checkedBytes = 0;
+  for (const file of model.files) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const filename = path.join(directory, file.file);
+    let info;
+    try { info = statSync(filename); } catch { throw new Error(`Gömülü çeviri modeli eksik: ${file.file}`); }
+    if (!info.isFile() || info.size !== file.bytes) throw new Error(`Gömülü çeviri modeli bozuk: ${file.file}`);
+    const hash = createHash('sha256');
+    try { for await (const chunk of createReadStream(filename)) { if (signal?.aborted) throw new DOMException('Aborted', 'AbortError'); hash.update(chunk); } }
+    catch (error) { if (error instanceof DOMException && error.name === 'AbortError') throw error; throw new Error(`Gömülü çeviri modeli okunamadı: ${file.file}`); }
+    if (hash.digest('hex') !== file.sha256) throw new Error(`Gömülü çeviri modeli doğrulanamadı: ${file.file}`);
+    checkedBytes += file.bytes;
+    onProgress(checkedBytes, model.files.reduce((sum, item) => sum + item.bytes, 0));
+  }
+  return directory;
+}
 export function unloadTranslationModel() { terminateWorker(); }

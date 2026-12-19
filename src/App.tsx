@@ -20,6 +20,7 @@ type Settings = {
   language: 'tr' | 'en';
   theme: 'dark' | 'light' | 'system';
   pageTranslationEnabled: boolean;
+  translationTargetLanguage: 'tr' | 'en';
   translationNeverSites: string[];
 };
 type Bookmark = { id: number; title: string; url: string; folder: string | null; folderId: number | null; sortOrder: number; createdAt: string };
@@ -50,6 +51,7 @@ const defaults: Settings = {
   language: 'tr',
   theme: 'system',
   pageTranslationEnabled: true,
+  translationTargetLanguage: 'tr',
   translationNeverSites: [],
 };
 
@@ -58,7 +60,7 @@ const translations = {
     tabs: 'Sekmeler', newTab: 'Yeni sekme', closeTab: 'Sekmeyi kapat', back: 'Geri', forward: 'İleri', reload: 'Yenile', copyAddress: 'Adres bağlantısını kopyala', copiedAddress: 'Adres panoya kopyalandı.', credentialSaved: 'Giriş bilgisi parola kasasına kaydedildi.',
     minimizeWindow: 'Küçült', maximizeWindow: 'Büyüt', closeWindow: 'Pencereyi kapat',
     historyView: 'Geçmiş', clearHistory: 'Geçmişi temizle', searchHistory: 'Geçmişte ara', noHistory: 'Kayıtlı gezinme yok.', deleteHistory: 'Geçmiş kaydını sil', newWindow: 'Yeni pencere', printPage: 'Sayfayı yazdır',
-    about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz. Sayfa çevirisi cihazda çalışır; sayfa metni dışarı gönderilmez. Çeviri modeli ilk kullanımda indirilir.',
+    about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz. Sayfa çevirisi cihazda çalışır; sayfa metni dışarı gönderilmez. Çeviri modelleri uygulamaya gömülüdür.',
     adBlock: 'Reklamları Gizle', adBlockHint: 'Bilinen reklam ve takip alan adlarını engeller', screenshot: 'Ekran Görüntüsü Al', screenshotTab: 'Geçerli Sekme', screenshotWindow: 'Pencere', screenshotArea: 'Seçili Alan', screenshotScreen: 'Tam Sayfa (kaydırma dahil)', savePng: 'Dosyaya Kaydet (PNG)', copyClipboard: 'Panoya Kopyala', closePreview: 'Kapat', savedScreenshot: 'Ekran görüntüsü kaydedildi.', copiedScreenshot: 'Ekran görüntüsü panoya kopyalandı.',
     address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
@@ -75,7 +77,7 @@ const translations = {
     tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload', copyAddress: 'Copy page address', copiedAddress: 'Address copied to clipboard.', credentialSaved: 'Sign-in saved in the password vault.',
     minimizeWindow: 'Minimize', maximizeWindow: 'Maximize', closeWindow: 'Close window',
     historyView: 'History', clearHistory: 'Clear history', searchHistory: 'Search history', noHistory: 'No history entries.', deleteHistory: 'Delete history entry', newWindow: 'New window', printPage: 'Print page',
-    about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync. Page translation runs on this device; page text is not sent elsewhere. The translation model downloads on first use.',
+    about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync. Page translation runs on this device; page text is not sent elsewhere. Translation models are bundled with the app.',
     adBlock: 'Hide ads', adBlockHint: 'Blocks known advertising and tracking domains', screenshot: 'Take screenshot', screenshotTab: 'Current tab', screenshotWindow: 'Window', screenshotArea: 'Selected area', screenshotScreen: 'Full page (including scroll)', savePng: 'Save as PNG', copyClipboard: 'Copy to clipboard', closePreview: 'Close', savedScreenshot: 'Screenshot saved.', copiedScreenshot: 'Screenshot copied to clipboard.',
     address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
@@ -629,10 +631,6 @@ function App() {
   };
 
   const startPageTranslation = () => {
-    const message = settings.language === 'tr'
-      ? 'İngilizce→Türkçe modeli yaklaşık 15,1 MB’tır ve yalnızca ilk kullanımda indirilir. Çeviri cihazınızda yapılır; sayfa metni dışarı gönderilmez. Devam edilsin mi?'
-      : 'The English→Turkish model is about 15.1 MB and downloads only on first use. Translation runs on this device; page text is not sent elsewhere. Continue?';
-    if (!window.confirm(message)) return;
     void run(() => invoke('start_page_translation').then(() => undefined));
   };
 
@@ -902,6 +900,8 @@ function App() {
                 ? { checkUpdatesOnStartup: value }
                 : key === 'pageTranslationEnabled'
                   ? { pageTranslationEnabled: value }
+                : key === 'translationTargetLanguage'
+                  ? { translationTargetLanguage: value }
                 : key === 'restoreLastTabs'
                   ? { restoreLastTabs: value }
                   : { language: value };
@@ -1052,7 +1052,7 @@ function App() {
               <button className="translation-action" type="button" disabled={activeTab.translationStatus === 'downloading' || activeTab.translationStatus === 'translating'} onClick={() => {
                 if (activeTab.translationStatus === 'translated') void run(() => invoke('restore_page_translation').then(() => undefined));
                 else startPageTranslation();
-              }} title={settings.language === 'tr' ? 'Çeviri cihazda yapılır; sayfa metni gönderilmez. Model ilk kullanımda indirilir.' : 'Translation runs on this device; page text is not sent. Model downloads on first use.'}>
+              }} title={settings.language === 'tr' ? 'Çeviri cihazda yapılır; sayfa metni gönderilmez. Modeller uygulamaya gömülüdür.' : 'Translation runs on this device; page text is not sent. Models are bundled with the app.'}>
                 <span>{activeTab.translationStatus === 'available' ? (settings.language === 'tr' ? 'Çevir' : 'Translate')
                   : activeTab.translationStatus === 'downloading' ? `${settings.language === 'tr' ? 'Model' : 'Model'} ${activeTab.translationProgress ?? 0}%`
                     : activeTab.translationStatus === 'translating' ? `${settings.language === 'tr' ? 'Çevriliyor' : 'Translating'} ${activeTab.translationProgress ?? 0}%`

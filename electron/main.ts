@@ -17,7 +17,7 @@ import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
-import { isEnglishPage, prepareTranslationModels, translateText, unloadTranslationModel } from './page-translation.js';
+import { canOfferSelectedTextTranslation, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, translateText, translationPairForLanguages, unloadTranslationModel, type TranslationPair } from './page-translation.js';
 import { classifyNavigationError } from './navigation-error.js';
 import { localFileUrlsFromArgs } from './open-file-args.js';
 
@@ -111,8 +111,18 @@ let htmlFullscreenTabId: string | null = null;
 let panelHeight = TOOLBAR_HEIGHT;
 let nextTabId = 0;
 let quitting = false;
-type PageTranslationJob = { requestId: string; tabId: string; tab: BrowserTab; contents: Electron.WebContents; modelDir: string | null; cancelled: boolean; modelAbort: AbortController; chain: Promise<void>; done: number; total: number; initialComplete: boolean };
+type PageTranslationJob = { requestId: string; tabId: string; tab: BrowserTab; contents: Electron.WebContents; modelDir: string | null; pair: TranslationPair; cancelled: boolean; modelAbort: AbortController; chain: Promise<void>; done: number; total: number; initialComplete: boolean };
 const pageTranslationJobs = new Map<string, PageTranslationJob>();
+const translationPairsByTab = new Map<string, TranslationPair>();
+const selectedTranslationWindows = new Map<string, { window: BrowserWindow; abort: AbortController }>();
+
+function closeSelectedTranslation(tabId: string) {
+  const active = selectedTranslationWindows.get(tabId);
+  if (!active) return;
+  selectedTranslationWindows.delete(tabId);
+  active.abort.abort();
+  if (!active.window.isDestroyed()) active.window.close();
+}
 
 function clearPageTranslation(tabId: string, sendRestore = false) {
   const job = pageTranslationJobs.get(tabId);
@@ -136,14 +146,16 @@ function allBrowserTabs() {
 }
 
 function detectTranslationOfferForTab(tab: BrowserTab) {
-  if (!canOfferTranslation(tab) || tab.view.webContents.isDestroyed()) return;
+  if (!canOfferTranslation(tab) || tab.view.webContents.isDestroyed()) { translationPairsByTab.delete(tab.info.id); delete tab.info.translationStatus; return; }
   const tabId = tab.info.id;
   const contents = tab.view.webContents;
   void contents.executeJavaScript(`(() => ({ lang: document.documentElement.lang || '', text: (document.body?.innerText || '').slice(0, 6000) }))()`, true)
     .then((result: { lang?: unknown; text?: unknown }) => {
       if (tab.view.webContents !== contents || contents.isDestroyed() || !canOfferTranslation(tab)) return;
-      if (isEnglishPage(String(result?.lang ?? ''), String(result?.text ?? ''))) tab.info.translationStatus = 'available';
-      else delete tab.info.translationStatus;
+      const source = detectPageLanguage(String(result?.lang ?? ''), String(result?.text ?? ''));
+      const pair = source ? translationPairForLanguages(source, database.settings().translationTargetLanguage) : null;
+      if (pair) { translationPairsByTab.set(tabId, pair); tab.info.translationStatus = 'available'; }
+      else { translationPairsByTab.delete(tabId); delete tab.info.translationStatus; }
       emitTabsForTab(tab);
     }).catch(() => undefined);
 }
@@ -1184,7 +1196,7 @@ function activateTab(id: string) {
   const next = tabs.get(id);
   if (!next || next.view.webContents.isDestroyed() || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Sekme bulunamadı.');
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
-  if (previous && previous.info.id !== id) closeAddressSuggestions();
+  if (previous && previous.info.id !== id) { closeAddressSuggestions(); closeSelectedTranslation(previous.info.id); }
   if (previous && previous.info.id !== id && findBarTabId === previous.info.id) closeFindBar();
   if (previous && previous.info.id !== id) cancelPermissionPromptForTab(previous.info.id);
   if (previous && previous !== next && !previous.view.webContents.isDestroyed()) mainWindow.contentView.removeChildView(previous.view);
@@ -1927,11 +1939,11 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
   if (contents.isDestroyed()) return;
   const language = browserLanguage();
   const labels = language === 'tr'
-    ? { openTab: 'Bağlantıyı Yeni Sekmede Aç', openWindow: 'Bağlantıyı Yeni Pencerede Aç', copyLink: 'Bağlantı Adresini Kopyala', openImageTab: 'Görseli Yeni Sekmede Aç', saveImage: 'Görseli Farklı Kaydet…', copyImage: 'Görsel Adresini Kopyala', cut: 'Kes', copy: 'Kopyala', paste: 'Yapıştır', selectAll: 'Tümünü Seç', back: 'Geri', forward: 'İleri', reload: 'Yenile', find: 'Bul…   Ctrl+F', print: 'Sayfayı Yazdır', source: 'Sayfa Kaynağını Görüntüle', inspect: 'İncele' }
-    : { openTab: 'Open Link in New Tab', openWindow: 'Open Link in New Window', copyLink: 'Copy Link Address', openImageTab: 'Open Image in New Tab', saveImage: 'Save Image As…', copyImage: 'Copy Image Address', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select All', back: 'Back', forward: 'Forward', reload: 'Reload', find: 'Find…   Ctrl+F', print: 'Print Page', source: 'View Page Source', inspect: 'Inspect' };
+    ? { openTab: 'Bağlantıyı Yeni Sekmede Aç', openWindow: 'Bağlantıyı Yeni Pencerede Aç', copyLink: 'Bağlantı Adresini Kopyala', openImageTab: 'Görseli Yeni Sekmede Aç', saveImage: 'Görseli Farklı Kaydet…', copyImage: 'Görsel Adresini Kopyala', cut: 'Kes', copy: 'Kopyala', paste: 'Yapıştır', selectAll: 'Tümünü Seç', back: 'Geri', forward: 'İleri', reload: 'Yenile', find: 'Bul…   Ctrl+F', print: 'Sayfayı Yazdır', source: 'Sayfa Kaynağını Görüntüle', inspect: 'İncele', translateSelection: 'Seçili metni çevir' }
+    : { openTab: 'Open Link in New Tab', openWindow: 'Open Link in New Window', copyLink: 'Copy Link Address', openImageTab: 'Open Image in New Tab', saveImage: 'Save Image As…', copyImage: 'Copy Image Address', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select All', back: 'Back', forward: 'Forward', reload: 'Reload', find: 'Find…   Ctrl+F', print: 'Print Page', source: 'View Page Source', inspect: 'Inspect', translateSelection: 'Translate selected text' };
   const linkUrl = isWebUrl(params.linkURL)?.toString() ?? null;
   const imageUrl = params.mediaType === 'image' ? isWebUrl(params.srcURL)?.toString() ?? null : null;
-  const selectedText = params.selectionText.trim().length > 0;
+  const selectedText = canOfferSelectedTextTranslation(params.isEditable, params.formControlType, params.selectionText);
   const items: Electron.MenuItemConstructorOptions[] = [];
   if (linkUrl) {
     items.push(
@@ -1959,6 +1971,8 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
     );
   } else if (selectedText) {
     items.push(
+      { label: labels.translateSelection, click: () => { void showSelectedTextTranslation(contents, tabId, params); } },
+      { type: 'separator' },
       { label: labels.cut, role: 'cut', enabled: false },
       { label: labels.copy, role: 'copy' },
       { label: labels.paste, role: 'paste', enabled: false },
@@ -1977,7 +1991,92 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
     { label: labels.source, click: () => createSourceTab(location, tabId) },
     { label: labels.inspect, click: () => { contents.openDevTools({ mode: 'detach' }); contents.inspectElement(params.x, params.y); } },
   );
-  Menu.buildFromTemplate(items).popup({ window: mainWindow ?? undefined });
+  const owner = contextForSender(contents)?.window ?? mainWindow;
+  Menu.buildFromTemplate(items).popup({ window: owner ?? undefined });
+}
+
+async function showSelectedTextTranslation(contents: Electron.WebContents, tabId: string, params: Electron.ContextMenuParams) {
+  const selection = prepareSelectedText(params.selectionText);
+  if (!selection.text || contents.isDestroyed()) return;
+  const context = contextForSender(contents);
+  const owner = context?.window;
+  if (!owner || owner.isDestroyed() || !context?.state.tabs.has(tabId)) return;
+  closeSelectedTranslation(tabId);
+  const workArea = screen.getDisplayMatching(owner.getBounds()).workArea;
+  const width = Math.min(360, Math.max(280, workArea.width - 16));
+  const height = Math.min(250, Math.max(190, workArea.height - 16));
+  const controller = new AbortController();
+  const panel = new BrowserWindow({
+    parent: owner, width, height, minWidth: 280, minHeight: 190, frame: false,
+    show: false, focusable: true, resizable: false, minimizable: false, maximizable: false,
+    skipTaskbar: true, alwaysOnTop: true, backgroundColor: '#17191d',
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
+  });
+  const closeOnPageClick = (_event: Electron.Event, input: Electron.Input): void => {
+    if (input.type === 'mouseDown' && selectedTranslationWindows.get(tabId)?.window === panel) closeSelectedTranslation(tabId);
+  };
+  const pageInputEmitter = contents as unknown as NodeJS.EventEmitter;
+  pageInputEmitter.on('input-event', closeOnPageClick);
+  selectedTranslationWindows.set(tabId, { window: panel, abort: controller });
+  panel.on('closed', () => {
+    if (!contents.isDestroyed()) pageInputEmitter.removeListener('input-event', closeOnPageClick);
+    controller.abort();
+    if (selectedTranslationWindows.get(tabId)?.window === panel) selectedTranslationWindows.delete(tabId);
+  });
+  panel.on('blur', () => setTimeout(() => {
+    if (selectedTranslationWindows.get(tabId)?.window === panel && !panel.isDestroyed() && BrowserWindow.getFocusedWindow() !== panel) closeSelectedTranslation(tabId);
+  }, 100));
+  let scroll = { x: 0, y: 0 };
+  try { scroll = await contents.executeJavaScript('({ x: window.scrollX || 0, y: window.scrollY || 0 })', true); } catch { /* fall back to the context-menu point */ }
+  if (panel.isDestroyed() || controller.signal.aborted) return;
+  const bounds = owner.getContentBounds();
+  const anchor = params.selectionRect;
+  const wantedX = Math.round(bounds.x + (anchor?.x ?? params.x) - scroll.x);
+  const wantedY = Math.round(bounds.y + TOOLBAR_HEIGHT + (anchor?.y ?? params.y) - scroll.y + (anchor?.height ?? 0));
+  const x = Math.max(workArea.x + 8, Math.min(wantedX, workArea.x + workArea.width - width - 8));
+  const y = Math.max(workArea.y + 8, Math.min(wantedY, workArea.y + workArea.height - height - 8));
+  panel.setBounds({ x, y, width, height });
+  try { await panel.loadFile(path.join(here, 'translation-popover.html')); }
+  catch { if (!panel.isDestroyed()) panel.close(); return; }
+  if (panel.isDestroyed() || controller.signal.aborted) return;
+  panel.showInactive();
+
+  const target = database.settings().translationTargetLanguage;
+  const source = detectSelectedTextLanguage(selection.text);
+  const update = (state: Record<string, unknown>) => {
+    if (panel.isDestroyed()) return;
+    const safeJson = JSON.stringify(state).replace(/</g, '\\u003c');
+    void panel.webContents.executeJavaScript(`window.setTranslationState(${safeJson})`).catch(() => undefined);
+  };
+  const base = { source: source ?? '—', target, truncated: selection.truncated };
+  if (!source) {
+    update({ ...base, text: selection.text, status: 'error', message: target === 'tr' ? 'Kaynak dil algılanamadı.' : 'Could not detect the source language.' });
+    return;
+  }
+  if (source === target) {
+    update({ ...base, text: selection.text, status: 'done', message: target === 'tr' ? 'Metin zaten Türkçe.' : 'Text is already in English.' });
+    return;
+  }
+  const pair = translationPairForLanguages(source, target);
+  if (!pair) {
+    update({ ...base, text: selection.text, status: 'error', message: 'Bu dil çifti desteklenmiyor.' });
+    return;
+  }
+  const progress = (current: number, total: number) => update({ ...base, text: selection.text, status: 'loading', progress: total ? Math.round(current / total * 100) : 0, message: target === 'tr' ? 'Çeviri modeli doğrulanıyor…' : 'Verifying translation model…' });
+  progress(0, 1);
+  if (selection.truncated) update({ ...base, text: selection.text, status: 'loading', progress: 0, message: target === 'tr' ? 'Metin 2.000 karakterle sınırlandı; çeviri hazırlanıyor…' : 'Text was limited to 2,000 characters; preparing translation…' });
+  try {
+    const modelDir = await prepareTranslationModels(pair, progress, controller.signal);
+    if (controller.signal.aborted) return;
+    update({ ...base, text: selection.text, status: 'translating', progress: 100, message: target === 'tr' ? 'Çevriliyor…' : 'Translating…' });
+    const translated = await translateText(selection.text, modelDir, pair, controller.signal);
+    if (controller.signal.aborted) return;
+    update({ ...base, text: translated, status: 'done', message: selection.truncated ? (target === 'tr' ? 'İlk 2.000 karakter çevrildi.' : 'First 2,000 characters translated.') : '' });
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    writeCrashDiagnostic('Translation', 'selected-text-model-error', error instanceof Error ? error.name : 'Error');
+    update({ ...base, text: selection.text, status: 'error', message: error instanceof Error ? error.message : 'Çeviri başarısız.' });
+  }
 }
 
 function isLiveActiveTabView(id: string, view: WebContentsView, contents: Electron.WebContents, owner: BrowserWindow): boolean {
@@ -2148,6 +2247,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
 
   contents.on('did-start-navigation', (_event, navigationUrl, _isInPlace, isMainFrame) => {
     if (!isMainFrame) return;
+    closeSelectedTranslation(id);
+    translationPairsByTab.delete(id);
     if (isNetworkErrorPageUrl(navigationUrl)) return;
     mainNavigationGeneration.set(id, (mainNavigationGeneration.get(id) ?? 0) + 1);
     if (certificateWarnings.has(id) || networkErrorPageTabs.has(id)) {
@@ -2183,6 +2284,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
 
   contents.on('context-menu', (_event, params) => showPageContextMenu(contents, id, url, params));
   contents.on('before-input-event', (event, inputEvent) => {
+    if ((inputEvent.type === 'keyDown' || inputEvent.type === 'rawKeyDown') && inputEvent.key === 'Escape' && selectedTranslationWindows.has(id)) {
+      event.preventDefault(); closeSelectedTranslation(id); return;
+    }
     if (inputEvent.type === 'keyDown' || inputEvent.type === 'rawKeyDown') recentUserGestureAt.set(id, Date.now());
     handleBrowserShortcut(event, inputEvent, id);
   });
@@ -2389,6 +2493,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     const existing = tabs.get(id);
     if (!existing || existing.view.webContents !== contents) return;
     clearPageTranslation(id);
+    translationPairsByTab.delete(id);
+    closeSelectedTranslation(id);
     tabs.delete(id);
     cancelPermissionPromptForTab(id);
     blockedPopupTargets.delete(id);
@@ -2470,6 +2576,8 @@ function closeTab(id: string) {
     htmlFullscreenTabId = null;
   }
   tabs.delete(id);
+  translationPairsByTab.delete(id);
+  closeSelectedTranslation(id);
   cancelPermissionPromptForTab(id);
   blockedPopupTargets.delete(id);
   recentUserGestureAt.delete(id);
@@ -3121,6 +3229,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'get_settings': return appSettings();
     case 'update_settings': {
+      const previousTargetLanguage = database.settings().translationTargetLanguage;
       const updated = database.updateSettings(args);
       if (args.theme === 'dark' || args.theme === 'light' || args.theme === 'system') {
         nativeTheme.themeSource = args.theme;
@@ -3143,6 +3252,13 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
           } else if (!tab.info.translationStatus) detectTranslationOfferForTab(tab);
         }
       }
+      if (typeof args.translationTargetLanguage === 'string' && updated.translationTargetLanguage !== previousTargetLanguage) {
+        for (const [tabId, job] of pageTranslationJobs) {
+          job.cancelled = true; job.modelAbort.abort(); pageTranslationJobs.delete(tabId);
+          if (!job.contents.isDestroyed()) job.contents.send('bagini:translation:restore');
+        }
+        for (const tab of allBrowserTabs()) { delete tab.info.translationStatus; delete tab.info.translationProgress; detectTranslationOfferForTab(tab); }
+      }
       const settings = { ...updated, recordingPaused };
       emit('settings-changed', settings);
       syncAddressSuggestionsTheme();
@@ -3154,12 +3270,14 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const pageUrl = tab ? isWebUrl(tab.info.url) : null;
       if (!tab || !pageUrl || database.settings().translationNeverSites.includes(pageUrl.hostname.toLowerCase())) throw new Error('Bu sayfa çevrilemiyor.');
       if (!['available', 'failed'].includes(tab.info.translationStatus ?? '')) throw new Error('Bu sayfa için çeviri önerisi yok.');
+      const pair = translationPairsByTab.get(tab.info.id);
+      if (!pair) throw new Error('Bu sayfanın dili veya hedef dil için çeviri modeli yok.');
       clearPageTranslation(tab.info.id, true);
-      const job: PageTranslationJob = { requestId: randomUUID(), tabId: tab.info.id, tab, contents: tab.view.webContents, modelDir: null, cancelled: false, modelAbort: new AbortController(), chain: Promise.resolve(), done: 0, total: 0, initialComplete: false };
+      const job: PageTranslationJob = { requestId: randomUUID(), tabId: tab.info.id, tab, contents: tab.view.webContents, modelDir: null, pair, cancelled: false, modelAbort: new AbortController(), chain: Promise.resolve(), done: 0, total: 0, initialComplete: false };
       pageTranslationJobs.set(tab.info.id, job);
       tab.info.translationStatus = 'downloading'; tab.info.translationProgress = 0; emitTabs();
       try {
-        const dir = await prepareTranslationModels((current, total) => {
+        const dir = await prepareTranslationModels(job.pair, (current, total) => {
           if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job) return;
           job.tab.info.translationProgress = total ? Math.floor(current / total * 100) : 0; emitTabsForTab(job.tab);
         }, job.modelAbort.signal);
@@ -3909,7 +4027,7 @@ app.whenReady().then(async () => {
     if (!nodes.length) return;
     job.chain = job.chain.then(async () => {
       if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job || !job.modelDir || job.contents.isDestroyed()) return;
-      const translated = await Promise.all(nodes.map(async (node) => ({ id: node.id, text: await translateText(node.text, job.modelDir!) })));
+      const translated = await Promise.all(nodes.map(async (node) => ({ id: node.id, text: await translateText(node.text, job.modelDir!, job.pair, job.modelAbort.signal) })));
       if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job || job.contents.isDestroyed()) return;
       job.done += translated.length;
       job.contents.send('bagini:translation:apply', { requestId: job.requestId, nodes: translated });
