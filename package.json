@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.60",
+  "version": "0.1.61",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -25,6 +25,7 @@
     "test:download-performance": "node --experimental-strip-types tests/download-performance.mjs",
     "test:address-suggestions": "node --experimental-strip-types -e \"import('./tests/address-suggestion-gate.test.mjs')\"",
     "test:navigation-error": "node --experimental-strip-types --test tests/navigation-error.test.ts",
+    "test:open-file-args": "node --experimental-strip-types --test tests/open-file-args.test.ts",
     "test:google-identity": "node --experimental-strip-types --test tests/google-user-agent.test.ts",
     "test:ui-zoom": "npm run build && node electron/run-ui-zoom-test.mjs",
     "test:login": "npm run compile:electron && node electron/run-login-test.mjs",
@@ -80,6 +81,24 @@
           "http",
           "https"
         ]
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["html", "htm"],
+        "name": "BaginHTML",
+        "description": "HTML document opened with Bagin",
+        "mimeType": "text/html",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": "xhtml",
+        "name": "BaginXHTML",
+        "description": "XHTML document opened with Bagin",
+        "mimeType": "application/xhtml+xml",
+        "role": "Viewer",
+        "rank": "Alternate"
       }
     ],
     "files": [
@@ -151,7 +170,7 @@
         "application/xhtml+xml"
       ],
       "executableArgs": [
-        "%U"
+        "%F"
       ]
     },
     "win": {

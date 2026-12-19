@@ -19,6 +19,7 @@ import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOri
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { isEnglishPage, prepareTranslationModels, translateText, unloadTranslationModel } from './page-translation.js';
 import { classifyNavigationError } from './navigation-error.js';
+import { localFileUrlsFromArgs } from './open-file-args.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -39,7 +40,7 @@ const networkErrorPagePath = path.resolve(here, '../electron/network-error.html'
 const TOOLBAR_HEIGHT = 90;
 const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
-type BrowserTab = { info: TabInfo; view: WebContentsView; openerTabId?: string; isLoading: boolean; refreshSequence: number };
+type BrowserTab = { info: TabInfo; view: WebContentsView; openerTabId?: string; isLoading: boolean; refreshSequence: number; localFile?: boolean };
 let tabs = new Map<string, BrowserTab>();
 type CertificateWarning = { tabId: string; url: string; error: string; errorCode: string; errorKind: 'offline' | 'dns' | 'tls' | 'other'; httpFallbackAllowed: boolean; host: string; fingerprint: string; previousUrl: string | null; kind: 'certificate' | 'connection' };
 type CertificateApproval = { fingerprint: string };
@@ -382,9 +383,11 @@ function externalUrlFromArgs(args: string[]): string | null {
 }
 
 const pendingExternalUrls: string[] = [];
+const pendingLocalFiles: string[] = [];
 let pendingNewWindowRequests = 0;
 const initialExternalUrl = externalUrlFromArgs(process.argv);
 if (initialExternalUrl) pendingExternalUrls.push(initialExternalUrl);
+pendingLocalFiles.push(...localFileUrlsFromArgs(process.argv));
 
 function openExternalUrl(value: string) {
   const target = isWebUrl(value);
@@ -394,6 +397,27 @@ function openExternalUrl(value: string) {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+function openLocalFiles(fileUrls: string[]) {
+  if (!database || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
+    for (const fileUrl of fileUrls) if (!pendingLocalFiles.includes(fileUrl)) pendingLocalFiles.push(fileUrl);
+    return;
+  }
+  for (const fileUrl of fileUrls) {
+    const existing = [...tabs.values()].find((tab) => tab.info.url === fileUrl);
+    if (existing) activateTab(existing.info.id);
+    else createTab(fileUrl, { localFile: true });
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function openPendingLocalFiles() {
+  if (!pendingLocalFiles.length) return;
+  const fileUrls = pendingLocalFiles.splice(0, pendingLocalFiles.length);
+  openLocalFiles(fileUrls);
 }
 
 function openPendingExternalUrls() {
@@ -406,14 +430,17 @@ function openPendingExternalUrls() {
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 app.on('second-instance', (_event, argv) => {
+  const localFiles = localFileUrlsFromArgs(argv);
   if (argv.includes('--new-window')) {
     if (!database || !mainWindow) pendingNewWindowRequests++;
     else openNewBrowserWindow();
+    if (localFiles.length) openLocalFiles(localFiles);
     return;
   }
   const target = externalUrlFromArgs(argv);
+  if (localFiles.length) openLocalFiles(localFiles);
   if (target) openExternalUrl(target);
-  else if (mainWindow && !mainWindow.isDestroyed()) {
+  else if (!localFiles.length && mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
@@ -422,6 +449,10 @@ app.on('second-instance', (_event, argv) => {
 app.on('open-url', (event, value) => {
   event.preventDefault();
   openExternalUrl(value);
+});
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  openLocalFiles(localFileUrlsFromArgs([filePath]));
 });
 
 function isWebUrl(value: string): URL | null {
@@ -745,7 +776,8 @@ function cookieSiteKey(value: string): string | null {
 function installAdBlocker() {
   const webRequest = getBrowserSession().webRequest;
   webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
-    if (!adBlockEnabled || details.resourceType === 'mainFrame') {
+    const fromLocalFile = details.initiatorOrigin?.startsWith('file:') || details.frame?.url.startsWith('file:');
+    if (!adBlockEnabled || details.resourceType === 'mainFrame' || fromLocalFile) {
       callback({});
       return;
     }
@@ -757,7 +789,8 @@ function installAdBlocker() {
   webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
     let headers = { ...details.requestHeaders };
     const identity = clientIdentityForUrl(details.url);
-    if (identity === 'bagin') {
+    const fromLocalFile = details.initiatorOrigin?.startsWith('file:') || details.frame?.url.startsWith('file:');
+    if (identity === 'bagin' && !fromLocalFile) {
       const acceptLanguage = acceptLanguageHeaderForLocale(app.getLocale());
       for (const key of Object.keys(headers)) if (key.toLowerCase() === 'accept-language') delete headers[key];
       headers['Accept-Language'] = acceptLanguage;
@@ -2025,9 +2058,17 @@ function handleBrowserShortcut(
   }
 }
 
-function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string; openerTabId?: string } = {}): TabInfo {
+function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string; openerTabId?: string; localFile?: boolean } = {}): TabInfo {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Ana pencere hazır değil.');
   closeAddressSuggestions();
+  let localFileUrl: string | null = null;
+  if (options.localFile) {
+    try {
+      const parsed = new URL(input);
+      if (parsed.protocol !== 'file:') throw new Error('Invalid local file URL');
+      localFileUrl = parsed.toString();
+    } catch { throw new Error('Yerel dosya yolu doğrulanamadı.'); }
+  }
   const isSupportPage = input === 'bagini://support';
   const isAboutPage = input === 'bagini://about';
   const isNewTabPage = input === 'bagini://newtab';
@@ -2035,13 +2076,13 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const isSettingsPage = input === 'bagini://settings';
   const isDownloadsPage = input === 'bagini://downloads';
   const isInternalPage = isSupportPage || isAboutPage || isNewTabPage || isBookmarksPage || isSettingsPage || isDownloadsPage;
-  const url = isInternalPage ? input : resolveInput(input);
+  const url = isInternalPage ? input : localFileUrl ?? resolveInput(input);
   const loadUrl = options.viewSource ? `view-source:${url}` : url;
   const id = `page-${++nextTabId}`;
   const view = new WebContentsView({
     webPreferences: {
       session: getBrowserSession(),
-      preload: path.join(here, isSettingsPage || isDownloadsPage ? 'preload.cjs' : 'preload-login.cjs'),
+      preload: options.localFile ? undefined : path.join(here, isSettingsPage || isDownloadsPage ? 'preload.cjs' : 'preload-login.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -2053,16 +2094,18 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
   const info: TabInfo = {
     id,
-    title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : isNewTabPage ? 'Yeni sekme' : isBookmarksPage ? 'Yer imleri' : isSettingsPage ? 'Ayarlar' : new URL(url).hostname,
+    title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : isNewTabPage ? 'Yeni sekme' : isBookmarksPage ? 'Yer imleri' : isSettingsPage ? 'Ayarlar' : options.localFile ? path.basename(fileURLToPath(url)) : new URL(url).hostname,
     url: loadUrl,
     security: isWebUrl(loadUrl)?.protocol === 'http:' ? 'insecure' : isWebUrl(loadUrl)?.protocol === 'https:' ? 'secure' : undefined,
   };
-  tabs.set(id, { info, view, openerTabId: options.openerTabId, isLoading: false, refreshSequence: 0 });
+  tabs.set(id, { info, view, openerTabId: options.openerTabId, isLoading: false, refreshSequence: 0, localFile: options.localFile });
   const createdTab = tabs.get(id)!;
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
-  watchNativeFrameIdentityReset(contents);
-  configureClientHints(contents, loadUrl);
+  if (!options.localFile) {
+    watchNativeFrameIdentityReset(contents);
+    configureClientHints(contents, loadUrl);
+  }
   // The address field lives in the main renderer while page content is a
   // separate WebContentsView. Clicking the page can move focus to this
   // WebContents without blurring the address input's DOM element, so dismiss
@@ -2209,6 +2252,18 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     guardAuthPopup(popup, contents);
   });
   contents.on('will-navigate', (event, target) => {
+    if (tabs.get(id)?.localFile) {
+      if (target.startsWith('file:')) {
+        if (target !== url) event.preventDefault();
+        return;
+      }
+      const destination = isWebUrl(target);
+      if (destination) {
+        event.preventDefault();
+        createTab(destination.toString());
+      } else event.preventDefault();
+      return;
+    }
     configureClientHints(contents, target);
     if (target.startsWith('file://')) {
       try {
@@ -2221,13 +2276,15 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     if (!isWebUrl(target)) event.preventDefault();
   });
   contents.on('will-redirect', (event, target, _inPlace, isMainFrame) => {
+    if (tabs.get(id)?.localFile && target.startsWith('file:') && target !== url) { event.preventDefault(); return; }
+    if (tabs.get(id)?.localFile && isWebUrl(target)) { event.preventDefault(); createTab(target); return; }
     if (isMainFrame) configureClientHints(contents, target, false);
     if (isMainFrame && !isWebUrl(target)) event.preventDefault();
   });
   contents.on('did-start-navigation', (_event, target, isInPlace, isMainFrame) => {
     if (!isMainFrame || isInPlace) return;
     if (isNetworkErrorPageUrl(target)) return;
-    configureClientHints(contents, target, false);
+    if (!tabs.get(id)?.localFile || !target.startsWith('file:')) configureClientHints(contents, target, false);
     const tab = tabs.get(id);
     const currentUrl = tab ? isWebUrl(tab.info.url) : null;
     const nextUrl = isWebUrl(target);
@@ -2274,7 +2331,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     const tab = tabs.get(id);
     if (!tab) return;
     const internalTitle = tab.info.url === 'bagini://settings' ? (browserLanguage() === 'tr' ? 'Ayarlar' : 'Settings') : tab.info.url === 'bagini://downloads' ? (browserLanguage() === 'tr' ? 'İndirilenler' : 'Downloads') : null;
-    tab.info.title = internalTitle ?? (title.slice(0, 160) || new URL(tab.info.url).hostname);
+    const fallbackTitle = new URL(tab.info.url).hostname || (tab.localFile ? path.basename(fileURLToPath(tab.info.url)) : '');
+    tab.info.title = internalTitle ?? (title.slice(0, 160) || fallbackTitle);
     database.updateVisitTitle(historyVisitByTab.get(id) ?? null, tab.info.title);
     emit('history-changed', null);
     emitTabs();
@@ -2858,6 +2916,11 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       clearCertificateWarning(tab.info.id);
       certificateApprovals.delete(tab.info.id);
       const url = resolveInput(String(args.input ?? ''));
+      if (tab.localFile) {
+        closeTab(tab.info.id);
+        createTab(url);
+        return url;
+      }
       historyVisitByTab.set(tab.info.id, null);
       void loadUrlWithClientIdentity(tab.view.webContents, url).catch(() => undefined);
       return url;
@@ -3280,7 +3343,11 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'navigate_active': {
       const tab = activeTabId ? tabs.get(activeTabId) : undefined;
-      if (tab) await loadUrlWithClientIdentity(tab.view.webContents, resolveInput(String(args.url ?? '')));
+      if (tab) {
+        const target = resolveInput(String(args.url ?? ''));
+        if (tab.localFile) { closeTab(tab.info.id); createTab(target); }
+        else await loadUrlWithClientIdentity(tab.view.webContents, target);
+      }
       return;
     }
     case 'add_bookmark': database.addBookmark(String(args.title), resolveInput(String(args.input)), args.folder ?? null); return;
@@ -4145,6 +4212,7 @@ app.whenReady().then(async () => {
     if (app.isPackaged) void autoUpdater.checkForUpdates().catch((error) => emit('update-status', { state: 'error', message: String(error) }));
   }, 4500);
   if (pendingExternalUrls.length) setTimeout(openPendingExternalUrls, 1200);
+  if (pendingLocalFiles.length) setTimeout(openPendingLocalFiles, 1200);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length !== 0) return;
     createMainWindow();
