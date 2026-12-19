@@ -17,6 +17,7 @@ import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
+import { contentTopOffset, tabViewBounds } from './tab-bounds.js';
 import { canOfferSelectedTextTranslation, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, translateText, translationPairForLanguages, unloadTranslationModel, type TranslationPair } from './page-translation.js';
 import { classifyNavigationError } from './navigation-error.js';
 import { localFileUrlsFromArgs } from './open-file-args.js';
@@ -1083,7 +1084,7 @@ function layoutTabs() {
   if (!active || active.view.webContents.isDestroyed()) return;
   const { width, height } = mainWindow.getContentBounds();
   const fullscreen = htmlFullscreenTabId === activeTabId;
-  active.view.setBounds({ x: 0, y: fullscreen ? 0 : panelHeight, width: Math.max(1, width), height: Math.max(1, height - (fullscreen ? 0 : panelHeight)) });
+  active.view.setBounds(tabViewBounds({ width, height, top: contentTopOffset(TOOLBAR_HEIGHT, panelHeight), fullscreen }));
   active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !permissionPromptOpen);
 }
 
