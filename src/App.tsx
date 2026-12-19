@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { bookmarkInvoke, invoke, listen, type UnlistenFn } from './lib/desktop';
-import { OTHER_BOOKMARKS_LABEL, accentColor, bookmarkBarItems, bookmarkBarMode, bookmarkBarVisible, estimateBarItemWidth, layoutBookmarkBar, type BarItem, type BookmarkBarMode } from './lib/bookmark-bar';
+import { OTHER_BOOKMARKS_LABEL, accentColor, bookmarkBarItems, bookmarkBarMode, bookmarkBarPageKind, bookmarkBarVisible, estimateBarItemWidth, layoutBookmarkBar, type BarItem, type BookmarkBarMode } from './lib/bookmark-bar';
 import blackLogo from './assets/bagin-logo-black.png';
 import whiteLogo from './assets/bagin-logo-white.png';
 import colorLogo from './assets/bagin-logo.png';
@@ -553,7 +553,7 @@ function App() {
         void invoke('open_new_window').catch((error) => setNotice(String(error)));
       } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'b') {
         event.preventDefault();
-        const visibleNow = bookmarkBarVisible(bookmarkBarMode(settings.bookmarkBarMode), !activeTab || activeTab.url === 'bagini://newtab');
+        const visibleNow = bookmarkBarVisible(bookmarkBarMode(settings.bookmarkBarMode), bookmarkBarPageKind(activeTab?.url));
         void invoke<Settings>('update_settings', { bookmarkBarMode: visibleNow ? 'never' : 'always' })
           .then(setSettings)
           .catch((error) => setNotice(String(error)));
@@ -905,8 +905,8 @@ function App() {
   const barRootId = barFolders.find((folder) => folder.parentId === null && folder.name === 'Yer işaretleri çubuğu')?.id ?? null;
   const barItems = useMemo(() => bookmarkBarItems(barFolders, barBookmarks), [barFolders, barBookmarks]);
   const barItemKey = (item: BarItem) => item.kind === 'other' ? 'other' : `${item.kind}-${item.id}`;
-  const launcherActive = !activeTab || activeTab.url === 'bagini://newtab';
-  const barShown = bookmarkBarVisible(bookmarkBarMode(settings.bookmarkBarMode), launcherActive);
+  const barPageKind = bookmarkBarPageKind(activeTab?.url);
+  const barShown = bookmarkBarVisible(bookmarkBarMode(settings.bookmarkBarMode), barPageKind);
   const shownBarItems = barCount === null ? barItems : barItems.slice(0, barCount);
   const barOverflow = barCount === null ? [] : barItems.slice(barCount);
 

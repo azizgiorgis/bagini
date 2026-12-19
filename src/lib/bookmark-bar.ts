@@ -13,10 +13,19 @@ export function bookmarkBarMode(value: unknown): BookmarkBarMode {
   return value === 'never' || value === 'newtab' ? value : 'always';
 }
 
-export function bookmarkBarVisible(mode: BookmarkBarMode, launcherActive: boolean): boolean {
+export type BookmarkBarPageKind = 'launcher' | 'internal' | 'web' | 'none';
+
+export function bookmarkBarPageKind(url: string | null | undefined): BookmarkBarPageKind {
+  if (!url) return 'none';
+  if (url === 'bagini://newtab') return 'launcher';
+  if (url.startsWith('bagini://') || url.startsWith('file:')) return 'internal';
+  return 'web';
+}
+
+export function bookmarkBarVisible(mode: BookmarkBarMode, pageKind: BookmarkBarPageKind): boolean {
   if (mode === 'always') return true;
   if (mode === 'never') return false;
-  return launcherActive;
+  return pageKind === 'launcher' || pageKind === 'none';
 }
 
 export function resolveColorTheme(setting: unknown, systemDark: boolean): 'light' | 'dark' {

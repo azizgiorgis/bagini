@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bookmarkBarItems, bookmarkBarMode, bookmarkBarVisible, layoutBookmarkBar, resolveColorTheme, accentColor, ACCENT_COLORS, estimateBarItemWidth, BOOKMARK_BAR_FOLDER_NAME } from '../src/lib/bookmark-bar.ts';
+import { bookmarkBarItems, bookmarkBarMode, bookmarkBarPageKind, bookmarkBarVisible, layoutBookmarkBar, resolveColorTheme, accentColor, ACCENT_COLORS, estimateBarItemWidth, BOOKMARK_BAR_FOLDER_NAME } from '../src/lib/bookmark-bar.ts';
 
 const folders = [
   { id: 1, name: BOOKMARK_BAR_FOLDER_NAME, parentId: null, sortOrder: 0 },
@@ -35,13 +35,32 @@ test('missing bookmarks bar folder yields only the other-bookmarks entry', () =>
   assert.deepEqual(items.map((item) => item.kind), ['other']);
 });
 
-test('bar visibility modes', () => {
+test('page kind classification', () => {
+  assert.equal(bookmarkBarPageKind('https://example.com'), 'web');
+  assert.equal(bookmarkBarPageKind('http://example.com'), 'web');
+  assert.equal(bookmarkBarPageKind('bagini://newtab'), 'launcher');
+  assert.equal(bookmarkBarPageKind('bagini://bookmarks'), 'internal');
+  assert.equal(bookmarkBarPageKind('bagini://settings'), 'internal');
+  assert.equal(bookmarkBarPageKind('file:///x.html'), 'internal');
+  assert.equal(bookmarkBarPageKind(null), 'none');
+  assert.equal(bookmarkBarPageKind(undefined), 'none');
+});
+
+test('bar visibility modes x page kinds matrix', () => {
+  const kinds = ['web', 'launcher', 'internal', 'none'] as const;
+  const expected: Record<string, Record<string, boolean>> = {
+    always: { web: true, launcher: true, internal: true, none: true },
+    never: { web: false, launcher: false, internal: false, none: false },
+    newtab: { web: false, launcher: true, internal: false, none: true },
+  };
+  for (const mode of ['always', 'newtab', 'never'] as const) {
+    for (const kind of kinds) {
+      assert.equal(bookmarkBarVisible(mode, kind), expected[mode][kind], `${mode} x ${kind}`);
+    }
+  }
   assert.equal(bookmarkBarMode('bogus'), 'always');
   assert.equal(bookmarkBarMode('newtab'), 'newtab');
-  assert.equal(bookmarkBarVisible('always', false), true);
-  assert.equal(bookmarkBarVisible('never', true), false);
-  assert.equal(bookmarkBarVisible('newtab', true), true);
-  assert.equal(bookmarkBarVisible('newtab', false), false);
+  assert.equal(bookmarkBarMode('never'), 'never');
 });
 
 test('theme resolution', () => {
