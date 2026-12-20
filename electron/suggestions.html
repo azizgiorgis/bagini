@@ -5,18 +5,19 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <style>
-    :root { --font-ui: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; --fs-xs: .75rem; --fs-sm: .8125rem; --fs-md: .875rem; --fs-lg: 1rem; --icon-sm: 18px; --icon-md: 20px; --hit: 36px; --radius: 8px; --surface: #20232a; --surface-hover: #30343e; --border: #3b3f49; --text: #e7e9ee; --text-secondary: #b7bdc7; font-size: 100%; color-scheme: dark; }
-    :root[data-theme="light"] { --surface: #fff; --surface-hover: #edf0f5; --border: #d7dce5; --text: #20232a; --text-secondary: #535d6c; color-scheme: light; }
+    :root { --font-ui: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; --fs-xs: .75rem; --fs-sm: .8125rem; --fs-md: .875rem; --fs-lg: 1rem; --icon-sm: 18px; --icon-md: 20px; --hit: 36px; --radius: 8px; --surface: #20232a; --surface-hover: #30343e; --surface-hover-soft: #292c34; --row-height: 44px; --border: #3b3f49; --text: #e7e9ee; --text-secondary: #b7bdc7; font-size: 100%; color-scheme: dark; }
+    :root[data-theme="light"] { --surface: #fff; --surface-hover: #edf0f5; --surface-hover-soft: #f5f7fa; --border: #d7dce5; --text: #20232a; --text-secondary: #535d6c; color-scheme: light; }
     * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; color: var(--text); font: var(--fs-md)/1.4 var(--font-ui); background: var(--surface); }
     #list { height: 100%; overflow-y: auto; padding: 5px; border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 12px 34px #0004; }
-    button { display: flex; align-items: center; width: 100%; min-width: 0; min-height: 44px; height: 54px; gap: 10px; padding: 6px 10px; border: 0; border-radius: 6px; color: var(--text); background: transparent; text-align: left; cursor: pointer; }
-    button:hover, button.selected { background: var(--surface-hover); }
+    button { display: flex; align-items: center; width: 100%; min-width: 0; height: var(--row-height); gap: 10px; padding: 4px 10px; border: 0; border-radius: 6px; color: var(--text); background: transparent; text-align: left; cursor: pointer; }
+    button:hover { background: var(--surface-hover-soft); }
+    button.selected { background: var(--surface-hover); }
     .icon { display: grid; place-items: center; width: var(--icon-md); height: var(--icon-md); flex: 0 0 var(--icon-md); border: 1px solid var(--border); border-radius: 6px; color: var(--text-secondary); font-size: var(--fs-sm); }
-    .copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
+    .copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; line-height: 1.3; }
     strong, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    strong { color: var(--text); font-size: var(--fs-md); font-weight: 500; }
-    small { color: var(--text-secondary); font-size: var(--fs-sm); }
+    strong { color: var(--text); font-size: var(--fs-sm); font-weight: 500; }
+    small { color: var(--text-secondary); font-size: var(--fs-xs); }
     em { color: var(--text-secondary); font-size: var(--fs-xs); font-style: normal; }
     em { flex: 0 0 auto; }
     .empty { padding: 16px; color: var(--text-secondary); text-align: center; }
@@ -32,38 +33,63 @@
       document.documentElement.dataset.theme = resolved;
       document.documentElement.style.colorScheme = resolved;
     }
+    const rows = new Map();
+    const ROW_HEIGHT = 44;
+    const iconFor = (source) => source === 'bookmark' ? '★' : source === 'history' ? '◷' : source === 'direct' ? '↗' : '⌕';
+    function typeLabel(source, language) {
+      const en = language === 'en';
+      if (source === 'bookmark') return en ? 'Bookmark' : 'Yer imi';
+      if (source === 'history') return en ? 'History' : 'Geçmiş';
+      if (source === 'direct') return en ? 'Address' : 'Adres';
+      if (source === 'search') return en ? 'Search' : 'Ara';
+      return en ? 'Suggestion' : 'Öneri';
+    }
+    const rowKey = (item) => `${item.source === 'search' || item.source === 'search-suggestion' ? 'search' : 'nav'}:${item.url}`;
+    const setText = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+    function createRow(key) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('role', 'option');
+      const icon = document.createElement('span'); icon.className = 'icon';
+      const copy = document.createElement('span'); copy.className = 'copy';
+      const title = document.createElement('strong');
+      const url = document.createElement('small');
+      const type = document.createElement('em');
+      copy.append(title, url); button.append(icon, copy, type);
+      button.addEventListener('click', () => window.bagini.invoke('choose_address_suggestion', { index: Number(button.dataset.index), url: button.dataset.url }));
+      const row = { button, icon, title, url, type };
+      rows.set(key, row);
+      return row;
+    }
     function render(payload) {
       current = payload;
       applyTheme(payload.theme);
       document.documentElement.lang = payload.language || 'tr';
-      list.replaceChildren();
-      if (!payload.items?.length) return;
-      payload.items.forEach((item, index) => {
-        const button = document.createElement('button');
-        button.type = 'button'; button.className = index === payload.selected ? 'selected' : '';
-        button.setAttribute('role', 'option'); button.setAttribute('aria-selected', String(index === payload.selected));
-        const icon = document.createElement('span'); icon.className = 'icon';
-        icon.textContent = item.source === 'bookmark' ? '★' : item.source === 'history' ? '◷' : item.source === 'direct' ? '↗' : '⌕';
-        const copy = document.createElement('span'); copy.className = 'copy';
-        const title = document.createElement('strong'); title.textContent = item.title || item.url;
-        const url = document.createElement('small'); url.textContent = item.url;
-        const type = document.createElement('em');
-        if (item.source === 'bookmark') type.textContent = payload.language === 'en' ? 'Bookmark' : 'Yer imi';
-        else if (item.source === 'history') type.textContent = payload.language === 'en' ? 'History' : 'Geçmiş';
-        else if (item.source === 'direct') type.textContent = payload.language === 'en' ? 'Address' : 'Adres';
-        else if (item.source === 'search') type.textContent = payload.language === 'en' ? 'Search' : 'Ara';
-        else type.textContent = payload.language === 'en' ? 'Suggestion' : 'Öneri';
-        copy.append(title, url); button.append(icon, copy, type);
-        button.addEventListener('click', () => window.bagini.invoke('choose_address_suggestion', { index }));
-        list.append(button);
+      const items = payload.items ?? [];
+      const keep = new Set();
+      items.forEach((item, index) => {
+        const key = rowKey(item);
+        keep.add(key);
+        const row = rows.get(key) ?? createRow(key);
+        const selected = index === payload.selected;
+        row.button.classList.toggle('selected', selected);
+        row.button.setAttribute('aria-selected', String(selected));
+        row.button.dataset.index = String(index);
+        row.button.dataset.url = item.url;
+        setText(row.icon, iconFor(item.source));
+        setText(row.title, item.title || item.url);
+        setText(row.url, item.url);
+        setText(row.type, typeLabel(item.source, payload.language));
+        if (list.children[index] !== row.button) list.insertBefore(row.button, list.children[index] ?? null);
       });
+      for (const [key, row] of rows) if (!keep.has(key)) { row.button.remove(); rows.delete(key); }
+      if (!items.length) return;
       const style = getComputedStyle(list);
       const frameHeight = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth']
         .reduce((total, property) => total + (parseFloat(style[property]) || 0), 0);
-      const rowsHeight = Array.from(list.children).reduce((total, row) => total + row.getBoundingClientRect().height, 0);
       void window.bagini.invoke('address_suggestions_measured', {
         generation: payload.generation,
-        height: Math.ceil(frameHeight + rowsHeight),
+        height: Math.ceil(frameHeight + items.length * ROW_HEIGHT),
       }).catch(() => undefined);
     }
     window.bagini.listen('address-suggestions', render);

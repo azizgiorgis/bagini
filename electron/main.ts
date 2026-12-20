@@ -97,7 +97,9 @@ let findBarWindow: BrowserWindow | null = null;
 let findBarTabId: string | null = null;
 let addressSuggestionsWindow: BrowserWindow | null = null;
 let certificateWindow: BrowserWindow | null = null;
-type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
+type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion'; visitCount?: number; lastVisitAt?: number };
+const MAX_ADDRESS_SUGGESTION_ROWS = 8;
+let activeSearchSuggestionRequest: { id: number; controller: AbortController } | null = null;
 let visibleAddressSuggestions: AddressSuggestion[] = [];
 let addressSuggestionAnchor: { left: number; bottom: number; width: number } | null = null;
 let addressSuggestionGeneration = 0;
@@ -597,8 +599,8 @@ function resolveInput(input: string): string {
 
 function addressSuggestions(queryInput: string): AddressSuggestion[] {
   const query = queryInput.trim().slice(0, 256);
-  if (query.length < 2) return [];
-  const local = database.addressSuggestions(query).slice(0, 6);
+  if (!query) return [];
+  const local = database.addressSuggestions(query);
   const suggestions: AddressSuggestion[] = [];
   const looksLikeAddress = !/\s/.test(query) && (/^https?:\/\//i.test(query) || /^www\./i.test(query) || /^[\w-]+(?:\.[\w-]+)+(?:[:/]|$)/.test(query));
   if (looksLikeAddress) {
@@ -610,12 +612,20 @@ function addressSuggestions(queryInput: string): AddressSuggestion[] {
     suggestions.push(item);
   }
   suggestions.push({ title: query, url: database.searchUrl(query), source: 'search' });
-  return suggestions.slice(0, 10);
+  return suggestions;
 }
 
-async function searchSuggestions(queryInput: string): Promise<AddressSuggestion[]> {
+function cancelSearchSuggestions(requestId?: number) {
+  const active = activeSearchSuggestionRequest;
+  if (!active || (requestId !== undefined && active.id !== requestId)) return;
+  activeSearchSuggestionRequest = null;
+  active.controller.abort();
+}
+
+async function searchSuggestions(queryInput: string, requestId = 0): Promise<AddressSuggestion[]> {
+  cancelSearchSuggestions();
   const query = queryInput.trim();
-  if (query.length < 2 || query.length > 120 || /[\u0000-\u001f]/.test(query)) return [];
+  if (!query || query.length > 120 || /[\u0000-\u001f]/.test(query)) return [];
   const engineId = database.settings().searchEngine;
   let endpoint: URL;
   switch (engineId) {
@@ -651,6 +661,8 @@ async function searchSuggestions(queryInput: string): Promise<AddressSuggestion[
   }
 
   const controller = new AbortController();
+  const request = { id: requestId, controller };
+  activeSearchSuggestionRequest = request;
   const timeout = setTimeout(() => controller.abort(), 1200);
   try {
     const response = await fetch(endpoint, {
@@ -693,6 +705,7 @@ async function searchSuggestions(queryInput: string): Promise<AddressSuggestion[
     return [];
   } finally {
     clearTimeout(timeout);
+    if (activeSearchSuggestionRequest === request) activeSearchSuggestionRequest = null;
   }
 }
 
@@ -2843,7 +2856,7 @@ function closeAddressSuggestions(clientGeneration?: number) {
   addressSuggestionGeneration++;
   addressSuggestionsWindow = null;
   if (opened && !opened.isDestroyed()) opened.close();
-  if (wasOpen) emit('address-suggestions-closed', null);
+  if (wasOpen) emit('address-suggestions-closed', { generation: latestClientSuggestionGeneration });
 }
 
 function addressSuggestionsBounds(anchor: { left: number; bottom: number; width: number }, contentHeight: number): Electron.Rectangle | null {
@@ -2866,7 +2879,9 @@ function repositionAddressSuggestions() {
   const opened = addressSuggestionsWindow;
   if (!opened || opened.isDestroyed() || !addressSuggestionAnchor || !visibleAddressSuggestions.length || addressSuggestionContentHeight < 1) return;
   const bounds = addressSuggestionsBounds(addressSuggestionAnchor, addressSuggestionContentHeight);
-  if (bounds) opened.setBounds(bounds);
+  if (!bounds) return;
+  const current = opened.getBounds();
+  if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) opened.setBounds(bounds);
 }
 
 function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: number; bottom: number; width: number }, selected = -1, clientGeneration = 0) {
@@ -2876,11 +2891,11 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
   latestClientSuggestionGeneration = clientGeneration;
   const allowedSources = new Set<AddressSuggestion['source']>(['bookmark', 'history', 'direct', 'search', 'search-suggestion']);
   visibleAddressSuggestions = items.filter((item) => item && typeof item.title === 'string' && item.title.length <= 500 &&
-    typeof item.url === 'string' && allowedSources.has(item.source) && Boolean(isWebUrl(item.url))).slice(0, 10);
+    typeof item.url === 'string' && allowedSources.has(item.source) && Boolean(isWebUrl(item.url)))
+    .slice(0, MAX_ADDRESS_SUGGESTION_ROWS).map(({ title, url, source }) => ({ title, url, source }));
   if (!visibleAddressSuggestions.length) { closeAddressSuggestions(clientGeneration); return; }
   addressSuggestionAnchor = anchor;
   selectedAddressSuggestion = selected;
-  addressSuggestionContentHeight = 0;
   const generation = ++addressSuggestionGeneration;
   const payload = { items: visibleAddressSuggestions, selected, language: browserLanguage(), theme: resolvedColorTheme(), generation };
   if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed() && !addressSuggestionsWindow.webContents.isDestroyed()) {
@@ -2907,7 +2922,7 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
       addressSuggestionContentHeight = 0;
       addressSuggestionGeneration++;
       latestClientSuggestionGeneration++;
-      emit('address-suggestions-closed', null);
+      emit('address-suggestions-closed', { generation: latestClientSuggestionGeneration });
     }
   });
   opened.on('blur', () => {
@@ -3022,7 +3037,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_toolbar_height', 'set_browser_content_visible', 'set_capture_preview',
       'get_settings', 'update_settings', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'capture_screenshot', 'show_screenshot_preview', 'save_screenshot', 'copy_screenshot',
       'set_recording_paused', 'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
-      'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'list_bookmark_folders',
+      'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'cancel_search_suggestions', 'list_bookmark_folders',
       'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download', 'download_action', 'retry_download', 'remove_download', 'trash_download', 'check_download_files',
       'move_bookmark', 'update_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
       'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_session',
@@ -3489,7 +3504,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
           !Number.isFinite(contentHeight) || contentHeight <= 0 || contentHeight > 1000) return;
       addressSuggestionContentHeight = contentHeight;
       repositionAddressSuggestions();
-      if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed() && !addressSuggestionsWindow.webContents.isDestroyed()) {
+      if (addressSuggestionsWindow && !addressSuggestionsWindow.isDestroyed() && !addressSuggestionsWindow.webContents.isDestroyed() && !addressSuggestionsWindow.isVisible()) {
         addressSuggestionsWindow.showInactive();
       }
       return;
@@ -3501,7 +3516,10 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'choose_address_suggestion': {
       const index = Number(args.index);
-      const suggestion = visibleAddressSuggestions[index];
+      const requestedUrl = typeof args.url === 'string' ? args.url : null;
+      const suggestion = requestedUrl !== null && visibleAddressSuggestions[index]?.url !== requestedUrl
+        ? visibleAddressSuggestions.find((item) => item.url === requestedUrl)
+        : visibleAddressSuggestions[index];
       if (!suggestion || !isWebUrl(suggestion.url)) return;
       closeAddressSuggestions();
       const target = suggestion.url;
@@ -3715,7 +3733,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return true;
     }
     case 'suggest_addresses': return addressSuggestions(String(args.query ?? ''));
-    case 'search_suggestions': return searchSuggestions(String(args.query ?? ''));
+    case 'search_suggestions': return searchSuggestions(String(args.query ?? ''), Number.isSafeInteger(Number(args.requestId)) ? Number(args.requestId) : 0);
+    case 'cancel_search_suggestions': cancelSearchSuggestions(Number(args.requestId)); return;
     case 'list_bookmark_folders': return database.bookmarkFolders();
     case 'add_bookmark_folder': return database.addBookmarkFolder(String(args.name), args.parentId == null ? null : Number(args.parentId));
     case 'rename_bookmark_folder': database.renameBookmarkFolder(Number(args.id), String(args.name)); return;

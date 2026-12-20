@@ -115,6 +115,7 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .address-row .icon-button { width: 32px; height: 32px; flex-basis: 32px; }
 .address-row .icon-button svg { width: 16px; height: 16px; }
 .address-form input::placeholder { color: var(--muted-2); }
+.address-form input.has-inline-completion::selection { background: var(--surface-3); color: var(--text-2); }
 .address-clear { border: 0; background: transparent; color: var(--muted-3); font-size: 1.125rem; line-height: 1; cursor: pointer; }
 .translation-action, .translation-stop { flex: 0 0 auto; min-height: 26px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-3); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .translation-action { display: inline-flex; flex-direction: column; justify-content: center; gap: 1px; padding: 2px 8px; }

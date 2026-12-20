@@ -6,6 +6,7 @@ import whiteLogo from './assets/bagin-logo-white.png';
 import colorLogo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
 import { AddressSuggestionGate } from './lib/address-suggestion-gate';
+import { SEARCH_SUGGESTION_DEBOUNCE_MS, SuggestionQuerySequence, applyLocalSuggestions, applyRemoteSuggestions, closesSuggestionList, inlineCompletion, moveSuggestionSelection, suggestionInputText, type AddressSuggestion } from './lib/address-suggestions';
 import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_SEARCH_ENGINE } from '../shared/default-settings';
 
 type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; canGoBack?: boolean; canGoForward?: boolean; bookmarkable?: boolean; bookmarked?: boolean; errorPage?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
@@ -31,7 +32,6 @@ type Bookmark = { id: number; title: string; url: string; folder: string | null;
 type BookmarkFolder = { id: number; name: string; parentId: number | null; sortOrder: number; count: number };
 type BookmarkEditor = { id: number | null; title: string; url: string; folderId: number | null };
 type BookmarkFolderEditor = { mode: 'create'; parentId: number | null; value: string } | { mode: 'rename'; folderId: number; value: string };
-type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion' };
 type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 type DownloadEntry = { id: number; url: string; path?: string; fileName: string; status: string; startedAt: string; finishedAt: string | null; receivedBytes: number; totalBytes: number; speedBytesPerSecond?: number };
 type TabSnapshot = { tabs: Tab[]; activeId: string | null };
@@ -155,6 +155,8 @@ function App() {
   const [addressSuggestions, setAddressSuggestions] = useState<AddressSuggestion[]>([]);
   const [addressSuggestionsOpen, setAddressSuggestionsOpen] = useState(false);
   const [selectedSuggestion, setSelectedSuggestion] = useState(-1);
+  const [inlineCompletionAllowed, setInlineCompletionAllowed] = useState(false);
+  const [addressComposing, setAddressComposing] = useState(false);
   const [engines, setEngines] = useState<SearchEngine[]>([]);
   const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
   const [engineName, setEngineName] = useState('');
@@ -188,11 +190,13 @@ function App() {
   }, []);
   const inputRef = useRef<HTMLInputElement>(null);
   const addressSuggestionGate = useRef(new AddressSuggestionGate());
+  const addressQuerySequence = useRef(new SuggestionQuerySequence());
   const closeSuggestions = useCallback(() => {
     const generation = addressSuggestionGate.current.close();
     setAddressSuggestionsOpen(false);
     setAddressSuggestions([]);
     setSelectedSuggestion(-1);
+    setInlineCompletionAllowed(false);
     void invoke('close_address_suggestions', { generation }).catch(() => undefined);
   }, []);
   const addressEditingRef = useRef(false);
@@ -205,6 +209,17 @@ function App() {
   const downloadFlashTimer = useRef<number | null>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
+  const selectedSuggestionItem = selectedSuggestion >= 0 ? addressSuggestions[selectedSuggestion] : undefined;
+  const previewText = selectedSuggestionItem ? suggestionInputText(selectedSuggestionItem) : null;
+  const inlineSuffix = addressSuggestionsOpen && !selectedSuggestionItem
+    ? inlineCompletion({ typed: url, suggestions: addressSuggestions, suppressed: !inlineCompletionAllowed, composing: addressComposing })
+    : '';
+  const addressInputValue = previewText ?? url + inlineSuffix;
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!inlineSuffix || !input || document.activeElement !== input) return;
+    input.setSelectionRange(url.length, url.length + inlineSuffix.length);
+  }, [url, inlineSuffix]);
   const seenRefreshSequence = useRef<{ tabId: string; sequence: number } | null>(null);
 
   useEffect(() => () => {
@@ -417,10 +432,14 @@ function App() {
     let stops: UnlistenFn[] = [];
     void Promise.all([
       listen<Settings>('settings-changed', (event) => setSettings(event.payload)),
-      listen<null>('address-suggestions-closed', () => {
+      listen<{ generation?: number } | null>('address-suggestions-closed', (event) => {
+        const closedGeneration = Number(event.payload?.generation);
+        if (Number.isSafeInteger(closedGeneration) && closedGeneration < addressSuggestionGate.current.currentGeneration()) return;
         addressSuggestionGate.current.close();
         setAddressSuggestionsOpen(false);
         setAddressSuggestions([]);
+        setSelectedSuggestion(-1);
+        setInlineCompletionAllowed(false);
       }),
       listen<string>('screenshot-preview', (event) => {
         setCapturePreview(event.payload);
@@ -442,34 +461,32 @@ function App() {
   }, [settings.language]);
 
   useEffect(() => {
+    if (!addressSuggestionsOpen) return;
     const query = url.trim();
-    if (!addressSuggestionsOpen || query.length < 2) {
-      const generation = addressSuggestionGate.current.close();
-      setAddressSuggestions([]);
-      void invoke('close_address_suggestions', { generation }).catch(() => undefined);
-      return;
-    }
+    if (closesSuggestionList('input', { value: query })) { closeSuggestions(); return; }
+    const sequence = addressQuerySequence.current;
+    const queryId = sequence.next();
     const generation = addressSuggestionGate.current.currentGeneration();
-    let cancelled = false;
-    let timer = 0;
+    const isCurrent = () => sequence.isCurrent(queryId) && addressSuggestionGate.current.accepts(generation);
     void invoke<AddressSuggestion[]>('suggest_addresses', { query }).then((items) => {
-      if (cancelled || !addressSuggestionGate.current.deliver(generation, query, url.trim(), items, setAddressSuggestions)) return;
-      if (looksLikeAddressInput(query)) return;
-      timer = window.setTimeout(() => {
-        void invoke<AddressSuggestion[]>('search_suggestions', { query }).then((remoteItems) => {
-          if (cancelled || !addressSuggestionGate.current.accepts(generation) || url.trim() !== query || !remoteItems.length) return;
-          setAddressSuggestions((current) => {
-            if (url.trim() !== query) return current;
-            const local = current.filter((item) => item.source !== 'search');
-            const searchAction = current.find((item) => item.source === 'search');
-            const uniqueRemote = remoteItems.filter((candidate) => !local.some((item) => item.url === candidate.url));
-            return [...local.slice(0, 5), ...uniqueRemote.slice(0, 4), ...(searchAction ? [searchAction] : [])].slice(0, 10);
-          });
-        }).catch(() => undefined);
-      }, 220);
-    }).catch(() => { if (!cancelled) setAddressSuggestions([]); });
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [url, addressSuggestionsOpen, settings.searchEngine]);
+      if (isCurrent()) setAddressSuggestions((current) => applyLocalSuggestions(query, items, current));
+    }).catch(() => undefined);
+    if (looksLikeAddressInput(query)) return;
+    const controller = new AbortController();
+    let requested = false;
+    const timer = window.setTimeout(() => {
+      requested = true;
+      void invoke<AddressSuggestion[]>('search_suggestions', { query, requestId: queryId }).then((remoteItems) => {
+        if (controller.signal.aborted || !isCurrent()) return;
+        setAddressSuggestions((current) => applyRemoteSuggestions(current, remoteItems));
+      }).catch(() => undefined);
+    }, SEARCH_SUGGESTION_DEBOUNCE_MS);
+    controller.signal.addEventListener('abort', () => {
+      window.clearTimeout(timer);
+      if (requested) void invoke('cancel_search_suggestions', { requestId: queryId }).catch(() => undefined);
+    });
+    return () => controller.abort();
+  }, [url, addressSuggestionsOpen, settings.searchEngine, closeSuggestions]);
 
   useEffect(() => {
     if (!addressSuggestionsOpen) {
@@ -478,11 +495,7 @@ function App() {
     const updateNativeSuggestions = () => {
       if (!addressSuggestionGate.current.isOpen()) return;
       const rect = addressAreaRef.current?.getBoundingClientRect();
-      if (!rect || addressSuggestions.length === 0) {
-        const generation = addressSuggestionGate.current.currentGeneration();
-        void invoke('close_address_suggestions', { generation: generation - 1 }).catch(() => undefined);
-        return;
-      }
+      if (!rect || addressSuggestions.length === 0) return;
       void invoke('show_address_suggestions', {
         items: addressSuggestions,
         generation: addressSuggestionGate.current.currentGeneration(),
@@ -585,10 +598,10 @@ function App() {
     }
   };
 
-  const navigate = (event: FormEvent) => {
+  const navigate = (event: FormEvent, value = url) => {
     event.preventDefault();
     closeSuggestions();
-    const input = url.trim();
+    const input = value.trim();
     if (!input) return;
     void run(async () => {
       setBookmarkPage(false);
@@ -837,6 +850,16 @@ function App() {
     void invoke('open_active_bookmark_editor', {
       anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 80, width: 32 },
     }).catch((error) => setNotice(String(error)));
+  };
+
+  const acceptAddressText = (value: string) => {
+    setUrl(value);
+    setSelectedSuggestion(-1);
+    setInlineCompletionAllowed(false);
+    window.requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (input && document.activeElement === input) input.setSelectionRange(input.value.length, input.value.length);
+    });
   };
 
   const chooseSuggestion = (item: AddressSuggestion) => {
@@ -1234,7 +1257,7 @@ function App() {
           </div>
 
         <div className="address-area" data-no-drag ref={addressAreaRef}>
-          <form className="address-form" onSubmit={(event) => { addressEditingRef.current = false; closeSuggestions(); navigate(event); }}>
+          <form className="address-form" onSubmit={(event) => { addressEditingRef.current = false; closeSuggestions(); navigate(event, addressInputValue); }}>
             {!bookmarkPage && activeTab?.security === 'insecure' && activeTab.url.startsWith('http://')
               ? <button className="address-security address-insecure" type="button" title="Bu site güvenli değil. Bağlantı şifrelenmemiş" aria-label="Bu site güvenli değil. Bağlantı şifrelenmemiş" onClick={openSiteInfo}><Icon name="warning" /><span>{tr(settings.language, 'insecureLabel')}</span></button>
               : !bookmarkPage && activeTab?.security === 'certificate-bypass'
@@ -1250,26 +1273,51 @@ function App() {
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
-              value={url}
-              onChange={(event) => { addressSuggestionGate.current.begin(); setUrl(event.target.value); setAddressSuggestions([]); setAddressSuggestionsOpen(true); setSelectedSuggestion(-1); }}
-              onFocus={(event) => { addressSuggestionGate.current.begin(); addressEditingRef.current = true; event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
+              className={inlineSuffix ? 'has-inline-completion' : undefined}
+              value={addressInputValue}
+              onChange={(event) => {
+                const value = event.target.value;
+                const inputType = (event.nativeEvent as InputEvent).inputType ?? '';
+                setInlineCompletionAllowed(inputType.startsWith('insert') && inputType !== 'insertFromPaste');
+                setSelectedSuggestion(-1);
+                setUrl(value);
+                if (closesSuggestionList('input', { value })) { closeSuggestions(); return; }
+                if (!addressSuggestionGate.current.isOpen()) addressSuggestionGate.current.begin();
+                setAddressSuggestionsOpen(true);
+              }}
+              onCompositionStart={() => setAddressComposing(true)}
+              onCompositionEnd={() => setAddressComposing(false)}
+              onFocus={(event) => { addressSuggestionGate.current.begin(); addressEditingRef.current = true; setInlineCompletionAllowed(false); event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
+              onMouseDown={() => { if (inlineSuffix) acceptAddressText(url + inlineSuffix); }}
               onBlur={() => {
                 addressEditingRef.current = false;
+                setAddressComposing(false);
+                setInlineCompletionAllowed(false);
                 window.setTimeout(() => {
                   if (document.activeElement !== inputRef.current) closeSuggestions();
                 }, 180);
               }}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || addressComposing) return;
                 if (event.key === 'Escape') {
                   event.preventDefault();
+                  if (!closesSuggestionList('escape', { selected: selectedSuggestion })) { event.stopPropagation(); setSelectedSuggestion(-1); return; }
                   setUrl(addressDisplay(activeTab?.url ?? ''));
                   closeSuggestions();
                   return;
                 }
-                if (!addressSuggestions.length) return;
-                if (event.key === 'ArrowDown') { event.preventDefault(); setSelectedSuggestion((value) => Math.min(value + 1, addressSuggestions.length - 1)); }
-                else if (event.key === 'ArrowUp') { event.preventDefault(); setSelectedSuggestion((value) => Math.max(value - 1, 0)); }
-                else if (event.key === 'Enter' && selectedSuggestion >= 0) { event.preventDefault(); chooseSuggestion(addressSuggestions[selectedSuggestion]); }
+                const input = event.currentTarget;
+                const caretAtEnd = input.selectionEnd === input.value.length;
+                if ((event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) || (event.key === 'ArrowRight' && caretAtEnd && !event.shiftKey)) {
+                  const accepted = previewText ?? (inlineSuffix ? url + inlineSuffix : null);
+                  if (accepted !== null) { event.preventDefault(); acceptAddressText(accepted); }
+                  return;
+                }
+                if (inlineSuffix && (event.key === 'ArrowLeft' || event.key === 'Home' || event.key === 'End')) { acceptAddressText(url + inlineSuffix); return; }
+                if (!addressSuggestionsOpen || !addressSuggestions.length) return;
+                if (event.key === 'ArrowDown') { event.preventDefault(); setSelectedSuggestion((value) => moveSuggestionSelection(value, 1, addressSuggestions.length)); }
+                else if (event.key === 'ArrowUp') { event.preventDefault(); setSelectedSuggestion((value) => moveSuggestionSelection(value, -1, addressSuggestions.length)); }
+                else if (event.key === 'Enter' && selectedSuggestion >= 0 && addressSuggestions[selectedSuggestion]) { event.preventDefault(); addressEditingRef.current = false; chooseSuggestion(addressSuggestions[selectedSuggestion]); }
               }}
               placeholder={tr(settings.language, 'address')}
             />

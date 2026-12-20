@@ -369,14 +369,23 @@ export class LocalDatabase {
     `).get(canonical) as Bookmark | undefined ?? null;
   }
 
-  addressSuggestions(search: string): { title: string; url: string; source: 'bookmark' | 'history' }[] {
+  addressSuggestions(search: string): { title: string; url: string; source: 'bookmark' | 'history'; visitCount?: number; lastVisitAt?: number }[] {
     const query = `%${search.trim()}%`;
-    const bookmarks = this.db.prepare(`SELECT title,url FROM bookmarks WHERE title LIKE ? OR url LIKE ? ORDER BY title COLLATE NOCASE LIMIT 8`).all(query, query) as { title: string; url: string }[];
-    const history = this.db.prepare(`SELECT title,url FROM history WHERE title LIKE ? OR url LIKE ? ORDER BY id DESC LIMIT 8`).all(query, query) as { title: string; url: string }[];
-    const unique = new Map<string, { title: string; url: string; source: 'bookmark' | 'history' }>();
+    const bookmarks = this.db.prepare(`SELECT title,url FROM bookmarks WHERE title LIKE ? OR url LIKE ? ORDER BY title COLLATE NOCASE LIMIT 12`).all(query, query) as { title: string; url: string }[];
+    const history = this.db.prepare(`
+      SELECT h.url,(SELECT latest.title FROM history latest WHERE latest.url=h.url ORDER BY latest.id DESC LIMIT 1) AS title,
+        COUNT(*) AS visitCount,MAX(h.visited_at) AS lastVisitedAt
+      FROM history h WHERE h.title LIKE ? OR h.url LIKE ? GROUP BY h.url ORDER BY MAX(h.id) DESC LIMIT 20
+    `).all(query, query) as { title: string; url: string; visitCount: number; lastVisitedAt: string }[];
+    const unique = new Map<string, { title: string; url: string; source: 'bookmark' | 'history'; visitCount?: number; lastVisitAt?: number }>();
     for (const row of bookmarks) unique.set(row.url, { ...row, source: 'bookmark' });
-    for (const row of history) if (!unique.has(row.url)) unique.set(row.url, { ...row, source: 'history' });
-    return [...unique.values()].slice(0, 10);
+    for (const row of history) {
+      const lastVisitAt = Date.parse(`${row.lastVisitedAt.replace(' ', 'T')}Z`);
+      const stats = { visitCount: Number(row.visitCount), lastVisitAt: Number.isFinite(lastVisitAt) ? lastVisitAt : undefined };
+      const bookmark = unique.get(row.url);
+      unique.set(row.url, bookmark ? { ...bookmark, ...stats } : { title: row.title, url: row.url, source: 'history', ...stats });
+    }
+    return [...unique.values()];
   }
 
   addBookmark(title: string, url: string, folder: number | string | null = null) {

@@ -70,3 +70,4 @@ test('programmatic address updates do not open suggestions, later user input doe
   assert.equal(gate.deliver(userGeneration, 'exa', 'exa', [{ title: 'Example', url: 'https://example.com/', source: 'search' }], (items) => { shown = items; }), true);
   assert.equal(shown[0].title, 'Example');
 });
+import './address-suggestions.test.ts';
