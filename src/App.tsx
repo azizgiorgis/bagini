@@ -215,11 +215,18 @@ function App() {
     ? inlineCompletion({ typed: url, suggestions: addressSuggestions, suppressed: !inlineCompletionAllowed, composing: addressComposing })
     : '';
   const addressInputValue = previewText ?? url + inlineSuffix;
+  const inlineGhostRef = useRef<HTMLSpanElement>(null);
+  const syncInlineGhost = useCallback(() => {
+    const ghost = inlineGhostRef.current;
+    const input = inputRef.current;
+    if (ghost && input) ghost.scrollLeft = input.scrollLeft;
+  }, []);
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!inlineSuffix || !input || document.activeElement !== input) return;
     input.setSelectionRange(url.length, url.length + inlineSuffix.length);
-  }, [url, inlineSuffix]);
+    syncInlineGhost();
+  }, [url, inlineSuffix, syncInlineGhost]);
   const seenRefreshSequence = useRef<{ tabId: string; sequence: number } | null>(null);
 
   useEffect(() => () => {
@@ -1267,6 +1274,8 @@ function App() {
               : <Icon name="search" className="address-state" />}
             {!bookmarkPage && activeTab && (activeTab.permissionPending || activeTab.permissionBlocked) && <button className={`address-security permission-indicator ${activeTab.permissionPending ? 'permission-pending' : ''}`} type="button" title={settings.language === 'tr' ? activeTab.permissionPending ? 'Bekleyen site izni' : 'Engellenen site izni' : activeTab.permissionPending ? 'Pending site permission' : 'Blocked site permission'} aria-label={settings.language === 'tr' ? 'Site bilgisi ve izinler' : 'Site information and permissions'} onClick={openSiteInfo}><Icon name={activeTab.permissionPending ? 'warning' : 'shield'} /></button>}
             {!bookmarkPage && activeTab?.blockedPopups ? <button className="address-security permission-indicator" type="button" title={settings.language === 'tr' ? `${activeTab.blockedPopups} açılır pencere engellendi` : `${activeTab.blockedPopups} pop-ups blocked`} aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'} onClick={() => setPopupListOpen((open) => !open)}><Icon name="warning" /><span>{activeTab.blockedPopups}</span></button> : null}
+            <span className="address-input-wrap">
+            {inlineSuffix && <span className="address-inline-ghost" aria-hidden="true" ref={inlineGhostRef}><span><span>{url}</span><mark>{inlineSuffix}</mark></span></span>}
             <input
               ref={inputRef}
               aria-label={tr(settings.language, 'address')}
@@ -1285,6 +1294,7 @@ function App() {
                 if (!addressSuggestionGate.current.isOpen()) addressSuggestionGate.current.begin();
                 setAddressSuggestionsOpen(true);
               }}
+              onScroll={syncInlineGhost}
               onCompositionStart={() => setAddressComposing(true)}
               onCompositionEnd={() => setAddressComposing(false)}
               onFocus={(event) => { addressSuggestionGate.current.begin(); addressEditingRef.current = true; setInlineCompletionAllowed(false); event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
@@ -1321,6 +1331,7 @@ function App() {
               }}
               placeholder={tr(settings.language, 'address')}
             />
+            </span>
             {!bookmarkPage && activeTab && (activeTab.zoom ?? 100) !== 100 && <button
               className="address-zoom"
               type="button"

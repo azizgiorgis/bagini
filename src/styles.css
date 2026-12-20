@@ -33,6 +33,8 @@
   --muted-2: #777c86;
   --muted-3: #878c96;
   --accent: #4849f5;
+  --inline-completion-highlight: rgb(255 214 10 / .35);
+  --inline-completion-strip: rgb(255 214 10 / .7);
   font-family: var(--font-ui);
   font-size: 100%;
   color: var(--text);
@@ -115,7 +117,12 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .address-row .icon-button { width: 32px; height: 32px; flex-basis: 32px; }
 .address-row .icon-button svg { width: 16px; height: 16px; }
 .address-form input::placeholder { color: var(--muted-2); }
-.address-form input.has-inline-completion::selection { background: var(--surface-3); color: var(--text-2); }
+.address-input-wrap { position: relative; display: flex; align-items: center; flex: 1 1 auto; min-width: 0; height: 28px; overflow: hidden; }
+.address-input-wrap input { position: relative; z-index: 1; padding: 1px 2px; }
+.address-inline-ghost { position: absolute; inset: 0 2px; z-index: 0; display: flex; align-items: center; overflow: hidden; padding: 1px 0; color: transparent; font: inherit; font-size: var(--fs-md); letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; white-space: pre; pointer-events: none; user-select: none; }
+.address-inline-ghost > span { flex: 0 0 auto; padding-inline-end: 8px; }
+.address-inline-ghost mark { border-radius: 4px; background: var(--inline-completion-highlight); box-shadow: inset 0 -2px 0 var(--inline-completion-strip); color: transparent; }
+.address-form input.has-inline-completion::selection { background: transparent; color: var(--text); }
 .address-clear { border: 0; background: transparent; color: var(--muted-3); font-size: 1.125rem; line-height: 1; cursor: pointer; }
 .translation-action, .translation-stop { flex: 0 0 auto; min-height: 26px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-3); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .translation-action { display: inline-flex; flex-direction: column; justify-content: center; gap: 1px; padding: 2px 8px; }
@@ -551,6 +558,8 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
   --border: #d6dae2;
   --border-soft: #dfe4eb;
   --border-strong: #cbd1dc;
+  --inline-completion-highlight: rgb(255 200 0 / .38);
+  --inline-completion-strip: rgb(214 158 0 / .85);
   color-scheme: light;
 }
 :is(html[data-theme="light"], html[data-color-mode="light"]) body,

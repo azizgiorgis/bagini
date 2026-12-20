@@ -2,23 +2,44 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <style>
     :root { --font-ui: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; --fs-xs: .75rem; --fs-sm: .8125rem; --fs-md: .875rem; --fs-lg: 1rem; --icon-sm: 18px; --icon-md: 20px; --hit: 36px; --radius: 8px; --surface: #20232a; --surface-hover: #30343e; --surface-hover-soft: #292c34; --row-height: 44px; --border: #3b3f49; --text: #e7e9ee; --text-secondary: #b7bdc7; font-size: 100%; color-scheme: dark; }
     :root[data-theme="light"] { --surface: #fff; --surface-hover: #edf0f5; --surface-hover-soft: #f5f7fa; --border: #d7dce5; --text: #20232a; --text-secondary: #535d6c; color-scheme: light; }
+    :root {
+      --sg-badge-history-bg: rgb(148 168 196 / .16); --sg-badge-history-fg: #aebdd1;
+      --sg-badge-bookmark-bg: rgb(245 180 40 / .16); --sg-badge-bookmark-fg: #f5c451;
+      --sg-badge-search-bg: rgb(45 200 170 / .16); --sg-badge-search-fg: #4fd1b5;
+      --sg-badge-url-bg: rgb(130 120 255 / .18); --sg-badge-url-fg: #b0aeff;
+    }
+    :root[data-theme="light"] {
+      --sg-badge-history-bg: #e6ebf2; --sg-badge-history-fg: #44546a;
+      --sg-badge-bookmark-bg: #fdf0d2; --sg-badge-bookmark-fg: #7f5300;
+      --sg-badge-search-bg: #d9f4ee; --sg-badge-search-fg: #0b6655;
+      --sg-badge-url-bg: #e9e8fd; --sg-badge-url-fg: #4b45c6;
+    }
     * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; color: var(--text); font: var(--fs-md)/1.4 var(--font-ui); background: var(--surface); }
     #list { height: 100%; overflow-y: auto; padding: 5px; border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 12px 34px #0004; }
     button { display: flex; align-items: center; width: 100%; min-width: 0; height: var(--row-height); gap: 10px; padding: 4px 10px; border: 0; border-radius: 6px; color: var(--text); background: transparent; text-align: left; cursor: pointer; }
     button:hover { background: var(--surface-hover-soft); }
     button.selected { background: var(--surface-hover); }
-    .icon { display: grid; place-items: center; width: var(--icon-md); height: var(--icon-md); flex: 0 0 var(--icon-md); border: 1px solid var(--border); border-radius: 6px; color: var(--text-secondary); font-size: var(--fs-sm); }
+    .badge { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px; color: var(--sg-badge-fg); background: var(--sg-badge-bg); }
+    .badge[data-badge="history"] { --sg-badge-bg: var(--sg-badge-history-bg); --sg-badge-fg: var(--sg-badge-history-fg); }
+    .badge[data-badge="bookmark"] { --sg-badge-bg: var(--sg-badge-bookmark-bg); --sg-badge-fg: var(--sg-badge-bookmark-fg); }
+    .badge[data-badge="search"] { --sg-badge-bg: var(--sg-badge-search-bg); --sg-badge-fg: var(--sg-badge-search-fg); }
+    .badge[data-badge="url"] { --sg-badge-bg: var(--sg-badge-url-bg); --sg-badge-fg: var(--sg-badge-url-fg); }
+    .badge svg, .badge img { grid-area: 1 / 1; width: 16px; height: 16px; }
+    .badge svg { fill: currentColor; }
+    .badge img { display: none; border-radius: 4px; object-fit: contain; }
+    .badge.has-favicon img { display: block; }
+    .badge.has-favicon svg { display: none; }
     .copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; line-height: 1.3; }
     strong, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     strong { color: var(--text); font-size: var(--fs-sm); font-weight: 500; }
     small { color: var(--text-secondary); font-size: var(--fs-xs); }
-    em { color: var(--text-secondary); font-size: var(--fs-xs); font-style: normal; }
+    em { color: var(--text-secondary); font-size: var(--fs-xs); font-style: normal; opacity: .85; }
     em { flex: 0 0 auto; }
     .empty { padding: 16px; color: var(--text-secondary); text-align: center; }
   </style>
@@ -35,7 +56,24 @@
     }
     const rows = new Map();
     const ROW_HEIGHT = 44;
-    const iconFor = (source) => source === 'bookmark' ? '★' : source === 'history' ? '◷' : source === 'direct' ? '↗' : '⌕';
+    /* badge-logic:start */
+    const BADGE_ICON_PATHS = {
+      history: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 5h-2v5.41l3.8 3.8 1.4-1.42L13 11.6V7Z',
+      bookmark: 'M12 2.5l2.94 5.96 6.56.95-4.75 4.63 1.12 6.54L12 17.5l-5.87 3.08 1.12-6.54L2.5 9.41l6.56-.95L12 2.5Z',
+      search: 'M10.5 2.5a8 8 0 0 1 6.36 12.85l4.4 4.4-1.76 1.76-4.4-4.4A8 8 0 1 1 10.5 2.5Zm0 3.25a4.75 4.75 0 1 0 0 9.5 4.75 4.75 0 0 0 0-9.5Z',
+      url: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM9 7.5h7.5V15h-2.2v-3.74l-5.02 5.02-1.56-1.56 5.02-5.02H9V7.5Z',
+    };
+    const badgeKind = (source) => source === 'bookmark' ? 'bookmark' : source === 'history' ? 'history' : source === 'direct' ? 'url' : 'search';
+    const localFavicon = (item) => (item?.source === 'history' || item?.source === 'bookmark') &&
+      typeof item.favicon === 'string' && item.favicon.length <= 65536 && /^data:image\//i.test(item.favicon) ? item.favicon : null;
+    function badgeFor(item, failedFavicons) {
+      const kind = badgeKind(item?.source);
+      const favicon = localFavicon(item);
+      return { kind, colorKey: kind, iconPath: BADGE_ICON_PATHS[kind], favicon: favicon && !failedFavicons?.has(favicon) ? favicon : null };
+    }
+    /* badge-logic:end */
+    const failedFavicons = new Set();
+    const SVG_NS = 'http://www.w3.org/2000/svg';
     function typeLabel(source, language) {
       const en = language === 'en';
       if (source === 'bookmark') return en ? 'Bookmark' : 'Yer imi';
@@ -50,16 +88,38 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.setAttribute('role', 'option');
-      const icon = document.createElement('span'); icon.className = 'icon';
+      const badge = document.createElement('span'); badge.className = 'badge'; badge.setAttribute('aria-hidden', 'true');
+      const svg = document.createElementNS(SVG_NS, 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('focusable', 'false');
+      const path = document.createElementNS(SVG_NS, 'path'); path.setAttribute('fill-rule', 'evenodd');
+      svg.append(path);
+      const favicon = document.createElement('img'); favicon.alt = ''; favicon.decoding = 'async';
+      favicon.addEventListener('load', () => badge.classList.add('has-favicon'));
+      favicon.addEventListener('error', () => {
+        failedFavicons.add(favicon.getAttribute('src'));
+        favicon.removeAttribute('src');
+        badge.classList.remove('has-favicon');
+      });
+      badge.append(svg, favicon);
       const copy = document.createElement('span'); copy.className = 'copy';
       const title = document.createElement('strong');
       const url = document.createElement('small');
       const type = document.createElement('em');
-      copy.append(title, url); button.append(icon, copy, type);
+      copy.append(title, url); button.append(badge, copy, type);
       button.addEventListener('click', () => window.bagini.invoke('choose_address_suggestion', { index: Number(button.dataset.index), url: button.dataset.url }));
-      const row = { button, icon, title, url, type };
+      const row = { button, badge, path, favicon, title, url, type };
       rows.set(key, row);
       return row;
+    }
+    function applyBadge(row, badge) {
+      if (row.badge.dataset.badge !== badge.kind) row.badge.dataset.badge = badge.kind;
+      if (row.path.getAttribute('d') !== badge.iconPath) row.path.setAttribute('d', badge.iconPath);
+      if (!badge.favicon) {
+        if (row.favicon.hasAttribute('src')) row.favicon.removeAttribute('src');
+        row.badge.classList.remove('has-favicon');
+      } else if (row.favicon.getAttribute('src') !== badge.favicon) {
+        row.badge.classList.remove('has-favicon');
+        row.favicon.src = badge.favicon;
+      }
     }
     function render(payload) {
       current = payload;
@@ -76,7 +136,7 @@
         row.button.setAttribute('aria-selected', String(selected));
         row.button.dataset.index = String(index);
         row.button.dataset.url = item.url;
-        setText(row.icon, iconFor(item.source));
+        applyBadge(row, badgeFor(item, failedFavicons));
         setText(row.title, item.title || item.url);
         setText(row.url, item.url);
         setText(row.type, typeLabel(item.source, payload.language));
