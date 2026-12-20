@@ -278,7 +278,7 @@ h2 { margin-bottom: 0; font-size: clamp(34px, 4.5vw, 52px); font-weight: 620; li
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  body.blog-page {
     color-scheme: dark;
     --paper: #0f141c;
     --surface: #161d28;
@@ -288,10 +288,11 @@ h2 { margin-bottom: 0; font-size: clamp(34px, 4.5vw, 52px); font-weight: 620; li
     --green: #52a9ff;
     --green-dark: #7ec0ff;
   }
-  .site-header { background: rgb(15 20 28 / 92%); }
-  .desktop-nav { color: #c7d4e6; }
-  .mobile-menu nav a:hover { background: #1d2838; }
-  .site-footer { background: var(--surface); border-top: 1px solid var(--line); }
-  .footer-inner > p, .license-link { color: var(--muted); }
-  .footer-inner nav { color: #c7d4e6; }
+  body.blog-page .site-header { background: rgb(15 20 28 / 92%); }
+  body.blog-page .desktop-nav { color: #c7d4e6; }
+  body.blog-page .mobile-menu nav a:hover { background: #1d2838; }
+  body.blog-page .site-footer { background: var(--surface); border-top: 1px solid var(--line); }
+  body.blog-page .footer-inner > p,
+  body.blog-page .license-link { color: var(--muted); }
+  body.blog-page .footer-inner nav { color: #c7d4e6; }
 }
