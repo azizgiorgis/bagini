@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f3f7fc" />
+    <meta name="description" content="A practical field guide on fixing 'This browser or app may not be secure' during Google sign-in in Electron, from building the Bagin desktop browser." />
+    <link rel="canonical" href="https://azizgiorgis.github.io/bagini/blog/google-sign-in-guide.html" />
+    <link rel="alternate" hreflang="en" href="https://azizgiorgis.github.io/bagini/blog/google-sign-in-guide.html" />
+    <link rel="alternate" hreflang="tr" href="https://azizgiorgis.github.io/bagini/blog/google-giris-rehberi.html" />
+    <title>Fixing "This browser or app may not be secure" in an Electron browser — Bagin</title>
+    <link rel="icon" type="image/x-icon" href="../assets/favicon.ico" />
+    <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png" />
+    <link rel="stylesheet" href="../style.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="wordmark" href="../index.html" aria-label="Bagin home">
+          <img src="../assets/bagin-logo.png" alt="" width="32" height="32" />
+          <span>Bagin</span>
+        </a>
+        <nav class="desktop-nav" aria-label="Main menu">
+          <a href="../index.html#ozellikler">Features</a>
+          <a href="../index.html#gizlilik">Privacy</a>
+          <a href="../index.html#teknoloji">Technology</a>
+          <a href="../index.html#sss">FAQ</a>
+          <a href="google-giris-rehberi.html" hreflang="tr">Türkçe</a>
+          <a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a class="nav-download" href="../index.html#indir">Download <span aria-hidden="true">↗</span></a>
+        </nav>
+        <details class="mobile-menu">
+          <summary aria-label="Open menu">Menu <span aria-hidden="true">＋</span></summary>
+          <nav aria-label="Mobile menu">
+            <a href="../index.html#ozellikler">Features</a>
+            <a href="../index.html#gizlilik">Privacy</a>
+            <a href="../index.html#teknoloji">Technology</a>
+            <a href="../index.html#sss">FAQ</a>
+            <a href="google-giris-rehberi.html" hreflang="tr">Türkçe</a>
+            <a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="../index.html#indir">Download</a>
+          </nav>
+        </details>
+      </div>
+    </header>
+
+    <main id="main" class="wrap blog-main">
+      <article class="blog-article">
+        <h1>Fixing "This browser or app may not be secure" in an Electron browser</h1>
+
+        <p class="blog-lead">A practical guide from building Bagin, a privacy-focused Electron browser. Türkçe sürüm: <a href="google-giris-rehberi.html" hreflang="tr">google-giris-rehberi</a>.</p>
+
+        <p>If you build a browser or a webview-based app on Electron and Google sign-in suddenly shows <strong>"This browser or app may not be secure"</strong>, this guide describes what happened to us, what did not work, and the setup that finally did. It reflects Bagin 0.1.54 (Electron 45, Chromium 156). Google can change its checks at any time, so treat this as a field report, not a guarantee.</p>
+
+        <h2>1. The symptom</h2>
+        <p>Sign-in on <code>accounts.google.com</code> stopped working inside Bagin. Google showed its "unsupported browser" message and refused to continue. Other sites loaded normally.</p>
+
+        <h2>2. What we tried first (and why it was a dead end)</h2>
+        <p>Our first reaction was the common one: make the browser look like Chrome everywhere. We sent a Chrome-style <code>User-Agent</code> for all sites. Sign-in kept failing, and the approach had a second cost: a browser that tells every website it is Chrome is a less honest and harder-to-maintain browser.</p>
+        <p>The lesson we took from this: on Google's sign-in pages, <strong>claiming to be something you are not was the riskier choice</strong>, not the safer one. We cannot see Google's checks, so we do not claim to know exactly which signal triggers the block. We only report what we observed.</p>
+
+        <h2>3. What worked</h2>
+        <p>We inverted the logic:</p>
+        <ul>
+          <li><strong>Default: leave Electron's native identity untouched.</strong> No <code>User-Agent</code> override, no header rewriting, no debugger attached. Pages see what Electron really is.</li>
+          <li><strong>Exception: a very short allowlist that needs a Chrome identity.</strong> Today that is only <code>web.whatsapp.com</code> and its subdomains, because WhatsApp Web refuses non-Chrome user agents.</li>
+        </ul>
+        <p>Google sign-in hosts (<code>accounts.google.com</code>, <code>accounts.youtube.com</code>, <code>consent.google.com</code>, <code>myaccount.google.com</code>, <code>ogs.google.com</code>, plus helper hosts such as <code>fonts.gstatic.com</code> and <code>lh3.googleusercontent.com</code>) stay on the native identity. Sign-in worked again.</p>
+
+        <h2>4. How the Chrome identity is applied for the exception</h2>
+        <p>For the allowlisted hosts only, Bagin sets a consistent identity at every layer, because a half-applied identity is easy to detect:</p>
+        <ul>
+          <li><code>User-Agent</code> on the <code>WebContents</code> (<code>contents.setUserAgent</code>) and on outgoing HTTP requests.</li>
+          <li>Client Hints request headers (<code>Sec-CH-UA</code>, <code>Sec-CH-UA-Mobile</code>, <code>Sec-CH-UA-Platform</code>) on HTTPS requests only.</li>
+          <li><code>Accept-Language</code> derived from the system locale.</li>
+          <li><code>navigator.userAgentData</code> and <code>navigator.platform</code> through the DevTools protocol (<code>Emulation.setUserAgentOverride</code> with <code>userAgentMetadata</code>). The brand list uses the real Chromium version and our own brand name, and deliberately does <strong>not</strong> claim "Google Chrome".</li>
+        </ul>
+        <p>The network-level part is a single <code>webRequest.onBeforeSendHeaders</code> handler that changes headers only when the current identity for that tab is the Chrome one.</p>
+
+        <h2>5. The part that is easy to get wrong: identity must follow navigation</h2>
+        <p>Identity is not a per-app setting, it is per tab and per navigation. We had to switch it back and forth correctly:</p>
+        <ul>
+          <li>WhatsApp → Google sign-in: reset to native, detach the debugger.</li>
+          <li>Google sign-in → WhatsApp: apply the Chrome identity again.</li>
+          <li>Mid-redirect chains: do not install an identity in the middle of a redirect.</li>
+          <li>Popups and auxiliary windows: they open as their own <code>WebContents</code>, so they need the same logic on open, on <code>will-navigate</code>, on <code>did-start-navigation</code> and on <code>will-redirect</code>.</li>
+          <li>When you leave an allowlisted host, always clean up, otherwise the override leaks into the next site.</li>
+        </ul>
+        <p>We covered these transitions with unit tests (<code>apply</code> → <code>reset</code> → <code>apply</code> sequences, non-allowlisted hosts never touched, look-alike domains such as <code>accounts.google.com.evil.example</code> or <code>notweb.whatsapp.com</code> never matched).</p>
+
+        <h2>6. Pitfalls we hit</h2>
+        <ul>
+          <li><strong>Allowlist matching must be exact.</strong> Match the host and its real subdomains, not a substring.</li>
+          <li><strong>Test in a packaged build and with a clean profile.</strong> Behaviour in <code>npm run dev</code> and in an installed app can differ.</li>
+          <li><strong>Use a separate dev profile.</strong> Signing in repeatedly during testing can log you out of your real accounts.</li>
+          <li><strong>Do not add "Google Chrome" to Client Hints</strong> unless you really are Chrome.</li>
+        </ul>
+
+        <h2>7. Checklist</h2>
+        <ol>
+          <li>Reproduce with a clean profile and the packaged build.</li>
+          <li>Remove global <code>User-Agent</code> overrides. Start from the native identity.</li>
+          <li>Add an identity override only for a named host that truly needs it.</li>
+          <li>Apply every layer together (UA, Client Hints, <code>Accept-Language</code>, <code>navigator.userAgentData</code>) or none.</li>
+          <li>Re-evaluate identity on every navigation, popup and redirect.</li>
+          <li>Write tests for transitions and for look-alike hostnames.</li>
+        </ol>
+
+        <h2>8. Limits</h2>
+        <p>This is what worked for us on one version combination. We do not control Google's checks, they may change without notice, and we cannot promise it will keep working. If it breaks again, start from checklist step 1.</p>
+
+        <p><em>Written 2026-12-20 by the Bagin project.</em></p>
+      </article>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <a class="wordmark footer-wordmark" href="../index.html"><img src="../assets/bagin-logo.png" alt="" width="26" height="26" /><span>Bagin</span></a>
+        <p>Open-source desktop browser.</p>
+        <nav aria-label="Footer menu"><a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/azizgiorgis/bagini/releases" target="_blank" rel="noopener noreferrer">Releases</a><a href="google-sign-in-guide.html">Guides</a><a href="https://www.instagram.com/aziz.giorgi/" target="_blank" rel="noopener noreferrer">Instagram</a><a href="../index.html#destek">Support</a></nav>
+        <a class="license-link" href="https://github.com/azizgiorgis/bagini/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT license</a>
+      </div>
+    </footer>
+  </body>
+</html>

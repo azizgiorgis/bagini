@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f3f7fc" />
+    <meta name="description" content="Gizlilik odaklı Electron tarayıcısı Bagin'de Google girişindeki 'Bu tarayıcı veya uygulama güvenli olmayabilir' hatasının nasıl çözüldüğünü anlatan rehber." />
+    <link rel="canonical" href="https://azizgiorgis.github.io/bagini/blog/google-giris-rehberi.html" />
+    <link rel="alternate" hreflang="tr" href="https://azizgiorgis.github.io/bagini/blog/google-giris-rehberi.html" />
+    <link rel="alternate" hreflang="en" href="https://azizgiorgis.github.io/bagini/blog/google-sign-in-guide.html" />
+    <title>Electron tarayıcıda "Bu tarayıcı veya uygulama güvenli olmayabilir" hatası nasıl çözüldü — Bagin</title>
+    <link rel="icon" type="image/x-icon" href="../assets/favicon.ico" />
+    <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png" />
+    <link rel="stylesheet" href="../style.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">İçeriğe geç</a>
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="wordmark" href="../index.html" aria-label="Bagin ana sayfa">
+          <img src="../assets/bagin-logo.png" alt="" width="32" height="32" />
+          <span>Bagin</span>
+        </a>
+        <nav class="desktop-nav" aria-label="Ana menü">
+          <a href="../index.html#ozellikler">Özellikler</a>
+          <a href="../index.html#gizlilik">Gizlilik</a>
+          <a href="../index.html#teknoloji">Teknoloji</a>
+          <a href="../index.html#sss">Sık sorulan sorular</a>
+          <a href="google-sign-in-guide.html" hreflang="en">English</a>
+          <a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a class="nav-download" href="../index.html#indir">İndir <span aria-hidden="true">↗</span></a>
+        </nav>
+        <details class="mobile-menu">
+          <summary aria-label="Menüyü aç">Menü <span aria-hidden="true">＋</span></summary>
+          <nav aria-label="Mobil menü">
+            <a href="../index.html#ozellikler">Özellikler</a>
+            <a href="../index.html#gizlilik">Gizlilik</a>
+            <a href="../index.html#teknoloji">Teknoloji</a>
+            <a href="../index.html#sss">Sık sorulanlar</a>
+            <a href="google-sign-in-guide.html" hreflang="en">English</a>
+            <a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="../index.html#indir">İndir</a>
+          </nav>
+        </details>
+      </div>
+    </header>
+
+    <main id="main" class="wrap blog-main">
+      <article class="blog-article">
+        <h1>Electron tarayıcıda "Bu tarayıcı veya uygulama güvenli olmayabilir" hatası nasıl çözüldü</h1>
+
+        <p class="blog-lead">Gizlilik odaklı bir Electron tarayıcısı olan Bagin'i geliştirirken edindiğimiz deneyimlerden pratik bir rehber. English version: <a href="google-sign-in-guide.html" hreflang="en">google-sign-in-guide</a>.</p>
+
+        <p>Electron üzerinde bir tarayıcı ya da web görünümlü bir uygulama geliştiriyorsan ve Google girişi birden <strong>"Bu tarayıcı veya uygulama güvenli olmayabilir"</strong> demeye başladıysa, bu rehber bizim yaşadıklarımızı, işe yaramayanları ve sonunda çalışan düzeni anlatıyor. Bagin 0.1.54 (Electron 45, Chromium 156) durumunu yansıtır. Google denetimlerini istediği zaman değiştirebilir, bu yüzden bunu garanti değil, saha notu olarak oku.</p>
+
+        <h2>1. Belirti</h2>
+        <p><code>accounts.google.com</code> üzerindeki giriş Bagin içinde çalışmaz oldu. Google "desteklenmeyen tarayıcı" mesajını gösterip devam etmeyi reddetti. Diğer siteler normal açılıyordu.</p>
+
+        <h2>2. İlk denediğimiz (ve çıkmaz sokak olan) yol</h2>
+        <p>İlk tepkimiz yaygın olanıydı: tarayıcıyı her yerde Chrome gibi göstermek. Tüm sitelere Chrome tarzı bir <code>User-Agent</code> gönderdik. Giriş yine başarısız oldu. Üstelik her siteye "Chrome'um" diyen bir tarayıcı hem daha az dürüst hem de bakımı daha zor bir tarayıcı demek.</p>
+        <p>Bundan çıkardığımız ders: Google'ın giriş sayfalarında <strong>olmadığın bir şey gibi görünmek daha güvenli değil, daha riskliydi.</strong> Google'ın denetimlerini göremiyoruz, bu yüzden hangi sinyalin engeli tetiklediğini kesin bildiğimizi iddia etmiyoruz. Yalnızca gözlemlediğimizi aktarıyoruz.</p>
+
+        <h2>3. İşe yarayan çözüm</h2>
+        <p>Mantığı tersine çevirdik:</p>
+        <ul>
+          <li><strong>Varsayılan: Electron'un yerel kimliğine dokunma.</strong> <code>User-Agent</code> değişikliği yok, başlık yeniden yazma yok, debugger bağlama yok. Sayfalar Electron'u olduğu gibi görür.</li>
+          <li><strong>İstisna: gerçekten Chrome kimliği isteyen çok kısa bir liste.</strong> Bugün bu yalnızca <code>web.whatsapp.com</code> ve alt alan adları, çünkü WhatsApp Web Chrome olmayan tarayıcıları reddediyor.</li>
+        </ul>
+        <p>Google giriş adresleri (<code>accounts.google.com</code>, <code>accounts.youtube.com</code>, <code>consent.google.com</code>, <code>myaccount.google.com</code>, <code>ogs.google.com</code>, ayrıca <code>fonts.gstatic.com</code> ve <code>lh3.googleusercontent.com</code> gibi yardımcı adresler) yerel kimlikte kalır. Giriş yeniden çalıştı.</p>
+
+        <h2>4. İstisna için Chrome kimliği nasıl uygulanıyor</h2>
+        <p>Yalnızca listedeki adreslerde Bagin kimliği her katmanda tutarlı olarak ayarlar, çünkü yarım uygulanmış kimlik kolayca fark edilir:</p>
+        <ul>
+          <li><code>WebContents</code> üzerinde (<code>contents.setUserAgent</code>) ve giden HTTP isteklerinde <code>User-Agent</code>.</li>
+          <li>Yalnızca HTTPS isteklerinde Client Hints başlıkları (<code>Sec-CH-UA</code>, <code>Sec-CH-UA-Mobile</code>, <code>Sec-CH-UA-Platform</code>).</li>
+          <li>Sistem diline göre üretilen <code>Accept-Language</code>.</li>
+          <li>DevTools protokolüyle (<code>Emulation.setUserAgentOverride</code> ve <code>userAgentMetadata</code>) <code>navigator.userAgentData</code> ve <code>navigator.platform</code>. Marka listesi gerçek Chromium sürümünü ve kendi marka adımızı kullanır, bilinçli olarak <strong>"Google Chrome" demez.</strong></li>
+        </ul>
+        <p>Ağ katmanı tek bir <code>webRequest.onBeforeSendHeaders</code> işleyicisidir ve başlıkları yalnızca o sekmenin o anki kimliği Chrome kimliğiyse değiştirir.</p>
+
+        <h2>5. Yanlış yapması kolay kısım: kimlik gezintiyi takip etmeli</h2>
+        <p>Kimlik uygulama genelinde bir ayar değil, sekme ve gezinti başınadır. Doğru şekilde ileri geri geçirmek gerekti:</p>
+        <ul>
+          <li>WhatsApp → Google girişi: yerel kimliğe dön, debugger'ı ayır.</li>
+          <li>Google girişi → WhatsApp: Chrome kimliğini yeniden uygula.</li>
+          <li>Yönlendirme zincirinin ortasında kimlik kurma.</li>
+          <li>Açılır pencereler ve yardımcı pencereler kendi <code>WebContents</code>'leridir. Açılışta, <code>will-navigate</code>, <code>did-start-navigation</code> ve <code>will-redirect</code> olaylarında aynı mantık gerekir.</li>
+          <li>Listeden bir siteden çıkarken mutlaka temizle, yoksa geçersiz kılma bir sonraki siteye sızar.</li>
+        </ul>
+        <p>Bu geçişleri birim testleriyle kapattık (<code>uygula</code> → <code>sıfırla</code> → <code>uygula</code> dizileri, listede olmayan adreslere asla dokunulmaması, <code>accounts.google.com.evil.example</code> veya <code>notweb.whatsapp.com</code> gibi benzer alan adlarının asla eşleşmemesi).</p>
+
+        <h2>6. Karşılaştığımız tuzaklar</h2>
+        <ul>
+          <li><strong>Liste eşleştirmesi tam olmalı.</strong> Adresi ve gerçek alt alan adlarını eşleştir, alt dize değil.</li>
+          <li><strong>Paketli sürümde ve temiz profille dene.</strong> <code>npm run dev</code> ile kurulu uygulama farklı davranabilir.</li>
+          <li><strong>Ayrı bir geliştirme profili kullan.</strong> Test sırasında tekrar tekrar giriş yapmak gerçek hesaplarından çıkış yaptırabilir.</li>
+          <li><strong>Gerçekten Chrome değilsen Client Hints'e "Google Chrome" ekleme.</strong></li>
+        </ul>
+
+        <h2>7. Kontrol listesi</h2>
+        <ol>
+          <li>Temiz profil ve paketli sürümle yeniden üret.</li>
+          <li>Genel <code>User-Agent</code> değişikliklerini kaldır. Yerel kimlikle başla.</li>
+          <li>Gerçekten gerektiren adlandırılmış bir adres için kimlik değişikliği ekle.</li>
+          <li>Tüm katmanları birlikte uygula (UA, Client Hints, <code>Accept-Language</code>, <code>navigator.userAgentData</code>) ya da hiçbirini.</li>
+          <li>Her gezintide, açılır pencerede ve yönlendirmede kimliği yeniden değerlendir.</li>
+          <li>Geçişler ve benzer alan adları için test yaz.</li>
+        </ol>
+
+        <h2>8. Sınırlar</h2>
+        <p>Bu, tek bir sürüm kombinasyonunda bizim için işe yarayan şey. Google'ın denetimlerini biz kontrol etmiyoruz, haber vermeden değişebilirler ve çalışmaya devam edeceğinin sözünü veremeyiz. Yine bozulursa kontrol listesinin 1. adımından başla.</p>
+
+        <p><em>Bagin projesi tarafından 2026-12-20'de yazıldı.</em></p>
+      </article>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <a class="wordmark footer-wordmark" href="../index.html"><img src="../assets/bagin-logo.png" alt="" width="26" height="26" /><span>Bagin</span></a>
+        <p>Açık kaynaklı masaüstü tarayıcısı.</p>
+        <nav aria-label="Alt menü"><a href="https://github.com/azizgiorgis/bagini" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/azizgiorgis/bagini/releases" target="_blank" rel="noopener noreferrer">Sürümler</a><a href="google-giris-rehberi.html">Rehberler</a><a href="https://www.instagram.com/aziz.giorgi/" target="_blank" rel="noopener noreferrer">Instagram</a><a href="../index.html#destek">Destek ol</a></nav>
+        <a class="license-link" href="https://github.com/azizgiorgis/bagini/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT lisansı</a>
+      </div>
+    </footer>
+  </body>
+</html>
