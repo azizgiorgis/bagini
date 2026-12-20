@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bagin Update</title>
+  <link rel="stylesheet" href="update-window.css">
+</head>
+<body>
+  <button id="close-btn" class="close-btn" type="button" aria-label="Kapat" title="Kapat">×</button>
+  <div id="logo">
+    <svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="64" height="64" rx="16" fill="#E06C75"/>
+      <path d="M16 20 L48 20 L48 44 L16 44 Z" fill="#282C34"/>
+      <circle cx="32" cy="32" r="8" fill="#98C379"/>
+      <path d="M24 48 L40 48" stroke="#282C34" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <h1 id="title">Bagin <span id="new-version"></span></h1>
+  <p id="description"></p>
+  <div id="progress-section" hidden>
+    <div class="progress-bar">
+      <div id="progress-fill"></div>
+    </div>
+    <div class="progress-info">
+      <span id="progress-percent">0%</span>
+      <span id="progress-size"></span>
+      <span id="progress-speed"></span>
+    </div>
+  </div>
+  <div id="version-info">
+    <span id="current-version"></span>
+    <span id="arrow">→</span>
+    <span id="target-version"></span>
+  </div>
+  <div id="changelog" hidden>
+    <h2 id="changelog-title">Yenilikler</h2>
+    <ul id="changelog-list"></ul>
+  </div>
+  <div id="actions">
+    <button id="action-primary" class="btn primary" hidden></button>
+    <button id="action-secondary" class="btn secondary" hidden></button>
+  </div>
+  <div id="error" hidden>
+    <p id="error-message"></p>
+    <button id="retry" class="btn primary">Yeniden dene</button>
+  </div>
+  <script type="module" src="update-window.js"></script>
+</body>
+</html>

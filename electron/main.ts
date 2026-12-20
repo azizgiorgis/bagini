@@ -27,6 +27,7 @@ import { navigationAvailability } from './navigation-state.js';
 import { parseSettingsPageUrl, safeSettingsCategory } from './settings-menu.js';
 import { internalPageAction } from './internal-page-action.js';
 import { SETTINGS_PAGE_COMMANDS } from './settings-capabilities.js';
+import { MANUAL_RELEASES_URL, UPDATE_WINDOW_COMMANDS, canSenderInvokeCommand, resolveDevUpdateFeedUrl, resolveLinuxInstallMode } from './updater-helpers.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -40,7 +41,7 @@ const electronDefaultUserAgent = app.userAgentFallback;
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
-  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html', 'network-error.html', 'network-error.js', 'network-error.css', 'network-error-theme.js']
+  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html', 'update-window.html', 'network-error.html', 'network-error.js', 'network-error.css', 'network-error-theme.js']
     .map((file) => path.resolve(here, `../electron/${file}`)),
 ]);
 const networkErrorPagePath = path.resolve(here, '../electron/network-error.html');
@@ -97,6 +98,8 @@ let findBarWindow: BrowserWindow | null = null;
 let findBarTabId: string | null = null;
 let addressSuggestionsWindow: BrowserWindow | null = null;
 let certificateWindow: BrowserWindow | null = null;
+const devUpdateFeedUrl = resolveDevUpdateFeedUrl(app.isPackaged, process.env.BAGIN_UPDATE_FEED_URL);
+let updateWindow: BrowserWindow | null = null;
 type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion'; visitCount?: number; lastVisitAt?: number };
 const MAX_ADDRESS_SUGGESTION_ROWS = 8;
 let activeSearchSuggestionRequest: { id: number; controller: AbortController } | null = null;
@@ -133,6 +136,67 @@ function closeSelectedTranslation(tabId: string) {
   selectedTranslationWindows.delete(tabId);
   active.abort.abort();
   if (!active.window.isDestroyed()) active.window.close();
+}
+
+function closeUpdateWindow() {
+  if (updateWindow && !updateWindow.isDestroyed()) {
+    updateWindow.close();
+    updateWindow = null;
+  }
+}
+
+let lastUpdateWindowState: { state: string; data: Record<string, unknown> } | null = null;
+
+function sendUpdateWindowState(state: string, data: Record<string, unknown> = {}) {
+  lastUpdateWindowState = { state, data };
+  emit('update-status', { state, ...data });
+  if (updateWindow && !updateWindow.isDestroyed()) {
+    updateWindow.webContents.send('bagini:update-state', state, data);
+  }
+}
+
+function openUpdateWindow() {
+  if (updateWindow && !updateWindow.isDestroyed()) {
+    updateWindow.show();
+    updateWindow.focus();
+    return;
+  }
+  const windowWidth = 440;
+  const windowHeight = 480;
+  const { x, y, width, height } = screen.getPrimaryDisplay().workArea;
+  updateWindow = new BrowserWindow({
+    width: windowWidth,
+    height: windowHeight,
+    x: Math.round(x + (width - windowWidth) / 2),
+    y: Math.round(y + (height - windowHeight) / 2),
+    resizable: false,
+    show: false,
+    frame: false,
+    backgroundColor: '#191b20',
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      preload: path.join(here, 'update-window-preload.cjs'),
+    },
+  });
+  updateWindow.on('closed', () => { updateWindow = null; });
+  updateWindow.webContents.once('did-finish-load', () => {
+    if (lastUpdateWindowState && updateWindow && !updateWindow.isDestroyed()) {
+      updateWindow.webContents.send('bagini:update-state', lastUpdateWindowState.state, lastUpdateWindowState.data);
+    }
+  });
+  try {
+    updateWindow.loadFile(path.join(here, '../electron/update-window.html'));
+  } catch (error) {
+    const errorCode = (error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.name : 'Error');
+    writeCrashDiagnostic('Update', 'update-window-load-failed', errorCode);
+    closeUpdateWindow();
+    return;
+  }
+  updateWindow.show();
+  updateWindow.focus();
 }
 
 function clearPageTranslation(tabId: string, sendRestore = false) {
@@ -2996,7 +3060,8 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     : windowHasSender(historyWindow) ? 'history'
       : windowHasSender(selectionWindow) ? 'selection'
         : windowHasSender(panelWindow) ? 'panel'
-        : auxiliary ? 'auxiliary'
+          : windowHasSender(updateWindow) ? 'updateWindow'
+            : auxiliary ? 'auxiliary'
           : settingsTab ? 'settings'
             : downloadsTab ? 'panel'
             : suggestions ? 'suggestions'
@@ -3063,8 +3128,9 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     suggestions: new Set(['choose_address_suggestion', 'dismiss_address_suggestions', 'address_suggestions_measured']),
     launcher: new Set(['get_settings', 'list_launcher_shortcuts', 'add_launcher_shortcut', 'remove_launcher_shortcut']),
     networkErrorPage: new Set(['dismiss_security_warning', 'retry_failed_navigation', 'continue_insecure_http']),
+    updateWindow: new Set(UPDATE_WINDOW_COMMANDS),
   };
-  if (!capabilities[senderKind].has(command)) return reject('command-not-allowed', 'Bu pencere bu uygulama komutuna yetkili değil.');
+  if (!canSenderInvokeCommand(senderKind, command, capabilities)) return reject('command-not-allowed', 'Bu pencere bu uygulama komutuna yetkili değil.');
 }
 
 async function isDefaultBrowser(): Promise<boolean> {
@@ -3896,23 +3962,59 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (loginPromptWindow && !loginPromptWindow.isDestroyed()) loginPromptWindow.close();
       return true;
     case 'check_updates': {
-      if (!app.isPackaged) { emit('update-status', { state: 'error', message: 'Geliştirme sürümünde güncelleme denetlenemez.' }); return; }
-      try { await autoUpdater.checkForUpdates(); } catch (error) { emit('update-status', { state: 'error', message: String(error) }); }
+      if (!app.isPackaged && !devUpdateFeedUrl) { sendUpdateWindowState('error', { message: 'Geliştirme sürümünde güncelleme denetlenemez.' }); return; }
+      openUpdateWindow();
+      sendUpdateWindowState('checking', { currentVersion: app.getVersion() });
+      try { await autoUpdater.checkForUpdates(); } catch (error) { sendUpdateWindowState('error', { message: String(error) }); }
+      return;
+    }
+    case 'set_auto_install_on_quit': {
+      if (args.enable) autoUpdater.autoInstallOnAppQuit = true;
+      return;
+    }
+    case 'open_manual_download': {
+      void shell.openExternal(MANUAL_RELEASES_URL);
       return;
     }
     case 'download_update': {
       if (process.platform === 'darwin') {
-        emit('update-status', { state: 'error', message: `macOS otomatik kurulum için Apple Developer imzalı sürüm gerekir. Güncellemeyi indirme sayfasından alın: ${PAGES_URL}#indir` });
+        sendUpdateWindowState('error', { message: `macOS otomatik kurulum için Apple Developer imzalı sürüm gerekir. Güncellemeyi indirme sayfasından alın: ${PAGES_URL}#indir` });
         return;
       }
-      try { await autoUpdater.downloadUpdate(); } catch (error) { emit('update-status', { state: 'error', message: String(error) }); }
+      try { await autoUpdater.downloadUpdate(); } catch (error) { sendUpdateWindowState('error', { message: String(error) }); }
       return;
     }
     case 'install_update': {
-      if (process.platform !== 'linux') { autoUpdater.quitAndInstall(); return; }
-      const helper = (autoUpdater as unknown as { downloadedUpdateHelper?: { file?: string; downloadedFileInfo?: { sha512?: string }; fileInfo?: { info?: { size?: number } } } }).downloadedUpdateHelper;
+      const helper = (autoUpdater as unknown as { downloadedUpdateHelper?: { file?: string; downloadedFileInfo?: { sha512?: string }; fileInfo?: { info?: { size?: number; version?: string } } } }).downloadedUpdateHelper;
       const file = helper?.file;
+      const installMode = resolveLinuxInstallMode({
+        platform: process.platform,
+        appImageEnv: process.env.APPIMAGE,
+        downloadedFile: file,
+      });
+      if (installMode === 'native') {
+        autoUpdater.quitAndInstall(true, true);
+        return;
+      }
+      if (installMode === 'appimage') {
+        if (!process.env.APPIMAGE || !file) {
+          sendUpdateWindowState('error', { message: 'AppImage güncellemesi otomatik uygulanamadı. Yeni sürümü elle indirebilirsiniz.' });
+          return;
+        }
+        closeUpdateWindow();
+        try {
+          autoUpdater.quitAndInstall(true, true);
+        } catch (error) {
+          openUpdateWindow();
+          sendUpdateWindowState('error', { message: String(error) });
+        }
+        return;
+      }
       const failInstall = async (message: string) => {
+        if (updateWindow && !updateWindow.isDestroyed()) {
+          sendUpdateWindowState('error', { message });
+          return 0;
+        }
         const options: Electron.MessageBoxOptions = { type: 'error', title: 'Güncelleme kurulamadı', message, buttons: ['Tamam'] };
         const result = mainWindow && !mainWindow.isDestroyed()
           ? await dialog.showMessageBox(mainWindow, options)
@@ -3955,6 +4057,12 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const aptGet = await findExecutable('apt-get');
       if (!pkexec) { await failInstall(`Kurulum için yetki aracı bulunamadı; şu komutla elle kurabilirsiniz: ${manualInstallCommand}`); return; }
       if (!dpkg && !apt) { await failInstall(`Paket yöneticisi bulunamadı; şu komutla elle kurabilirsiniz: ${manualInstallCommand}`); return; }
+      if (args.confirmed !== true) {
+        openUpdateWindow();
+        sendUpdateWindowState('confirm_install', { version: helper?.fileInfo?.info?.version ?? '', currentVersion: app.getVersion() });
+        return;
+      }
+      sendUpdateWindowState('installing', { version: helper?.fileInfo?.info?.version ?? '', currentVersion: app.getVersion() });
       try {
         if (dpkg) {
           try { await execFileAsync(pkexec, ['--disable-internal-agent', dpkg, '-i', file], { timeout: 120_000, maxBuffer: 1024 * 1024 }); }
@@ -3970,6 +4078,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         await failInstall(`Linux paket kurulumu başarısız oldu (${code}). Bagin kapatılmadı. Elle kurmak için: ${manualInstallCommand}`);
         return;
       }
+      closeUpdateWindow();
       autoUpdater.autoInstallOnAppQuit = false;
       app.relaunch();
       electronAutoUpdater.emit('before-quit-for-update');
@@ -4467,12 +4576,19 @@ app.whenReady().then(async () => {
   });
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
-  autoUpdater.on('checking-for-update', () => emit('update-status', { state: 'checking' }));
-  autoUpdater.on('update-available', (info) => emit('update-status', { state: 'available', version: info.version }));
-  autoUpdater.on('update-not-available', () => emit('update-status', { state: 'current' }));
-  autoUpdater.on('download-progress', (progress) => emit('update-status', { state: 'downloading', percent: Math.round(progress.percent) }));
-  autoUpdater.on('update-downloaded', (info) => emit('update-status', { state: 'downloaded', version: info.version }));
-  autoUpdater.on('error', (error) => emit('update-status', { state: 'error', message: error.message }));
+  if (devUpdateFeedUrl) {
+    const devUpdateConfigPath = path.join(appDataPath, 'dev-app-update.yml');
+    writeFileSync(devUpdateConfigPath, `provider: generic\nurl: ${devUpdateFeedUrl}\nupdaterCacheDirName: bagin-updater-dev\n`, 'utf8');
+    autoUpdater.forceDevUpdateConfig = true;
+    autoUpdater.updateConfigPath = devUpdateConfigPath;
+    autoUpdater.setFeedURL({ provider: 'generic', url: devUpdateFeedUrl });
+  }
+  autoUpdater.on('checking-for-update', () => sendUpdateWindowState('checking'));
+  autoUpdater.on('update-available', (info) => sendUpdateWindowState('available', { version: info.version, releaseNotes: info.releaseNotes }));
+  autoUpdater.on('update-not-available', () => sendUpdateWindowState('current', { currentVersion: app.getVersion() }));
+  autoUpdater.on('download-progress', (progress) => sendUpdateWindowState('downloading', { percent: Math.round(progress.percent), transferred: progress.transferred, total: progress.total, bytesPerSecond: progress.bytesPerSecond }));
+  autoUpdater.on('update-downloaded', (info) => sendUpdateWindowState('downloaded', { version: info.version, currentVersion: app.getVersion() }));
+  autoUpdater.on('error', (error) => sendUpdateWindowState('error', { message: error.message }));
   installAdBlocker();
   browserSession.on('will-download', (_event, item, contents) => {
     const fileName = safeDownloadFileName(item.getFilename());

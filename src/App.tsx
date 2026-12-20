@@ -455,13 +455,15 @@ function App() {
         const u = event.payload;
         if (u.state === 'available') {
           setNotice(`${settings.language === 'tr' ? 'Yeni sürüm bulundu' : 'Update available'} ${u.version}`);
-          if (window.confirm(`${settings.language === 'tr' ? `Bagin ${u.version} sürümü bulundu. Şimdi indirilsin mi?` : `Bagin ${u.version} is available. Download now?`}`)) void invoke('download_update');
         } else if (u.state === 'downloaded') {
-          if (window.confirm(settings.language === 'tr' ? `Bagin ${u.version} güncellemesi hazır. Yeniden başlatıp kurulsun mu?` : `Bagin ${u.version} is ready. Restart and install?`)) void invoke('install_update');
-          else setNotice(settings.language === 'tr' ? 'Güncelleme uygulamayı kapatınca kurulacak.' : 'The update will install when you restart Bagin.');
-        } else if (u.state === 'downloading') setNotice(`${settings.language === 'tr' ? 'Güncelleme indiriliyor' : 'Downloading update'} ${u.percent}%`);
-        else if (u.state === 'current') setNotice(settings.language === 'tr' ? 'Bagin güncel.' : 'Bagin is up to date.');
-        else if (u.state === 'error') setNotice(`${settings.language === 'tr' ? 'Güncelleme denetlenemedi' : 'Update check failed'}: ${u.message}`);
+          setNotice(`${settings.language === 'tr' ? 'Güncelleme hazır' : 'Update ready'} ${u.version}`);
+        } else if (u.state === 'downloading') {
+          setNotice(`${settings.language === 'tr' ? 'Güncelleme indiriliyor' : 'Downloading update'} ${u.percent}%`);
+        } else if (u.state === 'current') {
+          setNotice(settings.language === 'tr' ? 'Bagin güncel.' : 'Bagin is up to date.');
+        } else if (u.state === 'error') {
+          setNotice(`${settings.language === 'tr' ? 'Güncelleme denetlenemedi' : 'Update check failed'}: ${u.message}`);
+        }
       }),
     ]).then((items) => { stops = items; });
     return () => stops.forEach((stop) => stop());

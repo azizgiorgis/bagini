@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.69",
+  "version": "0.1.70",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -14,7 +14,7 @@
     "dev": "concurrently -k \"npm:dev:web\" \"npm:dev:electron\"",
     "dev:web": "vite --host 127.0.0.1",
     "dev:electron": "npm run compile:electron && wait-on http://127.0.0.1:1420 && electron .",
-    "compile:electron": "node -e \"require('node:fs').rmSync('dist-electron',{recursive:true,force:true})\" && esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload.cjs && esbuild electron/preload-login.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload-login.cjs && esbuild electron/translation-worker.ts --bundle --platform=node --format=esm --external:node:* --outfile=dist-electron/translation-worker.mjs && node scripts/build-translation-worker.cjs && node scripts/build-wallpaper-data.js",
+    "compile:electron": "node -e \"require('node:fs').rmSync('dist-electron',{recursive:true,force:true})\" && esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload.cjs && esbuild electron/preload-login.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/preload-login.cjs && esbuild electron/update-window-preload.ts --bundle --platform=node --format=cjs --external:electron --external:node:* --outfile=dist-electron/update-window-preload.cjs && esbuild electron/translation-worker.ts --bundle --platform=node --format=esm --external:node:* --outfile=dist-electron/translation-worker.mjs && node scripts/build-translation-worker.cjs && node scripts/build-wallpaper-data.js",
     "test:page-translation": "node --experimental-strip-types --test tests/page-translation.test.ts",
     "test:page-translation-performance": "npm run build && node electron/run-page-translation-benchmark.mjs",
     "build:web": "vite build --target chrome156",
@@ -38,7 +38,8 @@
     "preview": "vite preview",
     "test:login:packaged": "npm run build && electron-builder --linux dir --config.npmRebuild=false && BAGIN_LOGIN_PACKAGED=1 BAGIN_LOGIN_E2E_SKIP_ZOOM=1 node electron/run-login-test.mjs",
     "test:security": "npm run build && node electron/run-security-test.mjs",
-    "test:user-agent-metadata": "node --experimental-strip-types --test tests/user-agent-metadata.test.ts"
+    "test:user-agent-metadata": "node --experimental-strip-types --test tests/user-agent-metadata.test.ts",
+    "test:updater": "node --experimental-strip-types --test tests/updater.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
@@ -132,6 +133,10 @@
       "electron/translation-popover.html",
       "electron/translation-popover.css",
       "electron/translation-popover.js",
+      "electron/update-window.html",
+      "electron/update-window.css",
+      "electron/update-window.js",
+      "electron/updater-helpers.js",
       "src/assets/wallpapers/**",
       "electron/support.html",
       "electron/suggestions.html",
