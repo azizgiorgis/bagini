@@ -5,8 +5,8 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import test from 'node:test';
 import {
-  EMBEDDED_MODEL_TOTAL_BYTES, TRANSLATION_MODELS, canOfferSelectedTextTranslation,
-  detectPageLanguage, detectSelectedTextLanguage, isEnglishPage, prepareSelectedText,
+  EMBEDDED_MODEL_TOTAL_BYTES, TRANSLATION_MODELS, TRANSLATION_STALL_TIMEOUT_MS, canOfferSelectedTextTranslation,
+  debugTranslationLog, detectPageLanguage, detectSelectedTextLanguage, isEnglishPage, prepareSelectedText,
   resolveTranslationModelsRoot, shouldTranslateTextNode, translationModelDirectory,
   translationPairForLanguages,
 } from '../electron/page-translation-shared.ts';
@@ -66,4 +66,29 @@ test('text-node filter skips code, scripts, forms, buttons, and keyboard markup'
   assert.equal(candidate(true), false);
   assert.equal(candidate(false, '  '), false);
   assert.equal(shouldTranslateTextNode({ parentElement: null, textContent: 'orphan' }), false);
+});
+
+test('stall timeout is 20 seconds and debugTranslationLog writes only when BAGIN_DEBUG_TRANSLATION=1', () => {
+  assert.equal(TRANSLATION_STALL_TIMEOUT_MS, 20_000);
+  const originalEnv = process.env.BAGIN_DEBUG_TRANSLATION;
+  const originalWrite = process.stderr.write.bind(process.stderr);
+  const lines: string[] = [];
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    lines.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    delete process.env.BAGIN_DEBUG_TRANSLATION;
+    debugTranslationLog('worker-spawn', 'exists=true');
+    assert.equal(lines.length, 0);
+
+    process.env.BAGIN_DEBUG_TRANSLATION = '1';
+    debugTranslationLog('worker-spawn', 'exists=true');
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^\[TRANSLATION_DEBUG\] worker-spawn exists=true\n$/);
+  } finally {
+    process.stderr.write = originalWrite;
+    if (originalEnv === undefined) delete process.env.BAGIN_DEBUG_TRANSLATION;
+    else process.env.BAGIN_DEBUG_TRANSLATION = originalEnv;
+  }
 });

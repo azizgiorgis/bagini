@@ -18,6 +18,13 @@ export const EN_TR_MODEL_FILES = TRANSLATION_MODELS['en-tr'].files;
 export const EN_TR_MODEL_TOTAL_BYTES = EN_TR_MODEL_FILES.reduce((sum, file) => sum + file.bytes, 0);
 export const EMBEDDED_MODEL_TOTAL_BYTES = Object.values(TRANSLATION_MODELS).flatMap((model) => model.files).reduce((sum, file) => sum + file.bytes, 0);
 
+export const TRANSLATION_STALL_TIMEOUT_MS = 20_000;
+
+export function debugTranslationLog(stage: string, detail?: string): void {
+  if (typeof process === 'undefined' || process.env?.BAGIN_DEBUG_TRANSLATION !== '1') return;
+  process.stderr.write(`[TRANSLATION_DEBUG] ${stage}${detail ? ` ${detail}` : ''}\n`);
+}
+
 export function resolveTranslationModelsRoot(appPath: string, resourcesPath: string, isPackaged: boolean, pathApi: typeof path = path): string {
   return isPackaged ? pathApi.join(resourcesPath, 'translation-models') : pathApi.join(appPath, 'resources', 'translation-models');
 }

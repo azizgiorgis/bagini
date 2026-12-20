@@ -1350,7 +1350,7 @@ function App() {
                   : activeTab.translationStatus === 'downloading' ? `${settings.language === 'tr' ? 'Model' : 'Model'} ${activeTab.translationProgress ?? 0}%`
                     : activeTab.translationStatus === 'translating' ? `${settings.language === 'tr' ? 'Çevriliyor' : 'Translating'} ${activeTab.translationProgress ?? 0}%`
                       : activeTab.translationStatus === 'translated' ? (settings.language === 'tr' ? 'Orijinale dön' : 'Show original')
-                        : (settings.language === 'tr' ? 'Tekrar dene' : 'Retry')}</span>
+                        : (settings.language === 'tr' ? 'Yeniden dene' : 'Retry')}</span>
                 {(activeTab.translationStatus === 'downloading' || activeTab.translationStatus === 'translating') && <progress className="translation-progress-bar" max={100} value={activeTab.translationProgress ?? 0} aria-label={settings.language === 'tr' ? 'Çeviri ilerlemesi' : 'Translation progress'} />}
               </button>
               {(activeTab.translationStatus === 'downloading' || activeTab.translationStatus === 'translating') && <button className="translation-stop" type="button" title={settings.language === 'tr' ? 'Çeviriyi iptal et' : 'Cancel translation'} aria-label={settings.language === 'tr' ? 'Çeviriyi iptal et' : 'Cancel translation'} onClick={() => void run(() => invoke('cancel_page_translation').then(() => undefined))}>×</button>}

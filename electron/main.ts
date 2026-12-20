@@ -19,7 +19,7 @@ import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOri
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { contentTopOffset, tabViewBounds } from './tab-bounds.js';
 import { barMenuSize, panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
-import { canOfferSelectedTextTranslation, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, translateText, translationPairForLanguages, unloadTranslationModel, type TranslationPair } from './page-translation.js';
+import { canOfferSelectedTextTranslation, debugTranslationLog, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, translateText, translationPairForLanguages, TRANSLATION_STALL_TIMEOUT_MS, unloadTranslationModel, type TranslationPair } from './page-translation.js';
 import { classifyNavigationError } from './navigation-error.js';
 import { localFileUrlsFromArgs } from './open-file-args.js';
 import { externalSchemeFromUrl, webUrlsFromArgs } from './external-url-args.js';
@@ -125,7 +125,7 @@ let htmlFullscreenTabId: string | null = null;
 let panelHeight = TOOLBAR_HEIGHT;
 let nextTabId = 0;
 let quitting = false;
-type PageTranslationJob = { requestId: string; tabId: string; tab: BrowserTab; contents: Electron.WebContents; modelDir: string | null; pair: TranslationPair; cancelled: boolean; modelAbort: AbortController; chain: Promise<void>; done: number; total: number; initialComplete: boolean };
+type PageTranslationJob = { requestId: string; tabId: string; tab: BrowserTab; contents: Electron.WebContents; modelDir: string | null; pair: TranslationPair; cancelled: boolean; modelAbort: AbortController; chain: Promise<void>; done: number; total: number; initialComplete: boolean; stallTimer?: ReturnType<typeof setTimeout> };
 const pageTranslationJobs = new Map<string, PageTranslationJob>();
 const translationPairsByTab = new Map<string, TranslationPair>();
 const selectedTranslationWindows = new Map<string, { window: BrowserWindow; abort: AbortController }>();
@@ -201,11 +201,33 @@ function openUpdateWindow() {
 
 function clearPageTranslation(tabId: string, sendRestore = false) {
   const job = pageTranslationJobs.get(tabId);
-  if (job) { job.cancelled = true; job.modelAbort.abort(); }
+  if (job) {
+    if (job.stallTimer) clearTimeout(job.stallTimer);
+    job.cancelled = true;
+    job.modelAbort.abort();
+  }
   pageTranslationJobs.delete(tabId);
   const tab = job?.tab ?? tabs.get(tabId);
   if (sendRestore && tab && !tab.view.webContents.isDestroyed()) tab.view.webContents.send('bagini:translation:restore');
   if (tab) { delete tab.info.translationStatus; delete tab.info.translationProgress; }
+}
+
+function resetTranslationStallTimer(job: PageTranslationJob) {
+  if (job.stallTimer) clearTimeout(job.stallTimer);
+  const envMs = Number(process.env.BAGIN_TRANSLATION_STALL_MS);
+  const timeoutMs = Number.isFinite(envMs) && envMs > 0 ? envMs : TRANSLATION_STALL_TIMEOUT_MS;
+  job.stallTimer = setTimeout(() => {
+    if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job) return;
+    debugTranslationLog('stall-timeout', `tabId=${job.tabId} done=${job.done} total=${job.total} timeoutMs=${timeoutMs}`);
+    job.cancelled = true;
+    job.modelAbort.abort();
+    pageTranslationJobs.delete(job.tabId);
+    if (!job.contents.isDestroyed()) job.contents.send('bagini:translation:cancel');
+    job.tab.info.translationStatus = 'failed';
+    job.tab.info.translationProgress = undefined;
+    emitTabs();
+    emit('browser-error', { tabId: job.tabId, message: 'Çeviri başlatılamadı' });
+  }, timeoutMs);
 }
 
 function canOfferTranslation(tab: BrowserTab) {
@@ -3649,6 +3671,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return settings;
     }
     case 'start_page_translation': {
+      debugTranslationLog('ipc-start_page_translation', `activeTabId=${activeTabId}`);
       if (!database.settings().pageTranslationEnabled) throw new Error('Sayfa çevirisi ayarlarda kapalı.');
       const tab = activeTabId ? tabs.get(activeTabId) : undefined;
       const pageUrl = tab ? isWebUrl(tab.info.url) : null;
@@ -3667,8 +3690,12 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         }, job.modelAbort.signal);
         if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job) return;
         job.modelDir = dir; tab.info.translationStatus = 'translating'; tab.info.translationProgress = 0;
-        tab.view.webContents.send('bagini:translation:start', { requestId: job.requestId }); emitTabsForTab(tab);
+        resetTranslationStallTimer(job);
+        debugTranslationLog('main-send-start', `pair=${job.pair} dir=${dir}`);
+        tab.view.webContents.send('bagini:translation:start', { requestId: job.requestId, debug: process.env.BAGIN_DEBUG_TRANSLATION === '1' }); emitTabsForTab(tab);
       } catch (error) {
+        if (job.stallTimer) clearTimeout(job.stallTimer);
+        debugTranslationLog('start-error', error instanceof Error ? `${error.name}:${error.message}` : String(error));
         if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job) return;
         if (pageTranslationJobs.get(job.tabId) === job) { tab.info.translationStatus = 'failed'; tab.info.translationProgress = undefined; pageTranslationJobs.delete(job.tabId); emitTabs(); }
         throw error;
@@ -4474,36 +4501,51 @@ app.whenReady().then(async () => {
     const job = [...pageTranslationJobs.values()].find((candidate) => candidate.requestId === requestId && candidate.contents === event.sender);
     return job && !job.cancelled ? job : null;
   };
+  ipcMain.on('bagini:translation:debug', (_event, message: { stage?: unknown; detail?: unknown }) => {
+    if (typeof message?.stage === 'string') {
+      debugTranslationLog(message.stage, typeof message.detail === 'string' ? message.detail : undefined);
+    }
+  });
   ipcMain.on('bagini:translation:count', (event, message: { requestId?: unknown; total?: unknown }) => {
     const job = translationJobForEvent(event, message?.requestId);
     if (!job || !Number.isSafeInteger(message.total) || Number(message.total) < 0 || Number(message.total) > 200_000) return;
     job.total = Number(message.total);
+    debugTranslationLog('main-recv-count', `total=${job.total}`);
   });
   ipcMain.on('bagini:translation:nodes', (event, message: { requestId?: unknown; nodes?: unknown }) => {
     const job = translationJobForEvent(event, message?.requestId);
     if (!job || !job.modelDir || !Array.isArray(message.nodes) || message.nodes.length > 80) return;
     const nodes = message.nodes.filter((node): node is { id: string; text: string } => Boolean(node && typeof node === 'object' && typeof node.id === 'string' && node.id.length < 80 && typeof node.text === 'string' && node.text.length > 0 && node.text.length <= 20_000));
     if (!nodes.length) return;
+    debugTranslationLog('main-recv-nodes', `batch=${nodes.length}`);
     job.chain = job.chain.then(async () => {
       if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job || !job.modelDir || job.contents.isDestroyed()) return;
       const translated = await Promise.all(nodes.map(async (node) => ({ id: node.id, text: await translateText(node.text, job.modelDir!, job.pair, job.modelAbort.signal) })));
       if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job || job.contents.isDestroyed()) return;
       job.done += translated.length;
+      resetTranslationStallTimer(job);
       job.contents.send('bagini:translation:apply', { requestId: job.requestId, nodes: translated });
       if (job.tab.info.translationStatus === 'translating') job.tab.info.translationProgress = job.total ? Math.min(99, Math.floor(job.done / job.total * 100)) : 0;
+      debugTranslationLog('main-progress', `done=${job.done} total=${job.total} progress=${job.tab.info.translationProgress ?? 0}%`);
       if ([...tabs.values()].includes(job.tab)) emitTabs();
     }).catch((error) => {
+      if (job.stallTimer) clearTimeout(job.stallTimer);
+      debugTranslationLog('main-chain-error', error instanceof Error ? `${error.name}:${error.message}` : String(error));
       if (pageTranslationJobs.get(job.tabId) !== job) return;
       job.tab.info.translationStatus = 'failed'; job.tab.info.translationProgress = undefined;
       job.contents.send('bagini:translation:cancel'); pageTranslationJobs.delete(job.tabId); emitTabs();
+      emit('browser-error', { tabId: job.tabId, message: 'Çeviri başlatılamadı' });
       writeCrashDiagnostic('Translation', 'worker-error', error instanceof Error ? error.name : 'Error');
     });
   });
   ipcMain.on('bagini:translation:complete', (event, requestId: unknown) => {
     const job = translationJobForEvent(event, requestId); if (!job) return;
     job.chain = job.chain.then(() => {
+      if (job.stallTimer) clearTimeout(job.stallTimer);
       if (job.cancelled || pageTranslationJobs.get(job.tabId) !== job) return;
-      job.initialComplete = true; job.tab.info.translationStatus = 'translated'; job.tab.info.translationProgress = 100; emitTabs();
+      job.initialComplete = true; job.tab.info.translationStatus = 'translated'; job.tab.info.translationProgress = 100;
+      debugTranslationLog('main-complete', `done=${job.done} total=${job.total}`);
+      emitTabs();
     });
   });
   ipcMain.on('bagini:zoom-wheel', (event, direction: unknown) => {

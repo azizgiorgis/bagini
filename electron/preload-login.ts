@@ -57,15 +57,26 @@ function installPageTranslationHooks() {
   let records = new Map<string, TextRecord>();
   const originals = new Map<string, Original>();
   let observer: MutationObserver | null = null;
+  let debugEnabled = false;
+  const dbg = (stage: string, detail?: string) => {
+    if (!debugEnabled) return;
+    try { ipcRenderer.send('bagini:translation:debug', { stage, detail }); } catch { /* ignore */ }
+  };
   const exclusions = 'code,pre,script,style,form,textarea,input,select,option,button,kbd,[contenteditable="true"]';
   const sendNodes = (nodes: Text[], id: string, countAll = false) => {
     const eligible = nodes.filter((node) => node.data.trim() && node.data.length <= 20_000 && node.parentElement && !node.parentElement.closest(exclusions) && !seen.has(node));
     const entries = eligible.map((node) => {
       seen.add(node); const key = String(++sequence); records.set(key, { node, source: node.data }); return { id: key, text: node.data };
     });
-    if (countAll) ipcRenderer.send('bagini:translation:count', { requestId: id, total: entries.length });
+    if (countAll) {
+      dbg('preload-send-count', `total=${entries.length}`);
+      ipcRenderer.send('bagini:translation:count', { requestId: id, total: entries.length });
+    }
     for (let i = 0; i < entries.length; i += 80) ipcRenderer.send('bagini:translation:nodes', { requestId: id, nodes: entries.slice(i, i + 80) });
-    if (countAll) ipcRenderer.send('bagini:translation:complete', id);
+    if (countAll) {
+      dbg('preload-send-complete', `batches=${Math.ceil(entries.length / 80)}`);
+      ipcRenderer.send('bagini:translation:complete', id);
+    }
   };
   const collectFullPage = (id: string) => {
     const nodes: Text[] = [];
@@ -87,8 +98,10 @@ function installPageTranslationHooks() {
     });
     observer.observe(document.body ?? document.documentElement, { childList: true, subtree: true });
   };
-  ipcRenderer.on('bagini:translation:start', (_event, payload: { requestId?: unknown }) => {
+  ipcRenderer.on('bagini:translation:start', (_event, payload: { requestId?: unknown; debug?: unknown }) => {
     if (typeof payload?.requestId !== 'string') return;
+    debugEnabled = payload.debug === true;
+    dbg('preload-start-received');
     requestId = payload.requestId; seen = new WeakSet<Text>(); records = new Map(); sequence = 0;
     collectFullPage(requestId);
   });
