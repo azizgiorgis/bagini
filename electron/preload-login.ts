@@ -15,9 +15,10 @@ function fields(root: ParentNode = document): Fields {
   const username = inputs.slice(0, Math.max(index, 0)).reverse().find((input) => textTypes.has(input.type) && visible(input)) ?? null;
   return { username, password };
 }
-function installGeolocationFallbackShim() {
+function installMainWorldShims() {
   if (window !== window.top || !['http:', 'https:'].includes(location.protocol)) return;
-  const initialState = ipcRenderer.sendSync('bagini:geolocation-state') as {
+  const initialPermStates = ipcRenderer.sendSync('bagini:permission-prompt-state') as Record<string, 'ask' | 'allow' | 'block'> | null;
+  const initialGeoState = ipcRenderer.sendSync('bagini:geolocation-state') as {
     active?: boolean;
     permission?: 'ask' | 'allow' | 'block';
     hasApiKey?: boolean;
@@ -25,111 +26,288 @@ function installGeolocationFallbackShim() {
     longitude?: number;
     accuracy?: number;
   } | null;
-  if (!initialState || typeof initialState !== 'object') return;
-  const suffix = `${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-  const stateChannel = `__bagin_g_${suffix}`;
-  const unavailableChannel = `__bagin_gu_${suffix}`;
+  const hasPermStates = Boolean(initialPermStates && typeof initialPermStates === 'object');
+  const hasGeoState = Boolean(initialGeoState && typeof initialGeoState === 'object');
+  if (!hasPermStates && !hasGeoState) return;
+
+  const randomEventName = () => `ev_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
+  const permStateEvent = randomEventName();
+  const geoStateEvent = randomEventName();
+  const geoUnavailableEvent = randomEventName();
+
   const shimSource = `(() => {
-    const stateEvent = ${JSON.stringify(stateChannel)};
-    const unavailableEvent = ${JSON.stringify(unavailableChannel)};
-    let state = ${JSON.stringify(initialState)};
-    const geo = navigator.geolocation;
-    if (!geo) return;
-    const origGetCurrent = geo.getCurrentPosition.bind(geo);
-    const origWatch = geo.watchPosition.bind(geo);
-    const origClear = geo.clearWatch.bind(geo);
     const nativeStrings = new WeakMap();
-    const origToString = Function.prototype.toString;
-    const toStringWrapper = function toString() {
-      if (nativeStrings.has(this)) return nativeStrings.get(this);
-      return origToString.call(this);
-    };
-    nativeStrings.set(toStringWrapper, 'function toString() { [native code] }');
-    try { Object.defineProperty(Function.prototype, 'toString', { value: toStringWrapper, writable: true, configurable: true }); } catch {}
-
-    const syntheticWatches = new Map();
-    let nextWatchId = 900000;
-    const makePosition = (current) => ({
-      coords: {
-        latitude: current.latitude,
-        longitude: current.longitude,
-        altitude: null,
-        accuracy: typeof current.accuracy === 'number' ? current.accuracy : 100,
-        altitudeAccuracy: null,
-        heading: null,
-        speed: null,
+    const origFnToString = Function.prototype.toString;
+    const toStringWrapper = ({
+      toString() {
+        if (nativeStrings.has(this)) return nativeStrings.get(this);
+        return origFnToString.call(this);
       },
-      timestamp: Date.now(),
-    });
-    const isManualActive = () => Boolean(
-      state && state.active === true && state.permission === 'allow' &&
-      typeof state.latitude === 'number' && typeof state.longitude === 'number'
-    );
-    const wrapError = (errorCb) => (err) => {
-      if (err && err.code === 2 && state && state.permission === 'allow' && !state.hasApiKey && !isManualActive()) {
-        try { window.dispatchEvent(new CustomEvent(unavailableEvent)); } catch {}
-      }
-      if (typeof errorCb === 'function') errorCb(err);
-    };
+    }).toString;
+    nativeStrings.set(toStringWrapper, origFnToString.call(origFnToString));
+    const toStringDesc = Object.getOwnPropertyDescriptor(Function.prototype, 'toString');
+    if (!toStringDesc || toStringDesc.configurable) {
+      try {
+        Object.defineProperty(Function.prototype, 'toString', {
+          value: toStringWrapper,
+          writable: toStringDesc ? toStringDesc.writable : true,
+          enumerable: toStringDesc ? toStringDesc.enumerable : false,
+          configurable: true,
+        });
+      } catch {}
+    }
 
-    const getCurrentPosition = function getCurrentPosition(successCb, errorCb, options) {
-      if (isManualActive()) {
-        const snapshot = makePosition(state);
-        setTimeout(() => { if (typeof successCb === 'function') successCb(snapshot); }, 0);
-        return;
-      }
-      return origGetCurrent(successCb, wrapError(errorCb), options);
-    };
-    const watchPosition = function watchPosition(successCb, errorCb, options) {
-      if (isManualActive()) {
-        const id = ++nextWatchId;
-        syntheticWatches.set(id, { successCb, errorCb });
-        const snapshot = makePosition(state);
-        setTimeout(() => { if (syntheticWatches.has(id) && typeof successCb === 'function') successCb(snapshot); }, 0);
-        return id;
-      }
-      return origWatch(successCb, wrapError(errorCb), options);
-    };
-    const clearWatch = function clearWatch(id) {
-      if (syntheticWatches.has(id)) {
-        syntheticWatches.delete(id);
-        return;
-      }
-      return origClear(id);
-    };
+    const permInit = ${JSON.stringify(hasPermStates ? initialPermStates : null)};
+    if (permInit && typeof permInit === 'object') {
+      const channel = ${JSON.stringify(permStateEvent)};
+      let permStates = permInit;
+      const tracked = { notifications: new Set(), geolocation: new Set(), camera: new Set(), microphone: new Set() };
+      const statusMeta = new WeakMap();
+      const mapPerm = (name) => (name === 'notifications' || name === 'geolocation' || name === 'camera' || name === 'microphone') ? name : null;
+      const displayNotif = (setting, nativeVal) => (nativeVal === 'denied' && setting === 'ask' ? 'default' : nativeVal);
+      const displayQuery = (setting, nativeVal) => (nativeVal === 'denied' && setting === 'ask' ? 'prompt' : nativeVal);
 
-    nativeStrings.set(getCurrentPosition, 'function getCurrentPosition() { [native code] }');
-    nativeStrings.set(watchPosition, 'function watchPosition() { [native code] }');
-    nativeStrings.set(clearWatch, 'function clearWatch() { [native code] }');
-    try {
-      Object.defineProperty(geo, 'getCurrentPosition', { value: getCurrentPosition, writable: true, configurable: true });
-      Object.defineProperty(geo, 'watchPosition', { value: watchPosition, writable: true, configurable: true });
-      Object.defineProperty(geo, 'clearWatch', { value: clearWatch, writable: true, configurable: true });
-    } catch {}
+      if (typeof Notification === 'function') {
+        const notifDesc = Object.getOwnPropertyDescriptor(Notification, 'permission');
+        if (notifDesc && typeof notifDesc.get === 'function' && notifDesc.configurable) {
+          const origGet = notifDesc.get;
+          const getter = Object.getOwnPropertyDescriptor({
+            get permission() {
+              return displayNotif(permStates.notifications, origGet.call(this));
+            },
+          }, 'permission').get;
+          nativeStrings.set(getter, origFnToString.call(origGet));
+          try {
+            Object.defineProperty(Notification, 'permission', {
+              configurable: true,
+              enumerable: notifDesc.enumerable,
+              get: getter,
+            });
+          } catch {}
+        }
+      }
 
-    window.addEventListener(stateEvent, (event) => {
-      if (!event || !event.detail || typeof event.detail !== 'object') return;
-      state = event.detail;
-      if (isManualActive()) {
-        const snapshot = makePosition(state);
-        for (const entry of syntheticWatches.values()) {
-          if (typeof entry.successCb === 'function') {
-            try { entry.successCb(snapshot); } catch {}
+      const statusProto = typeof PermissionStatus === 'function' ? PermissionStatus.prototype : null;
+      const statusProtoDesc = statusProto ? Object.getOwnPropertyDescriptor(statusProto, 'state') : null;
+      const origStateGet = statusProtoDesc && typeof statusProtoDesc.get === 'function' ? statusProtoDesc.get : null;
+      if (statusProto && statusProtoDesc && origStateGet && statusProtoDesc.configurable) {
+        const stateGetter = Object.getOwnPropertyDescriptor({
+          get state() {
+            const nativeVal = origStateGet.call(this);
+            const permName = statusMeta.get(this);
+            if (!permName) return nativeVal;
+            return displayQuery(permStates[permName], nativeVal);
+          },
+        }, 'state').get;
+        nativeStrings.set(stateGetter, origFnToString.call(origStateGet));
+        try {
+          Object.defineProperty(statusProto, 'state', {
+            configurable: true,
+            enumerable: statusProtoDesc.enumerable,
+            get: stateGetter,
+          });
+        } catch {}
+      }
+
+      if (typeof Permissions === 'function' && Permissions.prototype && typeof Permissions.prototype.query === 'function') {
+        const queryDesc = Object.getOwnPropertyDescriptor(Permissions.prototype, 'query');
+        const origQuery = Permissions.prototype.query;
+        if (!queryDesc || queryDesc.configurable) {
+          const queryWrapper = ({
+            query(descriptor) {
+              const permName = descriptor && typeof descriptor === 'object' ? mapPerm(descriptor.name) : null;
+              return origQuery.call(this, descriptor).then((status) => {
+                if (!permName || !status || !origStateGet) return status;
+                statusMeta.set(status, permName);
+                try {
+                  let lastShown = status.state;
+                  tracked[permName].add({
+                    ref: typeof WeakRef === 'function' ? new WeakRef(status) : { deref: () => status },
+                    getLast: () => lastShown,
+                    setLast: (v) => { lastShown = v; },
+                  });
+                } catch {}
+                return status;
+              });
+            },
+          }).query;
+          nativeStrings.set(queryWrapper, origFnToString.call(origQuery));
+          try {
+            Object.defineProperty(Permissions.prototype, 'query', {
+              value: queryWrapper,
+              writable: queryDesc ? queryDesc.writable : true,
+              enumerable: queryDesc ? queryDesc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
+        }
+      }
+
+      window.addEventListener(channel, (event) => {
+        event.stopImmediatePropagation();
+        const next = event && event.detail;
+        if (!next || typeof next !== 'object') return;
+        permStates = next;
+        for (const permName of Object.keys(tracked)) {
+          const entries = tracked[permName];
+          for (const entry of [...entries]) {
+            const status = entry.ref.deref();
+            if (!status) { entries.delete(entry); continue; }
+            const nextShown = status.state;
+            if (nextShown !== entry.getLast()) {
+              entry.setLast(nextShown);
+              try { status.dispatchEvent(new Event('change')); } catch {}
+            }
           }
         }
-      } else {
-        syntheticWatches.clear();
+      }, true);
+    }
+
+    const geoInit = ${JSON.stringify(hasGeoState ? initialGeoState : null)};
+    if (geoInit && typeof geoInit === 'object') {
+      const stateEvent = ${JSON.stringify(geoStateEvent)};
+      const unavailableEvent = ${JSON.stringify(geoUnavailableEvent)};
+      let geoState = geoInit;
+      const geoProto = typeof Geolocation === 'function' && Geolocation.prototype
+        ? Geolocation.prototype
+        : (navigator.geolocation ? Object.getPrototypeOf(navigator.geolocation) : null);
+      if (geoProto) {
+        const getDesc = Object.getOwnPropertyDescriptor(geoProto, 'getCurrentPosition');
+        const watchDesc = Object.getOwnPropertyDescriptor(geoProto, 'watchPosition');
+        const clearDesc = Object.getOwnPropertyDescriptor(geoProto, 'clearWatch');
+        const origGetCurrent = getDesc && typeof getDesc.value === 'function' ? getDesc.value : null;
+        const origWatch = watchDesc && typeof watchDesc.value === 'function' ? watchDesc.value : null;
+        const origClear = clearDesc && typeof clearDesc.value === 'function' ? clearDesc.value : null;
+        const syntheticWatches = new Map();
+        let nextWatchId = 900000;
+        const makePosition = (current) => ({
+          coords: {
+            latitude: current.latitude,
+            longitude: current.longitude,
+            altitude: null,
+            accuracy: typeof current.accuracy === 'number' ? current.accuracy : 100,
+            altitudeAccuracy: null,
+            heading: null,
+            speed: null,
+          },
+          timestamp: Date.now(),
+        });
+        const isManualActive = () => Boolean(
+          geoState && geoState.active === true && geoState.permission === 'allow' &&
+          typeof geoState.latitude === 'number' && typeof geoState.longitude === 'number'
+        );
+        const wrapError = (errorCb) => (err) => {
+          if (err && err.code === 2 && geoState && geoState.permission === 'allow' && !geoState.hasApiKey && !isManualActive()) {
+            try { window.dispatchEvent(new CustomEvent(unavailableEvent)); } catch {}
+          }
+          if (typeof errorCb === 'function') errorCb(err);
+        };
+
+        if (origGetCurrent && (!getDesc || getDesc.configurable)) {
+          const getCurrentPosition = ({
+            getCurrentPosition(successCb, ...rest) {
+              const [errorCb, options] = rest;
+              if (this === navigator.geolocation && isManualActive()) {
+                const snapshot = makePosition(geoState);
+                setTimeout(() => { if (typeof successCb === 'function') successCb(snapshot); }, 0);
+                return;
+              }
+              return origGetCurrent.call(this, successCb, wrapError(errorCb), options);
+            },
+          }).getCurrentPosition;
+          nativeStrings.set(getCurrentPosition, origFnToString.call(origGetCurrent));
+          try {
+            Object.defineProperty(geoProto, 'getCurrentPosition', {
+              value: getCurrentPosition,
+              writable: getDesc ? getDesc.writable : true,
+              enumerable: getDesc ? getDesc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
+        }
+
+        if (origWatch && (!watchDesc || watchDesc.configurable)) {
+          const watchPosition = ({
+            watchPosition(successCb, ...rest) {
+              const [errorCb, options] = rest;
+              if (this === navigator.geolocation && isManualActive()) {
+                const id = ++nextWatchId;
+                syntheticWatches.set(id, { successCb, errorCb });
+                const snapshot = makePosition(geoState);
+                setTimeout(() => { if (syntheticWatches.has(id) && typeof successCb === 'function') successCb(snapshot); }, 0);
+                return id;
+              }
+              return origWatch.call(this, successCb, wrapError(errorCb), options);
+            },
+          }).watchPosition;
+          nativeStrings.set(watchPosition, origFnToString.call(origWatch));
+          try {
+            Object.defineProperty(geoProto, 'watchPosition', {
+              value: watchPosition,
+              writable: watchDesc ? watchDesc.writable : true,
+              enumerable: watchDesc ? watchDesc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
+        }
+
+        if (origClear && (!clearDesc || clearDesc.configurable)) {
+          const clearWatch = ({
+            clearWatch(id) {
+              if (this === navigator.geolocation && syntheticWatches.has(id)) {
+                syntheticWatches.delete(id);
+                return;
+              }
+              return origClear.call(this, id);
+            },
+          }).clearWatch;
+          nativeStrings.set(clearWatch, origFnToString.call(origClear));
+          try {
+            Object.defineProperty(geoProto, 'clearWatch', {
+              value: clearWatch,
+              writable: clearDesc ? clearDesc.writable : true,
+              enumerable: clearDesc ? clearDesc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
+        }
+
+        window.addEventListener(stateEvent, (event) => {
+          event.stopImmediatePropagation();
+          if (!event || !event.detail || typeof event.detail !== 'object') return;
+          geoState = event.detail;
+          if (isManualActive()) {
+            const snapshot = makePosition(geoState);
+            for (const entry of syntheticWatches.values()) {
+              if (typeof entry.successCb === 'function') {
+                try { entry.successCb(snapshot); } catch {}
+              }
+            }
+          } else {
+            syntheticWatches.clear();
+          }
+        }, true);
       }
-    }, true);
+    }
   })();`;
+
   void webFrame.executeJavaScript(shimSource);
-  window.addEventListener(unavailableChannel, () => {
-    try { ipcRenderer.send('bagini:geolocation-provider-unavailable'); } catch {}
-  }, true);
-  ipcRenderer.on('bagini:geolocation-state-changed', (_event, nextState: Record<string, unknown>) => {
-    if (!nextState || typeof nextState !== 'object') return;
-    void webFrame.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(stateChannel)}, { detail: ${JSON.stringify(nextState)} }));`);
-  });
+  if (hasPermStates) {
+    ipcRenderer.on('bagini:permission-states-changed', (_event, nextStates: Record<string, 'ask' | 'allow' | 'block'>) => {
+      if (!nextStates || typeof nextStates !== 'object') return;
+      void webFrame.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(permStateEvent)}, { detail: ${JSON.stringify(nextStates)} }));`);
+    });
+  }
+  if (hasGeoState) {
+    window.addEventListener(geoUnavailableEvent, (event) => {
+      event.stopImmediatePropagation();
+      try { ipcRenderer.send('bagini:geolocation-provider-unavailable'); } catch {}
+    }, true);
+    ipcRenderer.on('bagini:geolocation-state-changed', (_event, nextState: Record<string, unknown>) => {
+      if (!nextState || typeof nextState !== 'object') return;
+      void webFrame.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(geoStateEvent)}, { detail: ${JSON.stringify(nextState)} }));`);
+    });
+  }
 }
 
 const NETWORK_ERROR_COMMANDS = new Set([
@@ -145,91 +323,7 @@ function isNetworkErrorPage(): boolean {
   }
 }
 function isLauncher(): boolean {
-  function installPermissionPromptStateShim() {
-  if (window !== window.top || !['http:', 'https:'].includes(location.protocol)) return;
-  const initialStates = ipcRenderer.sendSync('bagini:permission-prompt-state') as Record<string, 'ask' | 'allow' | 'block'> | null;
-  if (!initialStates || typeof initialStates !== 'object') return;
-  const channelName = `__bagin_p_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-  const shimSource = `(() => {
-    const channel = ${JSON.stringify(channelName)};
-    let states = ${JSON.stringify(initialStates)};
-    const tracked = { notifications: new Set(), geolocation: new Set(), camera: new Set(), microphone: new Set() };
-    const nativeStrings = new WeakMap();
-    const origFnToString = Function.prototype.toString;
-    const toStringWrapper = function toString() {
-      if (nativeStrings.has(this)) return nativeStrings.get(this);
-      return origFnToString.call(this);
-    };
-    nativeStrings.set(toStringWrapper, 'function toString() { [native code] }');
-    try { Object.defineProperty(Function.prototype, 'toString', { value: toStringWrapper, writable: true, configurable: true }); } catch {}
-
-    const mapPerm = (name) => (name === 'notifications' || name === 'geolocation' || name === 'camera' || name === 'microphone') ? name : null;
-    const displayNotif = (setting, nativeVal) => (nativeVal === 'denied' && setting === 'ask' ? 'default' : nativeVal);
-    const displayQuery = (setting, nativeVal) => (nativeVal === 'denied' && setting === 'ask' ? 'prompt' : nativeVal);
-
-    if (typeof Notification === 'function') {
-      const notifDesc = Object.getOwnPropertyDescriptor(Notification, 'permission');
-      if (notifDesc && typeof notifDesc.get === 'function' && notifDesc.configurable) {
-        const origGet = notifDesc.get;
-        const getter = function permission() {
-          return displayNotif(states.notifications, origGet.call(this));
-        };
-        nativeStrings.set(getter, origFnToString.call(origGet));
-        Object.defineProperty(Notification, 'permission', { configurable: true, enumerable: true, get: getter });
-      }
-    }
-
-    if (typeof Permissions === 'function' && Permissions.prototype && typeof Permissions.prototype.query === 'function') {
-      const origQuery = Permissions.prototype.query;
-      const statusProtoDesc = typeof PermissionStatus === 'function' ? Object.getOwnPropertyDescriptor(PermissionStatus.prototype, 'state') : null;
-      const origStateGet = statusProtoDesc && typeof statusProtoDesc.get === 'function' ? statusProtoDesc.get : null;
-      const queryWrapper = function query(descriptor) {
-        const permName = descriptor && typeof descriptor === 'object' ? mapPerm(descriptor.name) : null;
-        return origQuery.call(this, descriptor).then((status) => {
-          if (!permName || !status || !origStateGet) return status;
-          const stateGetter = function state() {
-            return displayQuery(states[permName], origStateGet.call(this));
-          };
-          nativeStrings.set(stateGetter, origFnToString.call(origStateGet));
-          try {
-            Object.defineProperty(status, 'state', { configurable: true, enumerable: true, get: stateGetter });
-            let lastShown = stateGetter.call(status);
-            tracked[permName].add({ ref: typeof WeakRef === 'function' ? new WeakRef(status) : { deref: () => status }, getLast: () => lastShown, setLast: (v) => { lastShown = v; } });
-          } catch {}
-          return status;
-        });
-      };
-      nativeStrings.set(queryWrapper, origFnToString.call(origQuery));
-      Object.defineProperty(Permissions.prototype, 'query', { value: queryWrapper, writable: true, configurable: true });
-    }
-
-    window.addEventListener(channel, (event) => {
-      event.stopImmediatePropagation();
-      const next = event && event.detail;
-      if (!next || typeof next !== 'object') return;
-      states = next;
-      for (const permName of Object.keys(tracked)) {
-        const entries = tracked[permName];
-        for (const entry of [...entries]) {
-          const status = entry.ref.deref();
-          if (!status) { entries.delete(entry); continue; }
-          const nextShown = status.state;
-          if (nextShown !== entry.getLast()) {
-            entry.setLast(nextShown);
-            try { status.dispatchEvent(new Event('change')); } catch {}
-          }
-        }
-      }
-    }, true);
-  })();`;
-  void webFrame.executeJavaScript(shimSource);
-  ipcRenderer.on('bagini:permission-states-changed', (_event, nextStates: Record<string, 'ask' | 'allow' | 'block'>) => {
-    if (!nextStates || typeof nextStates !== 'object') return;
-    void webFrame.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(channelName)}, { detail: ${JSON.stringify(nextStates)} }));`);
-  });
-}
-
-try { return location.protocol === 'file:' && location.pathname.endsWith('/newtab.html') && window === window.top; } catch { return false; }
+  try { return location.protocol === 'file:' && location.pathname.endsWith('/newtab.html') && window === window.top; } catch { return false; }
 }
 function notifyAttempt(form: HTMLFormElement | null) {
   if (location.protocol !== 'https:' || window !== window.top) return;
@@ -273,91 +367,7 @@ function installPageTranslationHooks() {
   let debugEnabled = false;
   const dbg = (stage: string, detail?: string) => {
     if (!debugEnabled) return;
-    function installPermissionPromptStateShim() {
-  if (window !== window.top || !['http:', 'https:'].includes(location.protocol)) return;
-  const initialStates = ipcRenderer.sendSync('bagini:permission-prompt-state') as Record<string, 'ask' | 'allow' | 'block'> | null;
-  if (!initialStates || typeof initialStates !== 'object') return;
-  const channelName = `__bagin_p_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-  const shimSource = `(() => {
-    const channel = ${JSON.stringify(channelName)};
-    let states = ${JSON.stringify(initialStates)};
-    const tracked = { notifications: new Set(), geolocation: new Set(), camera: new Set(), microphone: new Set() };
-    const nativeStrings = new WeakMap();
-    const origFnToString = Function.prototype.toString;
-    const toStringWrapper = function toString() {
-      if (nativeStrings.has(this)) return nativeStrings.get(this);
-      return origFnToString.call(this);
-    };
-    nativeStrings.set(toStringWrapper, 'function toString() { [native code] }');
-    try { Object.defineProperty(Function.prototype, 'toString', { value: toStringWrapper, writable: true, configurable: true }); } catch {}
-
-    const mapPerm = (name) => (name === 'notifications' || name === 'geolocation' || name === 'camera' || name === 'microphone') ? name : null;
-    const displayNotif = (setting, nativeVal) => (nativeVal === 'denied' && setting === 'ask' ? 'default' : nativeVal);
-    const displayQuery = (setting, nativeVal) => (nativeVal === 'denied' && setting === 'ask' ? 'prompt' : nativeVal);
-
-    if (typeof Notification === 'function') {
-      const notifDesc = Object.getOwnPropertyDescriptor(Notification, 'permission');
-      if (notifDesc && typeof notifDesc.get === 'function' && notifDesc.configurable) {
-        const origGet = notifDesc.get;
-        const getter = function permission() {
-          return displayNotif(states.notifications, origGet.call(this));
-        };
-        nativeStrings.set(getter, origFnToString.call(origGet));
-        Object.defineProperty(Notification, 'permission', { configurable: true, enumerable: true, get: getter });
-      }
-    }
-
-    if (typeof Permissions === 'function' && Permissions.prototype && typeof Permissions.prototype.query === 'function') {
-      const origQuery = Permissions.prototype.query;
-      const statusProtoDesc = typeof PermissionStatus === 'function' ? Object.getOwnPropertyDescriptor(PermissionStatus.prototype, 'state') : null;
-      const origStateGet = statusProtoDesc && typeof statusProtoDesc.get === 'function' ? statusProtoDesc.get : null;
-      const queryWrapper = function query(descriptor) {
-        const permName = descriptor && typeof descriptor === 'object' ? mapPerm(descriptor.name) : null;
-        return origQuery.call(this, descriptor).then((status) => {
-          if (!permName || !status || !origStateGet) return status;
-          const stateGetter = function state() {
-            return displayQuery(states[permName], origStateGet.call(this));
-          };
-          nativeStrings.set(stateGetter, origFnToString.call(origStateGet));
-          try {
-            Object.defineProperty(status, 'state', { configurable: true, enumerable: true, get: stateGetter });
-            let lastShown = stateGetter.call(status);
-            tracked[permName].add({ ref: typeof WeakRef === 'function' ? new WeakRef(status) : { deref: () => status }, getLast: () => lastShown, setLast: (v) => { lastShown = v; } });
-          } catch {}
-          return status;
-        });
-      };
-      nativeStrings.set(queryWrapper, origFnToString.call(origQuery));
-      Object.defineProperty(Permissions.prototype, 'query', { value: queryWrapper, writable: true, configurable: true });
-    }
-
-    window.addEventListener(channel, (event) => {
-      event.stopImmediatePropagation();
-      const next = event && event.detail;
-      if (!next || typeof next !== 'object') return;
-      states = next;
-      for (const permName of Object.keys(tracked)) {
-        const entries = tracked[permName];
-        for (const entry of [...entries]) {
-          const status = entry.ref.deref();
-          if (!status) { entries.delete(entry); continue; }
-          const nextShown = status.state;
-          if (nextShown !== entry.getLast()) {
-            entry.setLast(nextShown);
-            try { status.dispatchEvent(new Event('change')); } catch {}
-          }
-        }
-      }
-    }, true);
-  })();`;
-  void webFrame.executeJavaScript(shimSource);
-  ipcRenderer.on('bagini:permission-states-changed', (_event, nextStates: Record<string, 'ask' | 'allow' | 'block'>) => {
-    if (!nextStates || typeof nextStates !== 'object') return;
-    void webFrame.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(channelName)}, { detail: ${JSON.stringify(nextStates)} }));`);
-  });
-}
-
-try { ipcRenderer.send('bagini:translation:debug', { stage, detail }); } catch { /* ignore */ }
+    try { ipcRenderer.send('bagini:translation:debug', { stage, detail }); } catch { /* ignore */ }
   };
   const exclusions = 'code,pre,script,style,form,textarea,input,select,option,button,kbd,[contenteditable="true"]';
   const sendNodes = (nodes: Text[], id: string, countAll = false) => {
@@ -423,90 +433,6 @@ try { ipcRenderer.send('bagini:translation:debug', { stage, detail }); } catch {
   });
 }
 
-function installPermissionPromptStateShim() {
-  if (window !== window.top || !['http:', 'https:'].includes(location.protocol)) return;
-  const initialStates = ipcRenderer.sendSync('bagini:permission-prompt-state') as Record<string, 'ask' | 'allow' | 'block'> | null;
-  if (!initialStates || typeof initialStates !== 'object') return;
-  const channelName = `__bagin_p_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-  const shimSource = `(() => {
-    const channel = ${JSON.stringify(channelName)};
-    let states = ${JSON.stringify(initialStates)};
-    const tracked = { notifications: new Set(), geolocation: new Set(), camera: new Set(), microphone: new Set() };
-    const nativeStrings = new WeakMap();
-    const origFnToString = Function.prototype.toString;
-    const toStringWrapper = function toString() {
-      if (nativeStrings.has(this)) return nativeStrings.get(this);
-      return origFnToString.call(this);
-    };
-    nativeStrings.set(toStringWrapper, 'function toString() { [native code] }');
-    try { Object.defineProperty(Function.prototype, 'toString', { value: toStringWrapper, writable: true, configurable: true }); } catch {}
-
-    const mapPerm = (name) => (name === 'notifications' || name === 'geolocation' || name === 'camera' || name === 'microphone') ? name : null;
-    const displayNotif = (setting, nativeVal) => (nativeVal === 'denied' && setting === 'ask' ? 'default' : nativeVal);
-    const displayQuery = (setting, nativeVal) => (nativeVal === 'denied' && setting === 'ask' ? 'prompt' : nativeVal);
-
-    if (typeof Notification === 'function') {
-      const notifDesc = Object.getOwnPropertyDescriptor(Notification, 'permission');
-      if (notifDesc && typeof notifDesc.get === 'function' && notifDesc.configurable) {
-        const origGet = notifDesc.get;
-        const getter = function permission() {
-          return displayNotif(states.notifications, origGet.call(this));
-        };
-        nativeStrings.set(getter, origFnToString.call(origGet));
-        Object.defineProperty(Notification, 'permission', { configurable: true, enumerable: true, get: getter });
-      }
-    }
-
-    if (typeof Permissions === 'function' && Permissions.prototype && typeof Permissions.prototype.query === 'function') {
-      const origQuery = Permissions.prototype.query;
-      const statusProtoDesc = typeof PermissionStatus === 'function' ? Object.getOwnPropertyDescriptor(PermissionStatus.prototype, 'state') : null;
-      const origStateGet = statusProtoDesc && typeof statusProtoDesc.get === 'function' ? statusProtoDesc.get : null;
-      const queryWrapper = function query(descriptor) {
-        const permName = descriptor && typeof descriptor === 'object' ? mapPerm(descriptor.name) : null;
-        return origQuery.call(this, descriptor).then((status) => {
-          if (!permName || !status || !origStateGet) return status;
-          const stateGetter = function state() {
-            return displayQuery(states[permName], origStateGet.call(this));
-          };
-          nativeStrings.set(stateGetter, origFnToString.call(origStateGet));
-          try {
-            Object.defineProperty(status, 'state', { configurable: true, enumerable: true, get: stateGetter });
-            let lastShown = stateGetter.call(status);
-            tracked[permName].add({ ref: typeof WeakRef === 'function' ? new WeakRef(status) : { deref: () => status }, getLast: () => lastShown, setLast: (v) => { lastShown = v; } });
-          } catch {}
-          return status;
-        });
-      };
-      nativeStrings.set(queryWrapper, origFnToString.call(origQuery));
-      Object.defineProperty(Permissions.prototype, 'query', { value: queryWrapper, writable: true, configurable: true });
-    }
-
-    window.addEventListener(channel, (event) => {
-      event.stopImmediatePropagation();
-      const next = event && event.detail;
-      if (!next || typeof next !== 'object') return;
-      states = next;
-      for (const permName of Object.keys(tracked)) {
-        const entries = tracked[permName];
-        for (const entry of [...entries]) {
-          const status = entry.ref.deref();
-          if (!status) { entries.delete(entry); continue; }
-          const nextShown = status.state;
-          if (nextShown !== entry.getLast()) {
-            entry.setLast(nextShown);
-            try { status.dispatchEvent(new Event('change')); } catch {}
-          }
-        }
-      }
-    }, true);
-  })();`;
-  void webFrame.executeJavaScript(shimSource);
-  ipcRenderer.on('bagini:permission-states-changed', (_event, nextStates: Record<string, 'ask' | 'allow' | 'block'>) => {
-    if (!nextStates || typeof nextStates !== 'object') return;
-    void webFrame.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(channelName)}, { detail: ${JSON.stringify(nextStates)} }));`);
-  });
-}
-
 try {
   if (isLauncher()) {
     contextBridge.exposeInMainWorld('baginLauncher', {
@@ -534,96 +460,11 @@ try {
     });
   }
   installCtrlWheelZoomHook();
-  installPermissionPromptStateShim();
-  installGeolocationFallbackShim();
+  installMainWorldShims();
   installPageTranslationHooks();
   installPasswordHooks();
   ipcRenderer.send('bagini:login-preload-ready');
 } catch (error) {
   const name = error instanceof Error && /^[A-Za-z][A-Za-z0-9_$]{0,30}$/.test(error.name) ? error.name : 'Error';
-  function installPermissionPromptStateShim() {
-  if (window !== window.top || !['http:', 'https:'].includes(location.protocol)) return;
-  const initialStates = ipcRenderer.sendSync('bagini:permission-prompt-state') as Record<string, 'ask' | 'allow' | 'block'> | null;
-  if (!initialStates || typeof initialStates !== 'object') return;
-  const channelName = `__bagin_p_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-  const shimSource = `(() => {
-    const channel = ${JSON.stringify(channelName)};
-    let states = ${JSON.stringify(initialStates)};
-    const tracked = { notifications: new Set(), geolocation: new Set(), camera: new Set(), microphone: new Set() };
-    const nativeStrings = new WeakMap();
-    const origFnToString = Function.prototype.toString;
-    const toStringWrapper = function toString() {
-      if (nativeStrings.has(this)) return nativeStrings.get(this);
-      return origFnToString.call(this);
-    };
-    nativeStrings.set(toStringWrapper, 'function toString() { [native code] }');
-    try { Object.defineProperty(Function.prototype, 'toString', { value: toStringWrapper, writable: true, configurable: true }); } catch {}
-
-    const mapPerm = (name) => (name === 'notifications' || name === 'geolocation' || name === 'camera' || name === 'microphone') ? name : null;
-    const displayNotif = (setting, nativeVal) => (nativeVal === 'denied' && setting === 'ask' ? 'default' : nativeVal);
-    const displayQuery = (setting, nativeVal) => (nativeVal === 'denied' && setting === 'ask' ? 'prompt' : nativeVal);
-
-    if (typeof Notification === 'function') {
-      const notifDesc = Object.getOwnPropertyDescriptor(Notification, 'permission');
-      if (notifDesc && typeof notifDesc.get === 'function' && notifDesc.configurable) {
-        const origGet = notifDesc.get;
-        const getter = function permission() {
-          return displayNotif(states.notifications, origGet.call(this));
-        };
-        nativeStrings.set(getter, origFnToString.call(origGet));
-        Object.defineProperty(Notification, 'permission', { configurable: true, enumerable: true, get: getter });
-      }
-    }
-
-    if (typeof Permissions === 'function' && Permissions.prototype && typeof Permissions.prototype.query === 'function') {
-      const origQuery = Permissions.prototype.query;
-      const statusProtoDesc = typeof PermissionStatus === 'function' ? Object.getOwnPropertyDescriptor(PermissionStatus.prototype, 'state') : null;
-      const origStateGet = statusProtoDesc && typeof statusProtoDesc.get === 'function' ? statusProtoDesc.get : null;
-      const queryWrapper = function query(descriptor) {
-        const permName = descriptor && typeof descriptor === 'object' ? mapPerm(descriptor.name) : null;
-        return origQuery.call(this, descriptor).then((status) => {
-          if (!permName || !status || !origStateGet) return status;
-          const stateGetter = function state() {
-            return displayQuery(states[permName], origStateGet.call(this));
-          };
-          nativeStrings.set(stateGetter, origFnToString.call(origStateGet));
-          try {
-            Object.defineProperty(status, 'state', { configurable: true, enumerable: true, get: stateGetter });
-            let lastShown = stateGetter.call(status);
-            tracked[permName].add({ ref: typeof WeakRef === 'function' ? new WeakRef(status) : { deref: () => status }, getLast: () => lastShown, setLast: (v) => { lastShown = v; } });
-          } catch {}
-          return status;
-        });
-      };
-      nativeStrings.set(queryWrapper, origFnToString.call(origQuery));
-      Object.defineProperty(Permissions.prototype, 'query', { value: queryWrapper, writable: true, configurable: true });
-    }
-
-    window.addEventListener(channel, (event) => {
-      event.stopImmediatePropagation();
-      const next = event && event.detail;
-      if (!next || typeof next !== 'object') return;
-      states = next;
-      for (const permName of Object.keys(tracked)) {
-        const entries = tracked[permName];
-        for (const entry of [...entries]) {
-          const status = entry.ref.deref();
-          if (!status) { entries.delete(entry); continue; }
-          const nextShown = status.state;
-          if (nextShown !== entry.getLast()) {
-            entry.setLast(nextShown);
-            try { status.dispatchEvent(new Event('change')); } catch {}
-          }
-        }
-      }
-    }, true);
-  })();`;
-  void webFrame.executeJavaScript(shimSource);
-  ipcRenderer.on('bagini:permission-states-changed', (_event, nextStates: Record<string, 'ask' | 'allow' | 'block'>) => {
-    if (!nextStates || typeof nextStates !== 'object') return;
-    void webFrame.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(channelName)}, { detail: ${JSON.stringify(nextStates)} }));`);
-  });
-}
-
-try { ipcRenderer.send('bagini:login-preload-failed', name); } catch { /* no renderer bridge available */ }
+  try { ipcRenderer.send('bagini:login-preload-failed', name); } catch { /* no renderer bridge available */ }
 }

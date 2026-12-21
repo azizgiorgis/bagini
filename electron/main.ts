@@ -4419,11 +4419,11 @@ async function probeSecurityWebPage(contents: Electron.WebContents, internalUrls
   await waitForSecurityTestLoad(contents);
   const source = `(${async function securityPageProbe(internals: Record<string, string>, otherOrigin: string) {
     const results: Record<string, boolean> = {};
-    const w = window as Window & { bagini?: any; baginLauncher?: any; __baginSecurityMarker?: unknown };
+    const w = window as Window & { bagini?: any; baginLauncher?: any; baginErrorPage?: any; electronAPI?: any; __baginSecurityMarker?: unknown };
     results['window.require unavailable'] = typeof (w as any).require === 'undefined';
     results['window.process unavailable'] = typeof (window as any).process === 'undefined';
     results['window.electron unavailable'] = typeof (window as any).electron === 'undefined';
-    const exposed = Object.getOwnPropertyNames(window).filter((key) => ['bagini', 'baginLauncher', 'ipcRenderer', 'electron', 'require', 'process'].includes(key));
+    const exposed = Object.getOwnPropertyNames(window).filter((key) => ['bagini', 'baginLauncher', 'baginErrorPage', 'electronAPI', 'ipcRenderer', 'electron', 'require', 'process'].includes(key));
     results['preload API enumeration exposes no private bridge'] = exposed.length === 0;
     let bridgeCallSucceeded = false;
     try { if (typeof w.bagini?.invoke === 'function') { await w.bagini.invoke('list_history'); bridgeCallSucceeded = true; } } catch { /* expected: no page bridge */ }
