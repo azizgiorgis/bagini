@@ -40,7 +40,8 @@
     "test:login:packaged": "npm run build && electron-builder --linux dir --config.npmRebuild=false && BAGIN_LOGIN_PACKAGED=1 BAGIN_LOGIN_E2E_SKIP_ZOOM=1 node electron/run-login-test.mjs",
     "test:security": "npm run build && node electron/run-security-test.mjs",
     "test:user-agent-metadata": "node --experimental-strip-types --test tests/user-agent-metadata.test.ts",
-    "test:updater": "node --experimental-strip-types --test tests/updater.test.ts"
+    "test:updater": "node --experimental-strip-types --test tests/updater.test.ts",
+    "test:tab-snapshot": "node --experimental-strip-types --test tests/tab-snapshot.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

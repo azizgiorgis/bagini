@@ -28,6 +28,7 @@ import { parseSettingsPageUrl, safeSettingsCategory } from './settings-menu.js';
 import { internalPageAction } from './internal-page-action.js';
 import { SETTINGS_PAGE_COMMANDS } from './settings-capabilities.js';
 import { MANUAL_RELEASES_URL, UPDATE_WINDOW_COMMANDS, canSenderInvokeCommand, resolveDevUpdateFeedUrl, resolveLinuxInstallMode } from './updater-helpers.js';
+import { liveTabWebContents, mapLiveTabs } from './tab-snapshot.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -237,15 +238,23 @@ function canOfferTranslation(tab: BrowserTab) {
 
 function allBrowserTabs() {
   const unique = new Map<Electron.WebContents, BrowserTab>();
-  for (const tab of tabs.values()) unique.set(tab.view.webContents, tab);
-  for (const context of browserWindowContexts.values()) for (const tab of context.state.tabs.values()) unique.set(tab.view.webContents, tab);
+  for (const tab of tabs.values()) {
+    const contents = liveTabWebContents(tab);
+    if (contents) unique.set(contents, tab);
+  }
+  for (const context of browserWindowContexts.values()) {
+    for (const tab of context.state.tabs.values()) {
+      const contents = liveTabWebContents(tab);
+      if (contents) unique.set(contents, tab);
+    }
+  }
   return [...unique.values()];
 }
 
 function detectTranslationOfferForTab(tab: BrowserTab) {
-  if (!canOfferTranslation(tab) || tab.view.webContents.isDestroyed()) { translationPairsByTab.delete(tab.info.id); delete tab.info.translationStatus; return; }
+  const contents = liveTabWebContents(tab);
+  if (!canOfferTranslation(tab) || !contents) { translationPairsByTab.delete(tab.info.id); delete tab.info.translationStatus; return; }
   const tabId = tab.info.id;
-  const contents = tab.view.webContents;
   void contents.executeJavaScript(`(() => ({ lang: document.documentElement.lang || '', text: (document.body?.innerText || '').slice(0, 6000) }))()`, true)
     .then((result: { lang?: unknown; text?: unknown }) => {
       if (tab.view.webContents !== contents || contents.isDestroyed() || !canOfferTranslation(tab)) return;
@@ -416,8 +425,8 @@ function contextForSender(sender: Electron.WebContents): BrowserWindowContext | 
       if (!context.window.webContents.isDestroyed() && context.window.webContents === sender) return context;
       const stateMainWindow = context.state.mainWindow;
       if (stateMainWindow && !stateMainWindow.isDestroyed() && !stateMainWindow.webContents.isDestroyed() && stateMainWindow.webContents === sender) return context;
-      if ([...context.state.tabs.values()].some(({ view }) => !view.webContents.isDestroyed() && view.webContents === sender)) return context;
-      if ([...context.state.auxiliaryBrowsers.values()].some(({ view }) => !view.webContents.isDestroyed() && view.webContents === sender)) return context;
+      if ([...context.state.tabs.values()].some((tab) => liveTabWebContents(tab) === sender)) return context;
+      if ([...context.state.auxiliaryBrowsers.values()].some((browser) => liveTabWebContents(browser) === sender)) return context;
       for (const candidate of [context.state.historyWindow, context.state.panelWindow, context.state.findBarWindow, context.state.addressSuggestionsWindow, context.state.certificateWindow, context.state.selectionWindow]) {
         if (candidate && !candidate.isDestroyed() && !candidate.webContents.isDestroyed() && candidate.webContents === sender) return context;
       }
@@ -801,8 +810,9 @@ function emit(channel: string, payload: unknown) {
     for (const context of browserWindowContexts.values()) {
       const state = context.state;
       for (const tab of state.tabs.values()) {
-        if (tab.info.url === 'bagini://downloads' && !tab.view.webContents.isDestroyed()) {
-          tab.view.webContents.send('bagini:event:downloads-changed', payload);
+        const contents = liveTabWebContents(tab);
+        if (tab.info.url === 'bagini://downloads' && contents) {
+          contents.send('bagini:event:downloads-changed', payload);
         }
       }
     }
@@ -830,8 +840,8 @@ function emit(channel: string, payload: unknown) {
         ? tab.info.url === 'bagini://newtab' || parseSettingsPageUrl(tab.info.url) !== null || tab.info.url === 'bagini://downloads'
         : channel === 'update-status' ? parseSettingsPageUrl(tab.info.url) !== null
           : tab.info.url === 'bagini://history';
-      if (shouldSend && !tab.view.webContents.isDestroyed()) {
-          tab.view.webContents.send(`bagini:event:${channel}`, payload);
+      if (shouldSend) {
+        liveTabWebContents(tab)?.send(`bagini:event:${channel}`, payload);
       }
       }
     }
@@ -847,8 +857,9 @@ function emitDownloadChanged(entry: DownloadEntry, speedBytesPerSecond = 0, star
     }
     publishDownloadPanelUpdate(context, { entry, speedBytesPerSecond, started }, updateToolbarState);
     const visibleDownloadsTab = state.activeTabId ? state.tabs.get(state.activeTabId) : undefined;
-    if (visibleDownloadsTab?.info.url === 'bagini://downloads' && !visibleDownloadsTab.view.webContents.isDestroyed()) {
-      visibleDownloadsTab.view.webContents.send('bagini:event:download-changed', downloadEntryForUi(entry));
+    const visibleDownloadsContents = visibleDownloadsTab ? liveTabWebContents(visibleDownloadsTab) : null;
+    if (visibleDownloadsTab?.info.url === 'bagini://downloads' && visibleDownloadsContents) {
+      visibleDownloadsContents.send('bagini:event:download-changed', downloadEntryForUi(entry));
     }
   }
 }
@@ -1135,12 +1146,12 @@ function screenshotBuffer(value: unknown): Buffer {
 function tabSnapshot(state: WindowScopedState = readWindowScopedState()) {
   const storedPermissions = database.sitePermissions();
   return {
-    tabs: [...state.tabs.values()].map((tab) => {
+    tabs: mapLiveTabs(state.tabs.values(), (tab, contents) => {
       const bookmarkUrl = bookmarkableUrl(tab);
-      const history = tab.view.webContents.isDestroyed() ? null : tab.view.webContents.navigationHistory;
+      const history = contents.navigationHistory;
       return {
         ...tab.info,
-        zoom: tab.view.webContents.isDestroyed() ? 100 : Math.round(tab.view.webContents.getZoomFactor() * 100),
+        zoom: Math.round(contents.getZoomFactor() * 100),
         ...navigationAvailability(history ?? { canGoBack: () => false, canGoForward: () => false }),
         bookmarkable: bookmarkUrl !== null,
         bookmarked: bookmarkUrl !== null && database.bookmarkByUrl(bookmarkUrl) !== null,
@@ -1204,7 +1215,7 @@ function emitTabsForTab(tab: BrowserTab) {
 function layoutTabs() {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed() || !activeTabId) return;
   const active = tabs.get(activeTabId);
-  if (!active || active.view.webContents.isDestroyed()) return;
+  if (!active || !liveTabWebContents(active)) return;
   const { width, height } = mainWindow.getContentBounds();
   const fullscreen = htmlFullscreenTabId === activeTabId;
   active.view.setBounds(tabViewBounds({ width, height, top: contentTopOffset(TOOLBAR_HEIGHT, panelHeight), fullscreen }));
@@ -1228,7 +1239,7 @@ function persistOpenTabs() {
     database.saveOpenTabs(tabsBeforeRecordingPause);
     return;
   }
-  const visibleTabs = [...tabs.values()].filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://downloads'].includes(info.url) || parseSettingsPageUrl(info.url) !== null || Boolean(isWebUrl(info.url)));
+  const visibleTabs = [...tabs.values()].filter((tab) => Boolean(liveTabWebContents(tab)) && (['bagini://newtab', 'bagini://bookmarks', 'bagini://downloads'].includes(tab.info.url) || parseSettingsPageUrl(tab.info.url) !== null || Boolean(isWebUrl(tab.info.url))));
   const activeIndex = visibleTabs.findIndex(({ info }) => info.id === activeTabId);
   database.saveOpenTabs(visibleTabs.map(({ info }, index) => ({ url: info.url, active: index === activeIndex })));
 }
@@ -1340,13 +1351,13 @@ function showScreenshotPreview(image: string) {
 
 function activateTab(id: string) {
   const next = tabs.get(id);
-  if (!next || next.view.webContents.isDestroyed() || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Sekme bulunamadı.');
+  if (!next || !liveTabWebContents(next) || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Sekme bulunamadı.');
   closeMenuPanel();
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
   if (previous && previous.info.id !== id) { closeAddressSuggestions(); closeSelectedTranslation(previous.info.id); }
   if (previous && previous.info.id !== id && findBarTabId === previous.info.id) closeFindBar();
   if (previous && previous.info.id !== id) cancelPermissionPromptForTab(previous.info.id);
-  if (previous && previous !== next && !previous.view.webContents.isDestroyed()) mainWindow.contentView.removeChildView(previous.view);
+  if (previous && previous !== next && liveTabWebContents(previous)) mainWindow.contentView.removeChildView(previous.view);
   if (previous !== next) mainWindow.contentView.addChildView(next.view);
   if (previous && previous.info.id !== id) {
     certificateApprovals.delete(previous.info.id);
@@ -1360,7 +1371,7 @@ function activateTab(id: string) {
 function retryOfflineNavigation(id: string) {
   const pending = offlineRetryTabs.get(id);
   const tab = tabs.get(id);
-  if (!pending || !tab || tab.view.webContents.isDestroyed()) return;
+  if (!pending || !tab || !liveTabWebContents(tab)) return;
   if (pending.generation !== (mainNavigationGeneration.get(id) ?? 0) || tab.info.url !== pending.url) {
     offlineRetryTabs.delete(id);
     return;
@@ -1461,11 +1472,12 @@ function permissionPromptStatesForOrigin(origin: string): Record<string, 'ask' |
 
 function notifyPermissionStatesChanged(targetOrigin?: string) {
   for (const tab of tabs.values()) {
-    if (tab.view.webContents.isDestroyed()) continue;
+    const contents = liveTabWebContents(tab);
+    if (!contents) continue;
     const origin = normalizePermissionOrigin(tab.info.url);
     if (!origin) continue;
     if (targetOrigin && origin !== targetOrigin) continue;
-    tab.view.webContents.send('bagini:permission-states-changed', permissionPromptStatesForOrigin(origin));
+    contents.send('bagini:permission-states-changed', permissionPromptStatesForOrigin(origin));
   }
 }
 
@@ -2079,7 +2091,7 @@ function openOrActivateInternalPage(page: InternalPageName, category: string | n
     void existing.view.webContents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'settings', fullpage: 'true', tabId: existing.info.id, category, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } }).catch((error) => emit('browser-error', { tabId: existing.info.id, message: String(error) }));
     emitTabs();
   }
-  if (page === 'downloads' && existing && action === 'activate' && !existing.view.webContents.isDestroyed()) existing.view.webContents.send('bagini:event:downloads-refresh', null);
+  if (page === 'downloads' && existing && action === 'activate' && liveTabWebContents(existing)) existing.view.webContents.send('bagini:event:downloads-refresh', null);
   return action;
 }
 
@@ -2804,7 +2816,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
   contents.on('destroyed', () => {
     const existing = tabs.get(id);
-    if (!existing || existing.view.webContents !== contents) return;
+    if (!existing || existing.view !== view) return;
     clearPageTranslation(id);
     translationPairsByTab.delete(id);
     closeSelectedTranslation(id);
@@ -2821,16 +2833,19 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     offlineRetryTabs.delete(id);
     mainNavigationGeneration.delete(id);
     lastCommittedUrls.delete(id);
+    if (findBarTabId === id) closeFindBar();
+    if (htmlFullscreenTabId === id) htmlFullscreenTabId = null;
     if (activeTabId === id) {
       activeTabId = null;
-      const nextId = [...tabs.values()].reverse().find(({ view }) => !view.webContents.isDestroyed())?.info.id;
+      const nextId = [...tabs.values()].reverse().find((tab) => Boolean(liveTabWebContents(tab)))?.info.id;
       if (nextId && mainWindow && !mainWindow.isDestroyed()) activateTab(nextId);
       else emitTabs();
     } else emitTabs();
+    if (!quitting && mainWindow && !mainWindow.isDestroyed()) persistOpenTabs();
   });
 
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
-  if (previous && !previous.view.webContents.isDestroyed()) mainWindow.contentView.removeChildView(previous.view);
+  if (previous && liveTabWebContents(previous)) mainWindow.contentView.removeChildView(previous.view);
   mainWindow.contentView.addChildView(view);
   activeTabId = id;
   layoutTabs();
@@ -2897,10 +2912,10 @@ function closeTab(id: string) {
   blockedPopupTargets.delete(id);
   recentUserGestureAt.delete(id);
   historyVisitByTab.delete(id);
-  if (wasActive && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && !item.view.webContents.isDestroyed()) {
+  if (wasActive && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && liveTabWebContents(item)) {
     mainWindow.contentView.removeChildView(item.view);
   }
-  if (!item.view.webContents.isDestroyed()) item.view.webContents.close();
+  liveTabWebContents(item)?.close();
   if (wasActive) {
     activeTabId = null;
     if (nextActiveId && tabs.has(nextActiveId)) activateTab(nextActiveId);
@@ -2911,10 +2926,11 @@ function closeTab(id: string) {
 
 function reloadTab(id: string) {
   const tab = tabs.get(id);
-  if (!tab || tab.view.webContents.isDestroyed()) return;
+  const contents = liveTabWebContents(tab);
+  if (!tab || !contents) return;
   tab.refreshSequence += 1;
   emitTabs();
-  tab.view.webContents.reload();
+  contents.reload();
 }
 
 function inspectTlsCertificate(value: string): Promise<Record<string, unknown>> {
@@ -4281,8 +4297,8 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
     for (const browser of [...auxiliaryBrowsers.values()]) {
       if (!browser.window.isDestroyed()) browser.window.close();
     }
-    for (const { view } of [...tabs.values()]) {
-      if (!view.webContents.isDestroyed()) view.webContents.close();
+    for (const tab of [...tabs.values()]) {
+      liveTabWebContents(tab)?.close();
     }
     tabs.clear();
     activeTabId = null;
@@ -4584,7 +4600,7 @@ app.whenReady().then(async () => {
         event.returnValue = null;
         return;
       }
-      const owner = [...tabs.values()].find(({ view }) => !view.webContents.isDestroyed() && view.webContents === event.sender);
+      const owner = [...tabs.values()].find((tab) => liveTabWebContents(tab) === event.sender);
       const origin = owner ? normalizePermissionOrigin(event.senderFrame.url || owner.info.url) : null;
       event.returnValue = origin ? permissionPromptStatesForOrigin(origin) : null;
     } catch {
@@ -4648,7 +4664,7 @@ app.whenReady().then(async () => {
     let origin: string | null = null;
     let topFrame: Electron.WebFrameMain | null = null;
     try { topFrame = request.frame?.top ?? null; origin = normalizePermissionOrigin(topFrame?.url ?? request.securityOrigin); } catch { /* stale frame */ }
-    const owner = topFrame ? [...tabs.values()].find(({ view }) => !view.webContents.isDestroyed() && view.webContents.mainFrame === topFrame) : undefined;
+    const owner = topFrame ? [...tabs.values()].find((tab) => liveTabWebContents(tab)?.mainFrame === topFrame) : undefined;
     if (!origin || !owner || !isSecurePermissionOrigin(origin)) { callback(null); return; }
     requestDisplaySourceSelection(owner.view.webContents, origin, request, callback);
   });
