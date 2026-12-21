@@ -1220,7 +1220,7 @@ function layoutTabs() {
   const { width, height } = mainWindow.getContentBounds();
   const fullscreen = htmlFullscreenTabId === activeTabId;
   active.view.setBounds(tabViewBounds({ width, height, top: contentTopOffset(TOOLBAR_HEIGHT, panelHeight), fullscreen }));
-  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible && !permissionPromptOpen);
+  active.view.setVisible(!capturePreviewVisible && !rendererContentOverlayVisible);
 }
 
 function requestAddressBarFocus(select = true) {
@@ -3163,7 +3163,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'cancel_search_suggestions', 'list_bookmark_folders',
       'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download', 'download_action', 'retry_download', 'remove_download', 'trash_download', 'check_download_files',
       'move_bookmark', 'update_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
-      'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_session',
+      'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'check_updates', 'open_update_window', 'download_update', 'install_update', 'clear_all_data', 'close_session',
     ]),
     history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
     selection: new Set(['finish_area_capture', 'cancel_area_capture']),
@@ -4028,6 +4028,10 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       pendingLoginCandidates.delete(String(args.token ?? ''));
       if (loginPromptWindow && !loginPromptWindow.isDestroyed()) loginPromptWindow.close();
       return true;
+    case 'open_update_window': {
+      openUpdateWindow();
+      return;
+    }
     case 'check_updates': {
       if (!app.isPackaged && !devUpdateFeedUrl) { sendUpdateWindowState('error', { message: 'Geliştirme sürümünde güncelleme denetlenemez.' }); return; }
       openUpdateWindow();

@@ -168,6 +168,7 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [downloadFlash, setDownloadFlash] = useState(false);
   const [notice, setNotice] = useState('');
+  const [updateBadge, setUpdateBadge] = useState<{ state: 'available' | 'downloading' | 'downloaded'; version?: string; percent?: number } | null>(null);
   const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
   const [sitePermissionPrompt, setSitePermissionPrompt] = useState<SitePermissionPrompt | null>(null);
   const [displaySourcePrompt, setDisplaySourcePrompt] = useState<DisplaySourcePrompt | null>(null);
@@ -184,6 +185,8 @@ function App() {
   const barItemsRef = useRef<HTMLDivElement>(null);
   const barWidthCache = useRef(new Map<string, number>());
   const topbarRef = useRef<HTMLElement>(null);
+  const topBannerRef = useRef<HTMLDivElement>(null);
+  const toolbarHeightRef = useRef<number>(90);
   const closeCapturePreview = useCallback(() => {
     setCapturePreview(null);
     void invoke('set_capture_preview', { visible: false }).catch((error) => setNotice(String(error)));
@@ -454,14 +457,17 @@ function App() {
       listen<{ state: string; version?: string; percent?: number; message?: string }>('update-status', (event) => {
         const u = event.payload;
         if (u.state === 'available') {
-          setNotice(`${settings.language === 'tr' ? 'Yeni sürüm bulundu' : 'Update available'} ${u.version}`);
+          setUpdateBadge({ state: 'available', version: u.version });
         } else if (u.state === 'downloaded') {
-          setNotice(`${settings.language === 'tr' ? 'Güncelleme hazır' : 'Update ready'} ${u.version}`);
+          setUpdateBadge({ state: 'downloaded', version: u.version });
         } else if (u.state === 'downloading') {
-          setNotice(`${settings.language === 'tr' ? 'Güncelleme indiriliyor' : 'Downloading update'} ${u.percent}%`);
+          const percent = Math.max(0, Math.min(100, Math.round(Number(u.percent) || 0)));
+          setUpdateBadge({ state: 'downloading', version: u.version, percent });
         } else if (u.state === 'current') {
+          setUpdateBadge(null);
           setNotice(settings.language === 'tr' ? 'Bagin güncel.' : 'Bagin is up to date.');
         } else if (u.state === 'error') {
+          setUpdateBadge(null);
           setNotice(`${settings.language === 'tr' ? 'Güncelleme denetlenemedi' : 'Update check failed'}: ${u.message}`);
         }
       }),
@@ -978,19 +984,35 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [barItems, barShown, barCount === null]);
 
+  const syncPanelHeight = useCallback(() => {
+    const bannerHeight = Math.round(topBannerRef.current?.getBoundingClientRect().height ?? 0);
+    void invoke('set_panel_height', { height: toolbarHeightRef.current + bannerHeight }).catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     const el = topbarRef.current;
     if (!el) return;
     const report = () => {
       const height = Math.round(el.getBoundingClientRect().height);
+      toolbarHeightRef.current = height;
       document.documentElement.style.setProperty('--toolbar-height', `${height}px`);
       void invoke('set_toolbar_height', { height }).catch(() => undefined);
+      syncPanelHeight();
     };
     report();
     const observer = new ResizeObserver(report);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [syncPanelHeight]);
+
+  useEffect(() => {
+    const el = topBannerRef.current;
+    syncPanelHeight();
+    if (!el) return;
+    const observer = new ResizeObserver(syncPanelHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [sitePermissionPrompt, displaySourcePrompt, notice, syncPanelHeight]);
 
   useEffect(() => {
     void refreshBar();
@@ -1376,6 +1398,36 @@ function App() {
         </section>}
 
         <div className="right-actions">
+          {updateBadge && (
+            <button
+              className={`update-toolbar-badge is-${updateBadge.state}`}
+              type="button"
+              title={
+                updateBadge.state === 'downloading'
+                  ? (settings.language === 'tr' ? `Güncelleme indiriliyor ${updateBadge.percent ?? 0}%` : `Downloading update ${updateBadge.percent ?? 0}%`)
+                  : updateBadge.state === 'downloaded'
+                    ? (settings.language === 'tr' ? `Güncelleme hazır${updateBadge.version ? ` (${updateBadge.version})` : ''}` : `Update ready${updateBadge.version ? ` (${updateBadge.version})` : ''}`)
+                    : (settings.language === 'tr' ? `Yeni sürüm bulundu${updateBadge.version ? ` (${updateBadge.version})` : ''}` : `Update available${updateBadge.version ? ` (${updateBadge.version})` : ''}`)
+              }
+              aria-label={
+                updateBadge.state === 'downloading'
+                  ? (settings.language === 'tr' ? `Güncelleme indiriliyor ${updateBadge.percent ?? 0}%` : `Downloading update ${updateBadge.percent ?? 0}%`)
+                  : updateBadge.state === 'downloaded'
+                    ? (settings.language === 'tr' ? 'Güncelleme hazır, pencereyi aç' : 'Update ready, open window')
+                    : (settings.language === 'tr' ? 'Yeni sürüm bulundu, pencereyi aç' : 'Update available, open window')
+              }
+              onClick={() => void invoke('open_update_window').catch((error) => setNotice(String(error)))}
+            >
+              <span className="update-badge-dot" aria-hidden="true" />
+              <span>
+                {updateBadge.state === 'downloading'
+                  ? `${updateBadge.percent ?? 0}%`
+                  : updateBadge.state === 'downloaded'
+                    ? (settings.language === 'tr' ? 'Güncelle' : 'Update')
+                    : (settings.language === 'tr' ? 'Yeni sürüm' : 'Update')}
+              </span>
+            </button>
+          )}
           <button ref={screenshotButtonRef} className="icon-button" type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-haspopup="dialog" onClick={openScreenshotPanel}><Icon name="camera" /></button>
           <button className={`icon-button ${settings.adBlockEnabled ? 'button-selected' : ''}`} type="button" title={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-label={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-pressed={settings.adBlockEnabled} onClick={() => updateSetting('adBlockEnabled', !settings.adBlockEnabled)}><Icon name="shield" /></button>
           <button ref={downloadsButtonRef} className={`icon-button downloads-toolbar-button${downloadFlash ? ' downloads-flash' : ''}`} type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} aria-expanded={downloadsPopoverOpen} onClick={() => openDownloadsPanel()}><Icon name="download" />{downloads.some((item) => item.status === 'downloading' || item.status === 'paused') && <span className="download-live-dot" aria-hidden="true" />}</button>
@@ -1437,11 +1489,14 @@ function App() {
           </div>
         )}
       </header>
-      {sitePermissionPrompt && <section className="site-permission-prompt" role="alertdialog" aria-modal="true" aria-labelledby="permission-prompt-title">
-        <div><strong id="permission-prompt-title">{sitePermissionPrompt.origin}</strong><p>{settings.language === 'tr' ? 'şunu yapmak istiyor:' : 'wants to:'} {sitePermissionPrompt.permissions.map((permission) => ({ notifications: settings.language === 'tr' ? 'bildirim göndermek' : 'send notifications', geolocation: settings.language === 'tr' ? 'konumunuzu görmek' : 'access your location', camera: settings.language === 'tr' ? 'kamerayı kullanmak' : 'use the camera', microphone: settings.language === 'tr' ? 'mikrofonu kullanmak' : 'use the microphone', 'clipboard-read': settings.language === 'tr' ? 'panoyu okumak' : 'read the clipboard', midi: 'MIDI', 'display-capture': settings.language === 'tr' ? 'ekranı paylaşmak' : 'share your screen' } as Record<string, string>)[permission] ?? permission).join(', ')}</p></div>
-        <div className="site-permission-actions"><button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'block' })}>{settings.language === 'tr' ? 'Engelle' : 'Block'}</button>{sitePermissionPrompt.allowOnce && <button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'once' })}>{settings.language === 'tr' ? 'Bu sefer izin ver' : 'Allow this time'}</button>}<button type="button" className="primary-button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'allow' })}>{settings.language === 'tr' ? 'İzin ver' : 'Allow'}</button><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'dismiss' })}>×</button></div>
-      </section>}
-      {displaySourcePrompt && <section className="site-permission-prompt display-source-prompt" role="dialog" aria-modal="true" aria-labelledby="display-source-title"><div><strong id="display-source-title">{displaySourcePrompt.origin} — {settings.language === 'tr' ? 'paylaşılacak ekranı seçin' : 'choose a screen to share'}</strong><div className="display-source-list">{displaySourcePrompt.sources.map((source) => <button key={source.index} type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: source.index })}>{source.name}</button>)}</div></div><button type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: -1 })}>{settings.language === 'tr' ? 'İptal' : 'Cancel'}</button></section>}
+      <div className="top-banner-stack" ref={topBannerRef}>
+        {sitePermissionPrompt && <section className="site-permission-prompt" role="alertdialog" aria-modal="true" aria-labelledby="permission-prompt-title">
+          <div><strong id="permission-prompt-title">{sitePermissionPrompt.origin}</strong><p>{settings.language === 'tr' ? 'şunu yapmak istiyor:' : 'wants to:'} {sitePermissionPrompt.permissions.map((permission) => ({ notifications: settings.language === 'tr' ? 'bildirim göndermek' : 'send notifications', geolocation: settings.language === 'tr' ? 'konumunuzu görmek' : 'access your location', camera: settings.language === 'tr' ? 'kamerayı kullanmak' : 'use the camera', microphone: settings.language === 'tr' ? 'mikrofonu kullanmak' : 'use the microphone', 'clipboard-read': settings.language === 'tr' ? 'panoyu okumak' : 'read the clipboard', midi: 'MIDI', 'display-capture': settings.language === 'tr' ? 'ekranı paylaşmak' : 'share your screen' } as Record<string, string>)[permission] ?? permission).join(', ')}</p></div>
+          <div className="site-permission-actions"><button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'block' })}>{settings.language === 'tr' ? 'Engelle' : 'Block'}</button>{sitePermissionPrompt.allowOnce && <button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'once' })}>{settings.language === 'tr' ? 'Bu sefer izin ver' : 'Allow this time'}</button>}<button type="button" className="primary-button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'allow' })}>{settings.language === 'tr' ? 'İzin ver' : 'Allow'}</button><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'dismiss' })}>×</button></div>
+        </section>}
+        {displaySourcePrompt && <section className="site-permission-prompt display-source-prompt" role="dialog" aria-modal="true" aria-labelledby="display-source-title"><div><strong id="display-source-title">{displaySourcePrompt.origin} — {settings.language === 'tr' ? 'paylaşılacak ekranı seçin' : 'choose a screen to share'}</strong><div className="display-source-list">{displaySourcePrompt.sources.map((source) => <button key={source.index} type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: source.index })}>{source.name}</button>)}</div></div><button type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: -1 })}>{settings.language === 'tr' ? 'İptal' : 'Cancel'}</button></section>}
+        {notice && <div className="notice-strip" role="status"><span>{notice}</span><button type="button" className="notice-strip-close" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => setNotice('')}>×</button></div>}
+      </div>
       {popupListOpen && activeTab?.blockedPopupTargets?.length ? <aside className="popup-list-panel" role="dialog" aria-modal="true" aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'}><header><strong>{settings.language === 'tr' ? 'Açılır pencere engellendi' : 'Pop-up blocked'}</strong><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => setPopupListOpen(false)}>×</button></header><p>{settings.language === 'tr' ? 'Açılmayan bağlantılar:' : 'Blocked links:'}</p>{activeTab.blockedPopupTargets.map((target) => <div className="popup-target" key={target}><span title={target}>{target}</span><button type="button" onClick={() => void invoke('open_blocked_popup', { tabId: activeTab.id, url: target }).then(() => { setPopupListOpen(false); return refreshTabs(); }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bir kez aç' : 'Open once'}</button></div>)}<button type="button" onClick={() => void invoke('allow_site_popups').then(refreshTabs).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bu sitenin açılır pencerelerine her zaman izin ver' : 'Always allow pop-ups from this site'}</button></aside> : null}
       {settingsLoaded && !settings.setupComplete && <div className="first-run-backdrop">
         <section className="first-run-dialog" role="dialog" aria-modal="true" aria-labelledby="first-run-title">
@@ -1549,7 +1604,6 @@ function App() {
           </button>
         </section>
       )}
-      {notice && <div className="notice" role="status">{notice}</div>}
     </main>
   );
 }
