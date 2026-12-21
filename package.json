@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.78",
+  "version": "0.1.79",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
