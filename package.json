@@ -19,6 +19,7 @@
     "test:page-translation-performance": "npm run build && node electron/run-page-translation-benchmark.mjs",
     "build:web": "vite build --target chrome156",
     "test:site-permissions": "node --experimental-strip-types --test tests/site-permissions.test.ts",
+    "test:site-permissions-prompt": "node --experimental-strip-types --test tests/site-permissions-prompt.test.ts",
     "test:settings-defaults": "node --experimental-strip-types --test tests/default-settings.test.ts",
     "test:downloads": "node --experimental-strip-types --test tests/downloads.test.ts",
     "test:menu-settings": "node --experimental-strip-types --test tests/settings-menu.test.ts",

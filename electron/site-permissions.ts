@@ -47,3 +47,26 @@ export function resolveSitePermission(
   if (secureOnly.has(permission) && !isSecurePermissionOrigin(origin)) return 'block';
   return stored ?? defaultSitePermission(permission);
 }
+
+export const PROMPT_QUERY_PERMISSIONS = ['notifications', 'geolocation', 'camera', 'microphone'] as const;
+export type PromptQueryPermission = (typeof PROMPT_QUERY_PERMISSIONS)[number];
+
+export function mapPermissionsApiName(name: unknown): PromptQueryPermission | null {
+  return typeof name === 'string' && (PROMPT_QUERY_PERMISSIONS as readonly string[]).includes(name)
+    ? (name as PromptQueryPermission)
+    : null;
+}
+
+export function displayNotificationPermission(
+  setting: SitePermissionSetting,
+  nativePermission: 'default' | 'granted' | 'denied',
+): 'default' | 'granted' | 'denied' {
+  return nativePermission === 'denied' && setting === 'ask' ? 'default' : nativePermission;
+}
+
+export function displayPermissionsQueryState(
+  setting: SitePermissionSetting,
+  nativeState: 'prompt' | 'granted' | 'denied',
+): 'prompt' | 'granted' | 'denied' {
+  return nativeState === 'denied' && setting === 'ask' ? 'prompt' : nativeState;
+}

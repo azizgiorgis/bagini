@@ -15,7 +15,7 @@ import { acceptLanguageHeaderForLocale } from './user-agent-metadata.js';
 import { clientIdentityForUrl, metadataForIdentity, requestHeadersForUrl, transitionClientIdentity } from './google-user-agent.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
-import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
+import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, PROMPT_QUERY_PERMISSIONS, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { contentTopOffset, tabViewBounds } from './tab-bounds.js';
 import { barMenuSize, panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
@@ -1451,6 +1451,24 @@ function sitePermissionDecision(origin: string, permission: SitePermissionName):
   return resolveSitePermission(origin, permission, stored);
 }
 
+function permissionPromptStatesForOrigin(origin: string): Record<string, 'ask' | 'allow' | 'block'> {
+  const states: Record<string, 'ask' | 'allow' | 'block'> = {};
+  for (const permission of PROMPT_QUERY_PERMISSIONS) {
+    states[permission] = sitePermissionDecision(origin, permission);
+  }
+  return states;
+}
+
+function notifyPermissionStatesChanged(targetOrigin?: string) {
+  for (const tab of tabs.values()) {
+    if (tab.view.webContents.isDestroyed()) continue;
+    const origin = normalizePermissionOrigin(tab.info.url);
+    if (!origin) continue;
+    if (targetOrigin && origin !== targetOrigin) continue;
+    tab.view.webContents.send('bagini:permission-states-changed', permissionPromptStatesForOrigin(origin));
+  }
+}
+
 function activeSiteOrigin(): string {
   const tab = activeTabId ? tabs.get(activeTabId) : null;
   const origin = tab ? normalizePermissionOrigin(tab.info.url) : null;
@@ -1585,13 +1603,14 @@ function respondToSitePermissionPrompt(id: unknown, choice: unknown) {
   const prompt = [...pendingPermissionPrompts.values()].find((candidate) => candidate.id === id);
   if (!prompt || !['allow', 'block', 'once', 'dismiss'].includes(String(choice))) return;
   const decision = choice as 'allow' | 'block' | 'once' | 'dismiss';
-  if (decision === 'allow' || decision === 'block') {
-    for (const permission of prompt.permissions) database.setSitePermission(prompt.origin, permission, decision);
-  }
   pendingPermissionPrompts.delete(prompt.origin);
   for (const request of prompt.requests) {
     const onceAllowed = decision === 'once' && request.asked.every((permission) => ['camera', 'microphone', 'geolocation'].includes(permission));
     request.callback(decision === 'allow' || onceAllowed);
+  }
+  if (decision === 'allow' || decision === 'block') {
+    for (const permission of prompt.permissions) database.setSitePermission(prompt.origin, permission, decision);
+    setTimeout(() => notifyPermissionStatesChanged(prompt.origin), 20);
   }
   publishPermissionPrompt(null);
   emitTabs();
@@ -3237,6 +3256,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (!SITE_PERMISSION_NAMES.includes(args.permission) || !['ask', 'allow', 'block'].includes(args.setting)) throw new Error('Site izni geçersiz.');
       const origin = activeSiteOrigin();
       database.setSitePermission(origin, args.permission as SitePermissionName, args.setting);
+      notifyPermissionStatesChanged(origin);
       emitTabs();
       return siteInfoSnapshot();
     }
@@ -3248,6 +3268,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'reset_site_permissions': {
       const origin = activeSiteOrigin();
       database.resetSitePermissions(origin);
+      notifyPermissionStatesChanged(origin);
       emitTabs();
       return siteInfoSnapshot();
     }
@@ -3263,16 +3284,18 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     case 'set_global_site_permission': {
       if (!SITE_PERMISSION_NAMES.includes(args.permission) || !['ask', 'block'].includes(args.setting)) throw new Error('Varsayılan site izni geçersiz.');
       database.setSitePermissionDefault(args.permission as SitePermissionName, args.setting);
+      notifyPermissionStatesChanged();
       emitTabs();
       return;
     }
     case 'delete_site_permission_exception': {
       if (!SITE_PERMISSION_NAMES.includes(args.permission) || typeof args.origin !== 'string' || normalizePermissionOrigin(args.origin) !== args.origin) throw new Error('Site izni istisnası geçersiz.');
       database.deleteSitePermission(args.origin, args.permission as SitePermissionName);
+      notifyPermissionStatesChanged(args.origin);
       emitTabs();
       return;
     }
-    case 'reset_all_site_permissions': database.resetAllSitePermissions(); emitTabs(); return;
+    case 'reset_all_site_permissions': database.resetAllSitePermissions(); notifyPermissionStatesChanged(); emitTabs(); return;
     case 'set_third_party_cookies_blocked':
       if (typeof args.blocked !== 'boolean') throw new Error('Çerez ayarı geçersiz.');
       database.setThirdPartyCookiesBlocked(args.blocked);
@@ -4554,6 +4577,19 @@ app.whenReady().then(async () => {
     if (!tab || tab.info.id !== activeTabId || event.sender.isDestroyed()) return;
     try { if (!event.senderFrame || event.senderFrame.parent !== null) return; } catch { return; }
     changePageZoom(event.sender, direction === 'in' ? 1 : -1);
+  });
+  ipcMain.on('bagini:permission-prompt-state', (event) => {
+    try {
+      if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+        event.returnValue = null;
+        return;
+      }
+      const owner = [...tabs.values()].find(({ view }) => !view.webContents.isDestroyed() && view.webContents === event.sender);
+      const origin = owner ? normalizePermissionOrigin(event.senderFrame.url || owner.info.url) : null;
+      event.returnValue = origin ? permissionPromptStatesForOrigin(origin) : null;
+    } catch {
+      event.returnValue = null;
+    }
   });
   ipcMain.on('bagini:login-candidate', (event, candidate: unknown) => { if (loginE2eMode) console.info('LOGIN_TEST_STAGE candidate-received'); void offerPasswordSave(event, candidate).catch(() => {}); });
   ipcMain.on('bagini:login-form-ready', (event) => { if (loginE2eMode) console.info('LOGIN_TEST_STAGE form-ready'); void autofillSavedLogin(event).catch(() => {}); });
