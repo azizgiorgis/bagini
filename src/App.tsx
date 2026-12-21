@@ -9,7 +9,7 @@ import { AddressSuggestionGate } from './lib/address-suggestion-gate';
 import { SEARCH_SUGGESTION_DEBOUNCE_MS, SuggestionQuerySequence, applyLocalSuggestions, applyRemoteSuggestions, closesSuggestionList, inlineCompletion, moveSuggestionSelection, suggestionInputText, type AddressSuggestion } from './lib/address-suggestions';
 import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_SEARCH_ENGINE } from '../shared/default-settings';
 
-type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass'; zoom?: number; loading?: boolean; canGoBack?: boolean; canGoForward?: boolean; bookmarkable?: boolean; bookmarked?: boolean; errorPage?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
+type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass' | 'tls-error' | 'network-error'; zoom?: number; loading?: boolean; canGoBack?: boolean; canGoForward?: boolean; bookmarkable?: boolean; bookmarked?: boolean; errorPage?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
 type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
 type DisplaySourcePrompt = { id: string; origin: string; audioRequested: boolean; sources: { index: number; name: string }[] };
 type Settings = {
@@ -1289,13 +1289,17 @@ function App() {
 
         <div className="address-area" data-no-drag ref={addressAreaRef}>
           <form className="address-form" onSubmit={(event) => { addressEditingRef.current = false; closeSuggestions(); navigate(event, addressInputValue); }}>
-            {!bookmarkPage && activeTab?.security === 'insecure' && activeTab.url.startsWith('http://')
-              ? <button className="address-security address-insecure" type="button" title="Bu site güvenli değil. Bağlantı şifrelenmemiş" aria-label="Bu site güvenli değil. Bağlantı şifrelenmemiş" onClick={openSiteInfo}><Icon name="warning" /><span>{tr(settings.language, 'insecureLabel')}</span></button>
-              : !bookmarkPage && activeTab?.security === 'certificate-bypass'
-                ? <button className="address-security" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="warning" /></button>
-                : !bookmarkPage && activeTab?.security === 'secure' && activeTab.url.startsWith('https:')
-              ? <button className="address-security" type="button" title={tr(settings.language, 'sslInfo')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="lock" /></button>
-              : <Icon name="search" className="address-state" />}
+            {!bookmarkPage && activeTab?.security === 'tls-error'
+              ? <span className="address-security address-error-tls" role="status" title={settings.language === 'tr' ? 'Güvenli bağlantı kurulamadı' : 'Secure connection failed'} aria-label={tr(settings.language, 'insecureLabel')}><Icon name="warning" /><span>{tr(settings.language, 'insecureLabel')}</span></span>
+              : !bookmarkPage && activeTab?.security === 'network-error'
+                ? <span className="address-security address-error-network" role="status" title={settings.language === 'tr' ? 'Bağlantı hatası' : 'Connection error'} aria-label={settings.language === 'tr' ? 'Bağlantı hatası' : 'Connection error'}><Icon name="warning" /></span>
+                : !bookmarkPage && activeTab?.security === 'insecure' && activeTab.url.startsWith('http://')
+                  ? <button className="address-security address-insecure" type="button" title="Bu site güvenli değil. Bağlantı şifrelenmemiş" aria-label="Bu site güvenli değil. Bağlantı şifrelenmemiş" onClick={openSiteInfo}><Icon name="warning" /><span>{tr(settings.language, 'insecureLabel')}</span></button>
+                  : !bookmarkPage && activeTab?.security === 'certificate-bypass'
+                    ? <button className="address-security" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="warning" /></button>
+                    : !bookmarkPage && activeTab?.security === 'secure' && activeTab.url.startsWith('https:')
+                      ? <button className="address-security" type="button" title={tr(settings.language, 'sslInfo')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="lock" /></button>
+                      : <Icon name="search" className="address-state" />}
             {!bookmarkPage && activeTab && (activeTab.permissionPending || activeTab.permissionBlocked) && <button className={`address-security permission-indicator ${activeTab.permissionPending ? 'permission-pending' : ''}`} type="button" title={settings.language === 'tr' ? activeTab.permissionPending ? 'Bekleyen site izni' : 'Engellenen site izni' : activeTab.permissionPending ? 'Pending site permission' : 'Blocked site permission'} aria-label={settings.language === 'tr' ? 'Site bilgisi ve izinler' : 'Site information and permissions'} onClick={openSiteInfo}><Icon name={activeTab.permissionPending ? 'warning' : 'shield'} /></button>}
             {!bookmarkPage && activeTab?.blockedPopups ? <button className="address-security permission-indicator" type="button" title={settings.language === 'tr' ? `${activeTab.blockedPopups} açılır pencere engellendi` : `${activeTab.blockedPopups} pop-ups blocked`} aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'} onClick={() => setPopupListOpen((open) => !open)}><Icon name="warning" /><span>{activeTab.blockedPopups}</span></button> : null}
             <span className="address-input-wrap">

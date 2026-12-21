@@ -15,6 +15,18 @@ function fields(root: ParentNode = document): Fields {
   const username = inputs.slice(0, Math.max(index, 0)).reverse().find((input) => textTypes.has(input.type) && visible(input)) ?? null;
   return { username, password };
 }
+const NETWORK_ERROR_COMMANDS = new Set([
+  'dismiss_security_warning',
+  'retry_failed_navigation',
+  'continue_insecure_http',
+]);
+function isNetworkErrorPage(): boolean {
+  try {
+    return location.protocol === 'file:' && location.pathname.endsWith('/network-error.html') && window === window.top;
+  } catch {
+    return false;
+  }
+}
 function isLauncher(): boolean {
   function installPermissionPromptStateShim() {
   if (window !== window.top || !['http:', 'https:'].includes(location.protocol)) return;
@@ -388,6 +400,19 @@ try {
         const handler = (_event: Electron.IpcRendererEvent, settings: { theme: 'dark' | 'light' | 'system' }) => callback(settings);
         ipcRenderer.on('bagini:event:settings-changed', handler);
         return () => ipcRenderer.removeListener('bagini:event:settings-changed', handler);
+      },
+    });
+  }
+  if (isNetworkErrorPage()) {
+    contextBridge.exposeInMainWorld('baginErrorPage', {
+      invoke: (command: string, args: { id?: string } = {}) => {
+        if (!NETWORK_ERROR_COMMANDS.has(command)) {
+          return Promise.reject(new Error('Bu komut hata sayfası tarafından çağrılamaz.'));
+        }
+        return ipcRenderer.invoke('bagini:invoke', {
+          command,
+          args: { id: typeof args?.id === 'string' ? args.id : '' },
+        });
       },
     });
   }

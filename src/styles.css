@@ -111,8 +111,14 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .address-security.address-insecure { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; gap: 6px; width: auto; height: 24px; padding: 0 9px; border: 1px solid #806235; border-radius: 999px; background: #3b301f; color: #ffd08a; }
 .address-security.address-insecure:hover { border-color: #a67b40; background: #48391f; color: #ffe0aa; }
 .address-insecure span { font-size: 13px; line-height: 1; white-space: nowrap; }
-.address-form:has(input:focus) .address-insecure { display: none; }
-@container (max-width: 310px) { .address-security.address-insecure { width: 26px; height: 24px; flex-basis: 26px; padding: 0; } .address-security.address-insecure span { display: none; } }
+.address-form:has(input:focus) .address-insecure,
+.address-form:has(input:focus) .address-error-tls { display: none; }
+.address-security.address-error-tls { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; gap: 6px; width: auto; height: 24px; padding: 0 9px; border: 1px solid #9e4747; border-radius: 999px; background: #422124; color: #ffb5b5; cursor: default; }
+.address-security.address-error-tls:hover { background: #422124; color: #ffb5b5; }
+.address-security.address-error-tls span { font-size: 13px; line-height: 1; white-space: nowrap; }
+.address-security.address-error-network { color: #d6b274; cursor: default; }
+.address-security.address-error-network:hover { background: transparent; color: #d6b274; }
+@container (max-width: 310px) { .address-security.address-insecure, .address-security.address-error-tls { width: 26px; height: 24px; flex-basis: 26px; padding: 0; } .address-security.address-insecure span, .address-security.address-error-tls span { display: none; } }
 .address-form input { width: 100%; min-width: 0; height: 28px; border: 0; outline: none; background: transparent; color: var(--text); font-size: var(--fs-sm); user-select: text; }
 .address-row .icon-button { width: 32px; height: 32px; flex-basis: 32px; }
 .address-row .icon-button svg { width: 16px; height: 16px; }
@@ -592,6 +598,10 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-security:not(.address-insecure):hover { background: #e0e5ed; color: #171b22; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-security.address-insecure { border-color: #e2bd78; background: #fff4df; color: #754600; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-security.address-insecure:hover { border-color: #c98e35; background: #ffebc6; color: #613900; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-security.address-error-tls { border-color: #d98282; background: #fdecec; color: #8c1d1d; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-security.address-error-tls:hover { background: #fdecec; color: #8c1d1d; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-security.address-error-network { color: #8f5d00; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .address-security.address-error-network:hover { background: transparent; color: #8f5d00; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button.button-selected { background: #e1e7ef; color: #263243; border: 1px solid #c7d0dc; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-form,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .popover,

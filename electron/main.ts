@@ -20,7 +20,7 @@ import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { contentTopOffset, tabViewBounds } from './tab-bounds.js';
 import { barMenuSize, panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
 import { canOfferSelectedTextTranslation, debugTranslationLog, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, setTranslationDebugLogPath, translateText, translationPairForLanguages, TRANSLATION_STALL_TIMEOUT_MS, unloadTranslationModel, type TranslationPair } from './page-translation.js';
-import { classifyNavigationError } from './navigation-error.js';
+import { buildNavigationErrorCopy, classifyNavigationError } from './navigation-error.js';
 import { localFileUrlsFromArgs } from './open-file-args.js';
 import { externalSchemeFromUrl, webUrlsFromArgs } from './external-url-args.js';
 import { navigationAvailability } from './navigation-state.js';
@@ -1388,12 +1388,29 @@ function retryOfflineNavigation(id: string) {
 function showNavigationErrorPage(tab: BrowserTab, warning: CertificateWarning) {
   const id = tab.info.id;
   networkErrorPageTabs.add(id);
+  const language = browserLanguage();
+  const copy = buildNavigationErrorCopy({
+    code: warning.errorCode,
+    kind: warning.errorKind,
+    host: warning.host,
+    language,
+  });
   const query = {
     tabId: id,
     kind: warning.errorKind,
+    tone: copy.tone,
+    primaryAction: copy.primaryAction,
     code: warning.errorCode,
     host: warning.host,
-    language: browserLanguage(),
+    url: warning.url.slice(0, 512),
+    eyebrow: copy.eyebrow,
+    title: copy.title,
+    description: copy.description,
+    guidance: copy.guidance,
+    technical: copy.technical,
+    checks: JSON.stringify(copy.checks),
+    rawError: warning.error,
+    language,
     theme: database.settings().theme,
     httpFallbackAllowed: String(warning.httpFallbackAllowed),
   };
@@ -2760,6 +2777,12 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.on('page-title-updated', (_event, title) => {
     const tab = tabs.get(id);
     if (!tab) return;
+    if (networkErrorPageTabs.has(id)) {
+      const warningHost = certificateWarnings.get(id)?.host;
+      if (warningHost) tab.info.title = warningHost;
+      emitTabs();
+      return;
+    }
     const internalTitle = parseSettingsPageUrl(tab.info.url) ? (browserLanguage() === 'tr' ? 'Ayarlar' : 'Settings') : tab.info.url === 'bagini://downloads' ? (browserLanguage() === 'tr' ? 'İndirilenler' : 'Downloads') : null;
     const fallbackTitle = new URL(tab.info.url).hostname || (tab.localFile ? path.basename(fileURLToPath(tab.info.url)) : '');
     tab.info.title = internalTitle ?? (title.slice(0, 160) || fallbackTitle);
@@ -2799,7 +2822,12 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       };
       certificateWarnings.set(id, warning);
       current.info.url = warning.url;
-      current.info.security = target.protocol === 'http:' ? 'insecure' : undefined;
+      current.info.title = warning.host || current.info.title;
+      current.info.security = classification.kind === 'tls'
+        ? 'tls-error'
+        : target.protocol === 'http:'
+          ? 'insecure'
+          : 'network-error';
       if (classification.kind === 'offline' || classification.kind === 'dns') {
         offlineRetryTabs.set(id, { url: warning.url, generation: mainNavigationGeneration.get(id) ?? 0 });
       }
@@ -3544,7 +3572,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       networkErrorPageTabs.delete(id);
       offlineRetryTabs.delete(id);
       item.info.url = warning.previousUrl ?? 'bagini://newtab';
-      item.info.security = isWebUrl(item.info.url)?.protocol === 'http:' ? 'insecure' : 'secure';
+      const restoredWebUrl = isWebUrl(item.info.url);
+      item.info.security = !restoredWebUrl ? undefined : restoredWebUrl.protocol === 'http:' ? 'insecure' : 'secure';
       layoutTabs();
       emitTabs();
       const previous = warning.previousUrl && isWebUrl(warning.previousUrl);

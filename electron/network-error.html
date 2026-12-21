@@ -12,16 +12,30 @@
 <body>
   <main>
     <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg></div>
-    <p id="eyebrow"></p>
+    <p id="eyebrow" class="eyebrow"></p>
     <h1 id="title"></h1>
     <div class="description" id="description"></div>
-    <div class="host" id="host"></div>
-    <div class="code" id="code"></div>
+    <p class="guidance" id="guidance"></p>
     <div class="actions">
-      <button id="back"></button>
-      <button id="retry" class="primary"></button>
-      <button id="http" class="danger" hidden></button>
+      <button id="advanced-toggle" type="button" class="secondary-link" aria-expanded="false" aria-controls="advanced-panel"></button>
+      <div class="primary-actions">
+        <button id="back" type="button"></button>
+        <button id="retry" type="button"></button>
+      </div>
     </div>
+    <section id="advanced-panel" class="advanced-panel" hidden>
+      <p id="technical" class="technical"></p>
+      <dl class="meta-grid">
+        <div><dt id="code-label"></dt><dd id="code" class="mono"></dd></div>
+        <div><dt id="url-label"></dt><dd id="validated-url" class="mono"></dd></div>
+      </dl>
+      <p id="checks-label" class="checks-label"></p>
+      <ul id="checks" class="checks"></ul>
+      <div id="http-fallback-box" class="http-fallback-box" hidden>
+        <p id="http-warning" class="http-warning"></p>
+        <button id="http" type="button" class="danger"></button>
+      </div>
+    </section>
   </main>
   <script src="./network-error.js"></script>
 </body>
