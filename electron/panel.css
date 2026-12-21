@@ -254,6 +254,16 @@ body:has(.settings-fullpage) { min-width: 0; overflow: auto; }
 .settings-engine-fields { display: flex; width: 100%; gap: 7px; }
 .settings-engine-fields input { height: 36px; min-width: 0; flex: 1; padding: 0 9px; }
 .settings-engine-fields button { min-height: 36px; }
+.settings-location-card { align-items: flex-start; flex-direction: column; }
+.settings-location-controls { display: flex; flex-direction: column; width: 100%; gap: 8px; }
+.settings-location-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.settings-location-toggle input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+.settings-location-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; width: 100%; }
+.settings-location-fields input { height: 36px; min-width: 0; padding: 0 9px; }
+.settings-location-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.settings-location-actions button { min-height: 34px; }
+.settings-location-actions .settings-status { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+@media (max-width: 560px) { .settings-location-fields { grid-template-columns: minmax(0, 1fr); } }
 .settings-never-sites { display: flex; align-items: center; }
 .settings-category-card[hidden], .settings-row-card[hidden], .settings-nav a[hidden], [hidden] { display: none !important; }
 .settings-fullpage .settings-search:focus-visible, .settings-fullpage .settings-nav a:focus-visible, .settings-fullpage .settings-row-card button:focus-visible, .settings-fullpage .settings-row-card select:focus-visible, .settings-fullpage .settings-row-card input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

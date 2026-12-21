@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-const allowedEvents = new Set(['tabs-changed', 'open-link-new-tab', 'new-tab-request', 'focus-address-bar', 'downloads-changed', 'download-changed', 'download-removed', 'downloads-refresh', 'open-history', 'history-changed', 'panel-opened', 'panel-closed', 'settings-changed', 'screenshot-preview', 'update-status', 'aux-state', 'address-suggestions', 'address-suggestions-closed', 'credential-saved', 'translation-ui-error', 'site-permission-prompt', 'display-source-prompt', 'find-init', 'find-result', 'find-step', 'ipc-rejected', 'bookmark-edit-request']);
+const allowedEvents = new Set(['tabs-changed', 'open-link-new-tab', 'new-tab-request', 'focus-address-bar', 'downloads-changed', 'download-changed', 'download-removed', 'downloads-refresh', 'open-history', 'history-changed', 'panel-opened', 'panel-closed', 'settings-changed', 'screenshot-preview', 'update-status', 'aux-state', 'address-suggestions', 'address-suggestions-closed', 'credential-saved', 'translation-ui-error', 'geolocation-notice', 'site-permission-prompt', 'display-source-prompt', 'find-init', 'find-result', 'find-step', 'ipc-rejected', 'bookmark-edit-request']);
 const invokeMain = (command: string, args?: Record<string, unknown>) =>
   ipcRenderer.invoke('bagini:invoke', { command, args });
 

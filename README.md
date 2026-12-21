@@ -39,6 +39,13 @@ Windows ve macOS paketleri ilgili işletim sistemi runner'ında derlenmelidir. R
 
 Bagin'in SQLite veritabanı ve Chromium profili Electron'un uygulama veri dizininde tutulur. Varsayılan dizin Linux'ta `~/.local/share/app.bagini.browser`, macOS'ta `~/Library/Application Support/app.bagini.browser`, Windows'ta `%APPDATA%/app.bagini.browser` konumudur. Ayarlardaki veri temizleme seçenekleri çerezleri, önbelleği ve oturum verilerini yönetir.
 
+## Konum (Geolocation)
+
+Açık kaynak Bagin paketlerinde gömülü bir Google API anahtarı bulunmaz. Bu nedenle varsayılan ağ konum sağlayıcısı (`googleapis.com`) anahtar olmadan `403` döndürebilir.
+
+- **Manuel konum (önerilen):** **Ayarlar → Gizlilik ve güvenlik → Manuel konum** bölümünden isteğe bağlı olarak yerel enlem/boylam girebilirsiniz. Bu koordinatlar varsayılan olarak kapalıdır ve yalnızca Konum izni **"İzin ver"** olan güvenli sitelere (`https://` veya `localhost`/`127.0.0.1`) sunulur.
+- **Kendi API anahtarınız:** Gelişmiş kullanıcılar `GOOGLE_API_KEY` ortam değişkenini tanımlayarak Chromium'un yerleşik ağ konum sağlayıcısını kullanabilir. Bagin hiçbir zaman kod içine veya pakete API anahtarı gömmez.
+
 ## Kod imzalama
 
 Windows paketlerinin kaynağı, onay akışı ve mevcut SignPath durumu için [CODE_SIGNING.md](CODE_SIGNING.md) dosyasına bakın.

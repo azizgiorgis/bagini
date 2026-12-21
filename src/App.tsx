@@ -432,6 +432,14 @@ function App() {
   }, []);
 
   useEffect(() => {
+    let stop: UnlistenFn | undefined;
+    void listen<{ message: string }>('geolocation-notice', (event) => {
+      setNotice(event.payload.message);
+    }).then((unlisten) => { stop = unlisten; }).catch(() => undefined);
+    return () => stop?.();
+  }, []);
+
+  useEffect(() => {
     const handleOnline = () => { void invoke('network_online').catch(() => undefined); };
     window.addEventListener('online', handleOnline);
     return () => window.removeEventListener('online', handleOnline);

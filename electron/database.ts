@@ -4,6 +4,12 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_SEARCH_ENGINE } from '../shared/default-settings.js';
 
+const DEFAULT_MANUAL_LOCATION_ACCURACY = 100;
+const MAX_MANUAL_LOCATION_LABEL_LENGTH = 80;
+const isValidLatitude = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= -90 && value <= 90;
+const isValidLongitude = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= -180 && value <= 180;
+const isValidAccuracy = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 100_000;
+
 export type Settings = {
   searchEngine: string;
   clearDataOnClose: boolean;
@@ -18,6 +24,11 @@ export type Settings = {
   pageTranslationEnabled: boolean;
   translationTargetLanguage: 'tr' | 'en';
   translationNeverSites: string[];
+  manualLocationEnabled: boolean;
+  manualLocationLatitude: number | null;
+  manualLocationLongitude: number | null;
+  manualLocationAccuracy: number;
+  manualLocationLabel: string;
 };
 export type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 export type Bookmark = { id: number; title: string; url: string; folder: string | null; folderId: number | null; sortOrder: number; createdAt: string };
@@ -167,15 +178,47 @@ export class LocalDatabase {
       pageTranslationEnabled: values.get('page_translation_enabled') !== 'false',
       translationTargetLanguage: values.get('translation_target_language') === 'en' ? 'en' : 'tr',
       translationNeverSites: (() => { try { const sites = JSON.parse(values.get('translation_never_sites') ?? '[]'); return Array.isArray(sites) ? sites.filter((site): site is string => typeof site === 'string' && /^[a-z0-9.-]{1,253}$/i.test(site)) : []; } catch { return []; } })(),
+      manualLocationEnabled: values.get('manual_location_enabled') === 'true',
+      manualLocationLatitude: (() => {
+        const raw = values.get('manual_location_latitude');
+        if (raw === undefined || raw === '') return null;
+        const parsed = Number(raw);
+        return isValidLatitude(parsed) ? parsed : null;
+      })(),
+      manualLocationLongitude: (() => {
+        const raw = values.get('manual_location_longitude');
+        if (raw === undefined || raw === '') return null;
+        const parsed = Number(raw);
+        return isValidLongitude(parsed) ? parsed : null;
+      })(),
+      manualLocationAccuracy: (() => {
+        const raw = values.get('manual_location_accuracy');
+        if (raw === undefined || raw === '') return DEFAULT_MANUAL_LOCATION_ACCURACY;
+        const parsed = Number(raw);
+        return isValidAccuracy(parsed) ? parsed : DEFAULT_MANUAL_LOCATION_ACCURACY;
+      })(),
+      manualLocationLabel: (values.get('manual_location_label') ?? '').slice(0, MAX_MANUAL_LOCATION_LABEL_LENGTH),
     };
   }
 
   updateSettings(values: Partial<Settings>): Settings {
-    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language', 'theme', 'bookmarkBarMode', 'accentColor', 'pageTranslationEnabled', 'translationTargetLanguage', 'translationNeverSites']);
+    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language', 'theme', 'bookmarkBarMode', 'accentColor', 'pageTranslationEnabled', 'translationTargetLanguage', 'translationNeverSites', 'manualLocationEnabled', 'manualLocationLatitude', 'manualLocationLongitude', 'manualLocationAccuracy', 'manualLocationLabel']);
     if (Object.keys(values).some((key) => !known.has(key))) throw new Error('Bilinmeyen ayar alanı.');
     if (values.searchEngine !== undefined && (typeof values.searchEngine !== 'string' || !this.searchEngines().some((engine) => engine.id === values.searchEngine))) throw new Error('Arama motoru seçimi geçersiz.');
-    for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'pageTranslationEnabled'] as const) {
+    for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'pageTranslationEnabled', 'manualLocationEnabled'] as const) {
       if (values[key] !== undefined && typeof values[key] !== 'boolean') throw new Error(`${key} ayarı boolean olmalı.`);
+    }
+    if (values.manualLocationLatitude !== undefined && values.manualLocationLatitude !== null && !isValidLatitude(values.manualLocationLatitude)) {
+      throw new Error('Enlem -90 ile 90 arasında olmalı.');
+    }
+    if (values.manualLocationLongitude !== undefined && values.manualLocationLongitude !== null && !isValidLongitude(values.manualLocationLongitude)) {
+      throw new Error('Boylam -180 ile 180 arasında olmalı.');
+    }
+    if (values.manualLocationAccuracy !== undefined && !isValidAccuracy(values.manualLocationAccuracy)) {
+      throw new Error('Konum doğruluğu 1 ile 100000 metre arasında olmalı.');
+    }
+    if (values.manualLocationLabel !== undefined && (typeof values.manualLocationLabel !== 'string' || values.manualLocationLabel.length > MAX_MANUAL_LOCATION_LABEL_LENGTH)) {
+      throw new Error('Konum etiketi geçersiz.');
     }
     if (values.language !== undefined && values.language !== 'tr' && values.language !== 'en') throw new Error('Dil seçimi geçersiz.');
     if (values.translationTargetLanguage !== undefined && values.translationTargetLanguage !== 'tr' && values.translationTargetLanguage !== 'en') throw new Error('Çeviri hedef dili geçersiz.');
@@ -197,6 +240,11 @@ export class LocalDatabase {
     if (values.pageTranslationEnabled !== undefined) set.run('page_translation_enabled', String(values.pageTranslationEnabled));
     if (values.translationTargetLanguage !== undefined) set.run('translation_target_language', values.translationTargetLanguage);
     if (values.translationNeverSites !== undefined) set.run('translation_never_sites', JSON.stringify([...new Set(values.translationNeverSites.map((site) => site.toLowerCase()))]));
+    if (values.manualLocationEnabled !== undefined) set.run('manual_location_enabled', String(values.manualLocationEnabled));
+    if (values.manualLocationLatitude !== undefined) set.run('manual_location_latitude', values.manualLocationLatitude === null ? '' : String(values.manualLocationLatitude));
+    if (values.manualLocationLongitude !== undefined) set.run('manual_location_longitude', values.manualLocationLongitude === null ? '' : String(values.manualLocationLongitude));
+    if (values.manualLocationAccuracy !== undefined) set.run('manual_location_accuracy', String(values.manualLocationAccuracy));
+    if (values.manualLocationLabel !== undefined) set.run('manual_location_label', values.manualLocationLabel.trim().slice(0, MAX_MANUAL_LOCATION_LABEL_LENGTH));
     return this.settings();
   }
 

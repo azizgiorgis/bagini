@@ -111,7 +111,8 @@ export async function renderSettings({ call, tr, esc, shell, notice, setTheme, p
   const appearanceContent = theme + bookmarksBar + accent + language + zoom + sectionError('zoom');
   const startupContent = `<div class="settings-row-card" data-category="startup" data-setting-search="${esc(tr('Başlangıçta açılacak sayfa Son sekmeler Başlatıcı','Startup page Previous tabs Launcher'))}"><div class="settings-row-copy"><strong>${tr('Başlangıçta açılacak sayfa','Page to open at startup')}</strong><small>${tr('Başlatıcı veya son açık sekmeler.','Launcher or previously open tabs.')}</small></div><div class="settings-row-control startup-choice"><label><input type="radio" name="restoreLastTabs" value="false" ${settings.restoreLastTabs?'':'checked'}>${tr('Başlatıcı','Launcher')}</label><label><input type="radio" name="restoreLastTabs" value="true" ${settings.restoreLastTabs?'checked':''}>${tr('Son sekmeler','Previous tabs')}</label></div></div>`;
   const searchContent = row('searchEngine',tr('Arama motoru','Search engine'),tr('Adres çubuğundan yapılan aramalarda kullanılır.','Used for address bar searches.'),`<select id="engine">${enginesHtml}</select>`) + sectionError('search') + `<div class="settings-row-card settings-engine-add" data-category="search-settings" data-setting-search="${esc(tr('Arama motoru ekle Adres sorgu','Add search engine URL query'))}"><div class="settings-row-copy"><strong>${tr('Arama motoru ekle','Add search engine')}</strong><small>${tr('HTTPS adresinde {query} yer tutucusunu kullanın.','Use the {query} placeholder in an HTTPS URL.')}</small></div><div class="settings-engine-fields"><input type="text" id="engineName" placeholder="${tr('Ad','Name')}"><input type="text" id="engineTemplate" placeholder="https://example.com/search?q={query}" aria-label="${tr('Arama adresi','Search URL')}"><button class="button" id="addEngine">${tr('Ekle','Add')}</button></div></div><div id="customEngineList">${engines.filter((engine)=>!engine.builtIn).map((engine)=>`<div class="settings-row-card" data-category="search-settings" data-setting-search="${esc(`${engine.name} ${engine.template}`)}"><div class="settings-row-copy"><strong>${esc(engine.name)}</strong><small>${esc(engine.template)}</small></div><button class="icon" data-remove-engine="${esc(engine.id)}" title="${tr('Sil','Remove')}">×</button></div>`).join('')}</div>`;
-  const privacyContent = action('siteSettings',tr('Site ayarları','Site settings'),tr('İzinleri, çerezleri ve site istisnalarını yönetin.','Manage permissions, cookies, and site exceptions.'),tr('Aç','Open')) + checkbox('clearDataOnClose',tr('Kapanışta verileri temizle','Clear data on close'),tr('Çerezler, önbellek ve oturum verileri.','Cookies, cache, and session data.')) + row('recordingPaused',tr('Geçmiş ve yeni kayıtları durdur','Pause history and new saves'),settings.recordingPaused?tr('Duraklatıldı','Paused'):tr('Geçmiş kaydı açık.','History recording is on.'),`<input id="recordingPause" type="checkbox" ${settings.recordingPaused?'checked':''}>`) + checkbox('adBlockEnabled',tr('Reklamları gizle','Hide ads'),tr('Yerel filtre listesi kullanılır.','Uses the local filter list.')) + action('history',tr('Geçmiş','History'),tr('Bu cihazda saklanan gezinme geçmişini açın.','Open browsing history stored on this device.'),tr('Geçmişi aç','Open history')) + action('clearAll',tr('Göz atma verilerini sil','Clear browsing data'),tr('Bu cihazdaki yerel verileri ve yer imlerini temizler.','Clears local data and bookmarks from this device.'),tr('Verileri temizle','Clear data'));
+  const manualLocationCard = `<div class="settings-row-card settings-location-card" data-category="privacy" data-setting-search="${esc(tr('Manuel konum enlem boylam doğruluk geolocation Manual location latitude longitude accuracy'))}"><div class="settings-row-copy"><strong>${tr('Manuel konum (isteğe bağlı)','Manual location (optional)')}</strong><small>${tr('Açık kaynak sürümde Google konum anahtarı gömülü değildir. Yalnızca Konum izni "İzin ver" olan güvenli sitelere yerel koordinat verir.','Open-source builds do not embed a Google location key. Shares local coordinates only with secure sites allowed to use Location.')}</small></div><div class="settings-location-controls"><label class="settings-location-toggle"><input id="manualLocationEnabled" type="checkbox" ${settings.manualLocationEnabled?'checked':''}><span>${tr('Manuel konumu kullan','Use manual location')}</span></label><div class="settings-location-fields"><input id="manualLocationLatitude" type="number" step="any" min="-90" max="90" placeholder="${tr('Enlem (-90..90)','Latitude (-90..90)')}" aria-label="${tr('Enlem','Latitude')}" value="${settings.manualLocationLatitude ?? ''}"><input id="manualLocationLongitude" type="number" step="any" min="-180" max="180" placeholder="${tr('Boylam (-180..180)','Longitude (-180..180)')}" aria-label="${tr('Boylam','Longitude')}" value="${settings.manualLocationLongitude ?? ''}"><input id="manualLocationAccuracy" type="number" step="1" min="1" max="100000" placeholder="${tr('Doğruluk (m)','Accuracy (m)')}" aria-label="${tr('Doğruluk (metre)','Accuracy (meters)')}" value="${settings.manualLocationAccuracy ?? 100}"><input id="manualLocationLabel" type="text" maxlength="80" placeholder="${tr('Etiket / şehir (isteğe bağlı)','Label / city (optional)')}" aria-label="${tr('Konum etiketi','Location label')}" value="${esc(settings.manualLocationLabel || '')}"></div><div class="settings-location-actions"><button class="button" id="saveManualLocation" type="button">${tr('Kaydet','Save')}</button><button class="button" id="clearManualLocation" type="button">${tr('Temizle','Clear')}</button><span class="settings-status" id="manualLocationStatus" role="status" aria-live="polite"></span></div></div></div>`;
+  const privacyContent = action('siteSettings',tr('Site ayarları','Site settings'),tr('İzinleri, çerezleri ve site istisnalarını yönetin.','Manage permissions, cookies, and site exceptions.'),tr('Aç','Open')) + manualLocationCard + checkbox('clearDataOnClose',tr('Kapanışta verileri temizle','Clear data on close'),tr('Çerezler, önbellek ve oturum verileri.','Cookies, cache, and session data.')) + row('recordingPaused',tr('Geçmiş ve yeni kayıtları durdur','Pause history and new saves'),settings.recordingPaused?tr('Duraklatıldı','Paused'):tr('Geçmiş kaydı açık.','History recording is on.'),`<input id="recordingPause" type="checkbox" ${settings.recordingPaused?'checked':''}>`) + checkbox('adBlockEnabled',tr('Reklamları gizle','Hide ads'),tr('Yerel filtre listesi kullanılır.','Uses the local filter list.')) + action('history',tr('Geçmiş','History'),tr('Bu cihazda saklanan gezinme geçmişini açın.','Open browsing history stored on this device.'),tr('Geçmişi aç','Open history')) + action('clearAll',tr('Göz atma verilerini sil','Clear browsing data'),tr('Bu cihazdaki yerel verileri ve yer imlerini temizler.','Clears local data and bookmarks from this device.'),tr('Verileri temizle','Clear data'));
   const passwordsContent = action('passwordManager',tr('Parola kasası','Password manager'),tr('Kayıtlı girişleri cihazınızda yönetin.','Manage saved sign-ins on this device.'),tr('Parolaları aç','Open passwords'));
   const downloadsContent = action('downloads',tr('İndirmeler','Downloads'),tr(`${downloads.length} kayıt bu cihazda tutuluyor.`,`${downloads.length} records are stored on this device.`),tr('İndirmeleri aç','Open downloads')) + sectionError('downloads');
   const neverSites = settings.translationNeverSites?.length ? `<div class="settings-row-card" data-category="translation" data-setting-search="${tr('Bu siteleri çevirme','Sites never translated')}"><div class="settings-row-copy"><strong>${tr('Çevrilmeyecek siteler','Sites never translated')}</strong><small>${settings.translationNeverSites.map(esc).join(', ')}</small></div><div class="settings-never-sites">${settings.translationNeverSites.map(site=>`<button class="icon" data-remove-translation-site="${esc(site)}" title="${tr('Listeden çıkar','Remove from list')}">×</button>`).join('')}</div></div>` : '';
@@ -179,6 +180,56 @@ export async function renderSettings({ call, tr, esc, shell, notice, setTheme, p
   document.getElementById('translationTargetLanguage').addEventListener('change',async(event)=>{try{await call('update_settings',{translationTargetLanguage:event.target.value})}catch(error){notice(String(error))}});
   document.querySelectorAll('[data-remove-translation-site]').forEach((button)=>button.addEventListener('click',async()=>{try{await call('update_settings',{translationNeverSites:settings.translationNeverSites.filter(site=>site!==button.dataset.removeTranslationSite)});location.reload()}catch(error){notice(String(error))}}));
   document.getElementById('recordingPause').addEventListener('change',async(event)=>{try{const updated=await call('set_recording_paused',{paused:event.target.checked});settings.recordingPaused=updated.recordingPaused}catch(error){notice(String(error))}});
+  const locToggle = document.getElementById('manualLocationEnabled');
+  const locLat = document.getElementById('manualLocationLatitude');
+  const locLng = document.getElementById('manualLocationLongitude');
+  const locAcc = document.getElementById('manualLocationAccuracy');
+  const locLabel = document.getElementById('manualLocationLabel');
+  const locStatus = document.getElementById('manualLocationStatus');
+  const readManualLocationDraft = () => {
+    const latRaw = locLat.value.trim();
+    const lngRaw = locLng.value.trim();
+    const accRaw = locAcc.value.trim();
+    const latitude = latRaw === '' ? null : Number(latRaw);
+    const longitude = lngRaw === '' ? null : Number(lngRaw);
+    const accuracy = accRaw === '' ? 100 : Number(accRaw);
+    if (latitude !== null && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90)) throw new Error(tr('Enlem -90 ile 90 arasında olmalı.','Latitude must be between -90 and 90.'));
+    if (longitude !== null && (!Number.isFinite(longitude) || longitude < -180 || longitude > 180)) throw new Error(tr('Boylam -180 ile 180 arasında olmalı.','Longitude must be between -180 and 180.'));
+    if (!Number.isFinite(accuracy) || accuracy < 1 || accuracy > 100000) throw new Error(tr('Doğruluk 1 ile 100000 arasında olmalı.','Accuracy must be between 1 and 100000.'));
+    if (locToggle.checked && (latitude === null || longitude === null)) throw new Error(tr('Manuel konumu açmak için enlem ve boylam girin.','Enter latitude and longitude to enable manual location.'));
+    return { manualLocationEnabled: locToggle.checked, manualLocationLatitude: latitude, manualLocationLongitude: longitude, manualLocationAccuracy: accuracy, manualLocationLabel: locLabel.value.trim().slice(0, 80) };
+  };
+  locToggle?.addEventListener('change', async () => {
+    if (!locToggle.checked) {
+      try {
+        await call('update_settings', { manualLocationEnabled: false });
+        if (locStatus) locStatus.textContent = tr('Manuel konum kapatıldı.','Manual location disabled.');
+      } catch (error) { notice(String(error)); }
+      return;
+    }
+    try {
+      await call('update_settings', readManualLocationDraft());
+      if (locStatus) locStatus.textContent = tr('Manuel konum etkinleştirildi.','Manual location enabled.');
+    } catch (error) {
+      locToggle.checked = false;
+      if (locStatus) locStatus.textContent = error instanceof Error ? error.message : String(error);
+    }
+  });
+  document.getElementById('saveManualLocation')?.addEventListener('click', async () => {
+    try {
+      await call('update_settings', readManualLocationDraft());
+      if (locStatus) locStatus.textContent = tr('Konum ayarları kaydedildi.','Location settings saved.');
+    } catch (error) {
+      if (locStatus) locStatus.textContent = error instanceof Error ? error.message : String(error);
+    }
+  });
+  document.getElementById('clearManualLocation')?.addEventListener('click', async () => {
+    try {
+      await call('update_settings', { manualLocationEnabled: false, manualLocationLatitude: null, manualLocationLongitude: null, manualLocationAccuracy: 100, manualLocationLabel: '' });
+      locToggle.checked = false; locLat.value = ''; locLng.value = ''; locAcc.value = '100'; locLabel.value = '';
+      if (locStatus) locStatus.textContent = tr('Manuel konum temizlendi.','Manual location cleared.');
+    } catch (error) { notice(String(error)); }
+  });
   document.querySelectorAll('input[name="restoreLastTabs"]').forEach((element)=>element.addEventListener('change',async()=>{try{await call('update_settings',{restoreLastTabs:element.value==='true'})}catch(error){notice(String(error))}}));
   document.getElementById('engine').addEventListener('change',async(event)=>{try{await call('update_settings',{searchEngine:event.target.value})}catch(error){notice(String(error))}});
   const reopen = async()=>location.reload();

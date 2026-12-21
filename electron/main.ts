@@ -29,6 +29,7 @@ import { internalPageAction } from './internal-page-action.js';
 import { SETTINGS_PAGE_COMMANDS } from './settings-capabilities.js';
 import { MANUAL_RELEASES_URL, UPDATE_WINDOW_COMMANDS, canSenderInvokeCommand, resolveDevUpdateFeedUrl, resolveLinuxInstallMode } from './updater-helpers.js';
 import { liveTabWebContents, mapLiveTabs } from './tab-snapshot.js';
+import { resolveManualLocationForOrigin } from './geolocation-fallback.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -1366,6 +1367,7 @@ function activateTab(id: string) {
   activeTabId = id;
   layoutTabs();
   emitTabs();
+  notifyGeolocationStateChanged();
   retryOfflineNavigation(id);
 }
 
@@ -1496,6 +1498,36 @@ function notifyPermissionStatesChanged(targetOrigin?: string) {
     if (!origin) continue;
     if (targetOrigin && origin !== targetOrigin) continue;
     contents.send('bagini:permission-states-changed', permissionPromptStatesForOrigin(origin));
+  }
+}
+
+const lastGeolocationNoticeAt = new Map<string, number>();
+
+function geolocationFallbackStateForOrigin(origin: string | null) {
+  const hasApiKey = Boolean(process.env.GOOGLE_API_KEY?.trim());
+  const settings = database.settings();
+  const permission = origin ? sitePermissionDecision(origin, 'geolocation') : 'block';
+  return resolveManualLocationForOrigin({
+    origin,
+    permission,
+    manual: {
+      enabled: settings.manualLocationEnabled,
+      latitude: settings.manualLocationLatitude,
+      longitude: settings.manualLocationLongitude,
+      accuracy: settings.manualLocationAccuracy,
+      label: settings.manualLocationLabel,
+    },
+    hasApiKey,
+  });
+}
+
+function notifyGeolocationStateChanged(targetOrigin?: string) {
+  for (const tab of allBrowserTabs()) {
+    const contents = liveTabWebContents(tab);
+    if (!contents) continue;
+    const origin = normalizePermissionOrigin(tab.info.url);
+    if (targetOrigin && origin !== targetOrigin) continue;
+    contents.send('bagini:geolocation-state-changed', geolocationFallbackStateForOrigin(origin));
   }
 }
 
@@ -1640,7 +1672,10 @@ function respondToSitePermissionPrompt(id: unknown, choice: unknown) {
   }
   if (decision === 'allow' || decision === 'block') {
     for (const permission of prompt.permissions) database.setSitePermission(prompt.origin, permission, decision);
-    setTimeout(() => notifyPermissionStatesChanged(prompt.origin), 20);
+    setTimeout(() => {
+      notifyPermissionStatesChanged(prompt.origin);
+      notifyGeolocationStateChanged(prompt.origin);
+    }, 20);
   }
   publishPermissionPrompt(null);
   emitTabs();
@@ -2472,6 +2507,7 @@ async function clearAllLocalData(): Promise<boolean> {
   if (confirmation.response !== 1) return false;
   database.clearAll();
   adBlockEnabled = database.settings().adBlockEnabled;
+  notifyGeolocationStateChanged();
   await getBrowserSession().clearStorageData();
   await getBrowserSession().clearCache();
   emit('downloads-changed', []);
@@ -3302,6 +3338,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const origin = activeSiteOrigin();
       database.setSitePermission(origin, args.permission as SitePermissionName, args.setting);
       notifyPermissionStatesChanged(origin);
+      notifyGeolocationStateChanged(origin);
       emitTabs();
       return siteInfoSnapshot();
     }
@@ -3314,6 +3351,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const origin = activeSiteOrigin();
       database.resetSitePermissions(origin);
       notifyPermissionStatesChanged(origin);
+      notifyGeolocationStateChanged(origin);
       emitTabs();
       return siteInfoSnapshot();
     }
@@ -3330,6 +3368,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (!SITE_PERMISSION_NAMES.includes(args.permission) || !['ask', 'block'].includes(args.setting)) throw new Error('Varsayılan site izni geçersiz.');
       database.setSitePermissionDefault(args.permission as SitePermissionName, args.setting);
       notifyPermissionStatesChanged();
+      notifyGeolocationStateChanged();
       emitTabs();
       return;
     }
@@ -3337,10 +3376,11 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (!SITE_PERMISSION_NAMES.includes(args.permission) || typeof args.origin !== 'string' || normalizePermissionOrigin(args.origin) !== args.origin) throw new Error('Site izni istisnası geçersiz.');
       database.deleteSitePermission(args.origin, args.permission as SitePermissionName);
       notifyPermissionStatesChanged(args.origin);
+      notifyGeolocationStateChanged(args.origin);
       emitTabs();
       return;
     }
-    case 'reset_all_site_permissions': database.resetAllSitePermissions(); notifyPermissionStatesChanged(); emitTabs(); return;
+    case 'reset_all_site_permissions': database.resetAllSitePermissions(); notifyPermissionStatesChanged(); notifyGeolocationStateChanged(); emitTabs(); return;
     case 'set_third_party_cookies_blocked':
       if (typeof args.blocked !== 'boolean') throw new Error('Çerez ayarı geçersiz.');
       database.setThirdPartyCookiesBlocked(args.blocked);
@@ -3733,6 +3773,9 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
           if (!job.contents.isDestroyed()) job.contents.send('bagini:translation:restore');
         }
         for (const tab of allBrowserTabs()) { delete tab.info.translationStatus; delete tab.info.translationProgress; detectTranslationOfferForTab(tab); }
+      }
+      if (['manualLocationEnabled', 'manualLocationLatitude', 'manualLocationLongitude', 'manualLocationAccuracy', 'manualLocationLabel'].some((key) => key in args)) {
+        notifyGeolocationStateChanged();
       }
       const settings = { ...updated, recordingPaused };
       emit('settings-changed', settings);
@@ -4639,6 +4682,39 @@ app.whenReady().then(async () => {
       event.returnValue = origin ? permissionPromptStatesForOrigin(origin) : null;
     } catch {
       event.returnValue = null;
+    }
+  });
+  ipcMain.on('bagini:geolocation-state', (event) => {
+    try {
+      if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+        event.returnValue = { active: false, permission: 'block', hasApiKey: Boolean(process.env.GOOGLE_API_KEY?.trim()) };
+        return;
+      }
+      const owner = [...tabs.values()].find((tab) => liveTabWebContents(tab) === event.sender);
+      const origin = owner ? normalizePermissionOrigin(event.senderFrame.url || owner.info.url) : null;
+      event.returnValue = geolocationFallbackStateForOrigin(origin);
+    } catch {
+      event.returnValue = { active: false, permission: 'block', hasApiKey: Boolean(process.env.GOOGLE_API_KEY?.trim()) };
+    }
+  });
+  ipcMain.on('bagini:geolocation-provider-unavailable', (event) => {
+    try {
+      if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
+      const owner = activeTabId ? tabs.get(activeTabId) : null;
+      if (!owner || liveTabWebContents(owner) !== event.sender) return;
+      const origin = normalizePermissionOrigin(event.senderFrame.url || owner.info.url);
+      if (!origin || !isSecurePermissionOrigin(origin)) return;
+      if (sitePermissionDecision(origin, 'geolocation') !== 'allow') return;
+      if (database.settings().manualLocationEnabled || process.env.GOOGLE_API_KEY?.trim()) return;
+      const now = Date.now();
+      if (now - (lastGeolocationNoticeAt.get(origin) ?? 0) < 15_000) return;
+      lastGeolocationNoticeAt.set(origin, now);
+      const message = browserLanguage() === 'tr'
+        ? 'Ağ konum sağlayıcısı kullanılamıyor (API anahtarı yok). Ayarlar → Gizlilik → Manuel konum bölümünden yerel koordinat belirleyebilirsiniz.'
+        : 'Network location provider unavailable (no API key). You can set a local manual location in Settings → Privacy → Manual location.';
+      emit('geolocation-notice', { origin, message });
+    } catch {
+      // Ignore malformed renderer notifications.
     }
   });
   ipcMain.on('bagini:login-candidate', (event, candidate: unknown) => { if (loginE2eMode) console.info('LOGIN_TEST_STAGE candidate-received'); void offerPasswordSave(event, candidate).catch(() => {}); });

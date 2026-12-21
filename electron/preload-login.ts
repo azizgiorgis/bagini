@@ -15,6 +15,123 @@ function fields(root: ParentNode = document): Fields {
   const username = inputs.slice(0, Math.max(index, 0)).reverse().find((input) => textTypes.has(input.type) && visible(input)) ?? null;
   return { username, password };
 }
+function installGeolocationFallbackShim() {
+  if (window !== window.top || !['http:', 'https:'].includes(location.protocol)) return;
+  const initialState = ipcRenderer.sendSync('bagini:geolocation-state') as {
+    active?: boolean;
+    permission?: 'ask' | 'allow' | 'block';
+    hasApiKey?: boolean;
+    latitude?: number;
+    longitude?: number;
+    accuracy?: number;
+  } | null;
+  if (!initialState || typeof initialState !== 'object') return;
+  const suffix = `${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
+  const stateChannel = `__bagin_g_${suffix}`;
+  const unavailableChannel = `__bagin_gu_${suffix}`;
+  const shimSource = `(() => {
+    const stateEvent = ${JSON.stringify(stateChannel)};
+    const unavailableEvent = ${JSON.stringify(unavailableChannel)};
+    let state = ${JSON.stringify(initialState)};
+    const geo = navigator.geolocation;
+    if (!geo) return;
+    const origGetCurrent = geo.getCurrentPosition.bind(geo);
+    const origWatch = geo.watchPosition.bind(geo);
+    const origClear = geo.clearWatch.bind(geo);
+    const nativeStrings = new WeakMap();
+    const origToString = Function.prototype.toString;
+    const toStringWrapper = function toString() {
+      if (nativeStrings.has(this)) return nativeStrings.get(this);
+      return origToString.call(this);
+    };
+    nativeStrings.set(toStringWrapper, 'function toString() { [native code] }');
+    try { Object.defineProperty(Function.prototype, 'toString', { value: toStringWrapper, writable: true, configurable: true }); } catch {}
+
+    const syntheticWatches = new Map();
+    let nextWatchId = 900000;
+    const makePosition = (current) => ({
+      coords: {
+        latitude: current.latitude,
+        longitude: current.longitude,
+        altitude: null,
+        accuracy: typeof current.accuracy === 'number' ? current.accuracy : 100,
+        altitudeAccuracy: null,
+        heading: null,
+        speed: null,
+      },
+      timestamp: Date.now(),
+    });
+    const isManualActive = () => Boolean(
+      state && state.active === true && state.permission === 'allow' &&
+      typeof state.latitude === 'number' && typeof state.longitude === 'number'
+    );
+    const wrapError = (errorCb) => (err) => {
+      if (err && err.code === 2 && state && state.permission === 'allow' && !state.hasApiKey && !isManualActive()) {
+        try { window.dispatchEvent(new CustomEvent(unavailableEvent)); } catch {}
+      }
+      if (typeof errorCb === 'function') errorCb(err);
+    };
+
+    const getCurrentPosition = function getCurrentPosition(successCb, errorCb, options) {
+      if (isManualActive()) {
+        const snapshot = makePosition(state);
+        setTimeout(() => { if (typeof successCb === 'function') successCb(snapshot); }, 0);
+        return;
+      }
+      return origGetCurrent(successCb, wrapError(errorCb), options);
+    };
+    const watchPosition = function watchPosition(successCb, errorCb, options) {
+      if (isManualActive()) {
+        const id = ++nextWatchId;
+        syntheticWatches.set(id, { successCb, errorCb });
+        const snapshot = makePosition(state);
+        setTimeout(() => { if (syntheticWatches.has(id) && typeof successCb === 'function') successCb(snapshot); }, 0);
+        return id;
+      }
+      return origWatch(successCb, wrapError(errorCb), options);
+    };
+    const clearWatch = function clearWatch(id) {
+      if (syntheticWatches.has(id)) {
+        syntheticWatches.delete(id);
+        return;
+      }
+      return origClear(id);
+    };
+
+    nativeStrings.set(getCurrentPosition, 'function getCurrentPosition() { [native code] }');
+    nativeStrings.set(watchPosition, 'function watchPosition() { [native code] }');
+    nativeStrings.set(clearWatch, 'function clearWatch() { [native code] }');
+    try {
+      Object.defineProperty(geo, 'getCurrentPosition', { value: getCurrentPosition, writable: true, configurable: true });
+      Object.defineProperty(geo, 'watchPosition', { value: watchPosition, writable: true, configurable: true });
+      Object.defineProperty(geo, 'clearWatch', { value: clearWatch, writable: true, configurable: true });
+    } catch {}
+
+    window.addEventListener(stateEvent, (event) => {
+      if (!event || !event.detail || typeof event.detail !== 'object') return;
+      state = event.detail;
+      if (isManualActive()) {
+        const snapshot = makePosition(state);
+        for (const entry of syntheticWatches.values()) {
+          if (typeof entry.successCb === 'function') {
+            try { entry.successCb(snapshot); } catch {}
+          }
+        }
+      } else {
+        syntheticWatches.clear();
+      }
+    }, true);
+  })();`;
+  void webFrame.executeJavaScript(shimSource);
+  window.addEventListener(unavailableChannel, () => {
+    try { ipcRenderer.send('bagini:geolocation-provider-unavailable'); } catch {}
+  }, true);
+  ipcRenderer.on('bagini:geolocation-state-changed', (_event, nextState: Record<string, unknown>) => {
+    if (!nextState || typeof nextState !== 'object') return;
+    void webFrame.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(stateChannel)}, { detail: ${JSON.stringify(nextState)} }));`);
+  });
+}
+
 const NETWORK_ERROR_COMMANDS = new Set([
   'dismiss_security_warning',
   'retry_failed_navigation',
@@ -418,6 +535,7 @@ try {
   }
   installCtrlWheelZoomHook();
   installPermissionPromptStateShim();
+  installGeolocationFallbackShim();
   installPageTranslationHooks();
   installPasswordHooks();
   ipcRenderer.send('bagini:login-preload-ready');
