@@ -3,8 +3,8 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
-import { debugTranslationLog, resolveTranslationModelsRoot, shouldTranslateTextNode, TRANSLATION_MODELS, translationModelDirectory, type TranslationPair } from './page-translation-shared.js';
-export { EN_TR_MODEL_FILES, EN_TR_MODEL_TOTAL_BYTES, EMBEDDED_MODEL_TOTAL_BYTES, TRANSLATION_STALL_TIMEOUT_MS, debugTranslationLog, isEnglishPage, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, canOfferSelectedTextTranslation, resolveTranslationModelsRoot, translationModelDirectory, translationPairForLanguages, shouldTranslateTextNode } from './page-translation-shared.js';
+import { debugTranslationLog, getTranslationDebugLogPath, resolveTranslationModelsRoot, setTranslationDebugLogPath, shouldTranslateTextNode, TRANSLATION_MODELS, translationModelDirectory, type TranslationPair } from './page-translation-shared.js';
+export { EN_TR_MODEL_FILES, EN_TR_MODEL_TOTAL_BYTES, EMBEDDED_MODEL_TOTAL_BYTES, TRANSLATION_STALL_TIMEOUT_MS, debugTranslationLog, getTranslationDebugLogPath, isEnglishPage, detectPageLanguage, detectSelectedTextLanguage, maskHomeDirectory, prepareSelectedText, canOfferSelectedTextTranslation, resolveTranslationModelsRoot, setTranslationDebugLogPath, translationModelDirectory, translationPairForLanguages, shouldTranslateTextNode } from './page-translation-shared.js';
 export type { TranslationPair } from './page-translation-shared.js';
 
 const modelRoot = () => resolveTranslationModelsRoot(app.getAppPath(), process.resourcesPath, app.isPackaged);
@@ -31,8 +31,10 @@ function getWorker() {
     const appPath = app.getAppPath();
     const workerRoot = appPath.endsWith('.asar') ? `${appPath}.unpacked` : appPath;
     const workerPath = path.join(workerRoot, 'dist-electron', 'translation-worker.mjs');
+    const debugLogPath = getTranslationDebugLogPath() ?? path.join(app.getPath('userData'), 'translation-debug.log');
+    if (!getTranslationDebugLogPath()) setTranslationDebugLogPath(debugLogPath);
     debugTranslationLog('worker-spawn', `packaged=${app.isPackaged} appPath=${appPath} workerRoot=${workerRoot} workerPath=${workerPath} exists=${existsSync(workerPath)}`);
-    const created = new Worker(workerPath);
+    const created = new Worker(workerPath, { workerData: { debugLogPath } });
     worker = created;
     created.on('online', () => debugTranslationLog('worker-online', `threadId=${created.threadId}`));
     created.on('message', (message: { id: number; text?: string; error?: string }) => {
@@ -64,6 +66,7 @@ function getWorker() {
   return worker;
 }
 export async function translateText(text: string, modelDir: string, pair: TranslationPair = 'en-tr', signal?: AbortSignal): Promise<string> {
+  const startedAt = Date.now();
   const current = getWorker(); const id = ++serial;
   debugTranslationLog('translate-request', `id=${id} pair=${pair} len=${text.length}`);
   const result = new Promise<string>((resolve, reject) => {
@@ -76,7 +79,12 @@ export async function translateText(text: string, modelDir: string, pair: Transl
     });
   });
   if (pending.has(id)) current.postMessage({ id, text, modelDir, pair });
-  try { return await result; } finally { idleTimer = setTimeout(terminateWorker, 60_000); idleTimer.unref(); }
+  try {
+    return await result;
+  } catch (error) {
+    debugTranslationLog('translate-failed', `id=${id} durationMs=${Date.now() - startedAt} err=${error instanceof Error ? `${error.name}:${error.message}` : String(error)}`);
+    throw error;
+  } finally { idleTimer = setTimeout(terminateWorker, 60_000); idleTimer.unref(); }
 }
 export async function prepareTranslationModels(pair: TranslationPair, onProgress: (current: number, total: number) => void = () => undefined, signal?: AbortSignal) {
   const model = TRANSLATION_MODELS[pair];

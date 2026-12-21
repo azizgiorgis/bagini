@@ -1,26 +1,59 @@
-import { parentPort } from 'node:worker_threads';
+import { parentPort, workerData } from 'node:worker_threads';
 import { BatchTranslator, TranslatorBacking } from '@mkljczk/bergamot-translator';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { debugTranslationLog, TRANSLATION_MODELS, type TranslationPair } from './page-translation-shared.js';
+import { debugTranslationLog, setTranslationDebugLogPath, TRANSLATION_MODELS, type TranslationPair } from './page-translation-shared.js';
 
 if (!parentPort) throw new Error('Translation worker requires a parent port.');
 
+if (workerData && typeof workerData === 'object' && typeof (workerData as { debugLogPath?: unknown }).debugLogPath === 'string') {
+  setTranslationDebugLogPath((workerData as { debugLogPath: string }).debugLogPath);
+}
+
+let translator: BatchTranslator | null = null;
+let loadedDirectory = '';
+let loadedPair: TranslationPair | null = null;
+let queue = Promise.resolve();
+let translatedCount = 0;
+let activeReject: ((error: Error) => void) | null = null;
+
+function resetTranslator(target: BatchTranslator | null) {
+  if (translator === target) {
+    translator = null;
+    loadedDirectory = '';
+    loadedPair = null;
+  }
+  if (target) {
+    void Promise.resolve().then(() => target.delete()).catch(() => undefined);
+  }
+}
+
+function handleWorkerRuntimeError(stage: string, rawError: unknown, target?: BatchTranslator | null) {
+  const error = rawError instanceof Error ? rawError : new Error(String(rawError));
+  debugTranslationLog(stage, `${error.name}:${error.message}`);
+  resetTranslator(target ?? translator);
+  if (activeReject) {
+    const reject = activeReject;
+    activeReject = null;
+    reject(error);
+  }
+}
+
 process.on('uncaughtException', (error) => {
-  debugTranslationLog('worker-uncaughtException', `${error.name}:${error.message}`);
+  handleWorkerRuntimeError('worker-uncaughtException', error);
 });
 process.on('unhandledRejection', (reason) => {
-  debugTranslationLog('worker-unhandledRejection', reason instanceof Error ? `${reason.name}:${reason.message}` : String(reason));
+  handleWorkerRuntimeError('worker-unhandledRejection', reason);
 });
 
 const bytes = (buffer: Buffer): ArrayBuffer => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
 class LocalBacking extends TranslatorBacking {
   readonly directory: string;
   readonly pair: TranslationPair;
-  constructor(directory: string, pair: TranslationPair) {
+  constructor(directory: string, pair: TranslationPair, onerror: (error: unknown) => void) {
     const workerDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bergamot-worker');
     const packageWorker = path.join(workerDir, 'translator-worker.cjs');
     const wasmFile = path.join(workerDir, 'bergamot-translator-worker.wasm');
@@ -30,11 +63,13 @@ class LocalBacking extends TranslatorBacking {
       `workerDir=${workerDir} cjsExists=${fs.existsSync(packageWorker)} jsExists=${fs.existsSync(jsFile)} wasmExists=${fs.existsSync(wasmFile)} modelDir=${directory}`,
     );
     super({ pivotLanguage: 'en', downloadTimeout: 0, workerUrl: pathToFileURL(packageWorker).href });
+    this.onerror = onerror;
     this.directory = directory;
     this.pair = pair;
   }
   async loadModelRegistry() { return Object.values(TRANSLATION_MODELS).map((model) => ({ from: model.from, to: model.to, files: {} })) as never; }
   async loadTranslationModel() {
+    const startedAt = Date.now();
     debugTranslationLog('backing-loadModel-start', `pair=${this.pair} dir=${this.directory}`);
     const files = TRANSLATION_MODELS[this.pair].files;
     const read = (key: string) => {
@@ -55,35 +90,51 @@ class LocalBacking extends TranslatorBacking {
       debugTranslationLog('backing-read-ok', `key=${key} compressed=${compressed.length} expanded=${expanded.length}`);
       return bytes(expanded);
     };
-    return { model: read('model'), shortlist: read('shortlist'), vocabs: [read('vocab')], config: { 'gemm-precision': 'int8shiftAlphaAll' } };
+    const loaded = { model: read('model'), shortlist: read('shortlist'), vocabs: [read('vocab')], config: { 'gemm-precision': 'int8shiftAlphaAll' } };
+    debugTranslationLog('backing-loadModel-done', `pair=${this.pair} durationMs=${Date.now() - startedAt}`);
+    return loaded;
   }
 }
 
-let translator: BatchTranslator | null = null;
-let loadedDirectory = '';
-let loadedPair: TranslationPair | null = null;
-let queue = Promise.resolve();
-let translatedCount = 0;
 async function processMessage(message: { id?: number; text?: string; modelDir?: string; pair?: TranslationPair; from?: string; to?: string; type?: string }) {
   if (message.type === 'shutdown') {
-    await translator?.delete(); translator = null; loadedDirectory = ''; loadedPair = null;
+    const current = translator;
+    translator = null; loadedDirectory = ''; loadedPair = null;
+    try { await current?.delete(); } catch { /* ignore broken worker placeholder */ }
     parentPort!.postMessage({ type: 'shutdown-complete' }); parentPort!.close(); return;
   }
   const { id, text, modelDir, pair = 'en-tr' } = message;
   if (!Number.isSafeInteger(id) || typeof text !== 'string' || typeof modelDir !== 'string' || !(pair in TRANSLATION_MODELS)) return;
+  const startedAt = Date.now();
   try {
     if (!translator || loadedDirectory !== modelDir || loadedPair !== pair) {
       debugTranslationLog('batch-translator-create', `pair=${pair} dir=${modelDir}`);
-      await translator?.delete();
-      translator = new BatchTranslator({ pivotLanguage: 'en', downloadTimeout: 0, workers: 1, batchSize: 1 }, new LocalBacking(modelDir, pair));
+      const previous = translator;
+      translator = null;
+      try { await previous?.delete(); } catch { /* ignore broken worker placeholder */ }
+      let created: BatchTranslator | null = null;
+      const onerror = (err: unknown) => handleWorkerRuntimeError('bergamot-onerror', err, created);
+      created = new BatchTranslator(
+        { pivotLanguage: 'en', downloadTimeout: 0, workers: 1, batchSize: 1 },
+        new LocalBacking(modelDir, pair, onerror),
+      );
+      created.onerror = onerror;
+      translator = created;
       loadedDirectory = modelDir; loadedPair = pair;
     }
-    const response = await translator.translate({ from: TRANSLATION_MODELS[pair].from, to: TRANSLATION_MODELS[pair].to, text, html: false });
+    const activeTranslator = translator;
+    const response = await new Promise<{ target: { text: string } }>((resolve, reject) => {
+      activeReject = reject;
+      activeTranslator.translate({ from: TRANSLATION_MODELS[pair].from, to: TRANSLATION_MODELS[pair].to, text, html: false })
+        .then(resolve, reject);
+    }).finally(() => {
+      activeReject = null;
+    });
     translatedCount++;
-    if (translatedCount === 1) debugTranslationLog('first-translate-ok', `id=${id} outLen=${response.target.text.length}`);
+    if (translatedCount === 1) debugTranslationLog('first-translate-ok', `id=${id} outLen=${response.target.text.length} durationMs=${Date.now() - startedAt}`);
     parentPort!.postMessage({ id, text: response.target.text });
   } catch (error) {
-    debugTranslationLog('worker-translate-error', `id=${id} err=${error instanceof Error ? `${error.name}:${error.message}` : String(error)}`);
+    debugTranslationLog('worker-translate-error', `id=${id} durationMs=${Date.now() - startedAt} err=${error instanceof Error ? `${error.name}:${error.message}` : String(error)}`);
     parentPort!.postMessage({ id, error: error instanceof Error ? error.message : 'Çeviri başarısız.' });
   }
 }

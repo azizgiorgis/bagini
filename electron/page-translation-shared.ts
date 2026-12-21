@@ -1,3 +1,5 @@
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export type TranslationPair = 'en-tr' | 'tr-en';
@@ -19,10 +21,77 @@ export const EN_TR_MODEL_TOTAL_BYTES = EN_TR_MODEL_FILES.reduce((sum, file) => s
 export const EMBEDDED_MODEL_TOTAL_BYTES = Object.values(TRANSLATION_MODELS).flatMap((model) => model.files).reduce((sum, file) => sum + file.bytes, 0);
 
 export const TRANSLATION_STALL_TIMEOUT_MS = 20_000;
+export const TRANSLATION_DEBUG_LOG_MAX_BYTES = 1024 * 1024;
+
+let translationDebugLogPath: string | null = null;
+
+export function setTranslationDebugLogPath(filePath: string | null): void {
+  translationDebugLogPath = filePath && filePath.trim() ? filePath : null;
+}
+
+export function getTranslationDebugLogPath(): string | null {
+  return translationDebugLogPath;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function maskHomeDirectory(value: string, homeDir: string = os.homedir()): string {
+  if (!value || !homeDir) return value;
+  const trimmed = homeDir.replace(/[\\/]+$/, '');
+  if (!trimmed) return value;
+  const variants = new Set<string>([trimmed]);
+  if (trimmed.includes('\\')) {
+    const forward = trimmed.replace(/\\/g, '/');
+    variants.add(forward);
+    const encoded = forward.split('/').map((part, index) => (index === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part))).join('/');
+    variants.add(encoded);
+  } else {
+    const encoded = trimmed.split('/').map((part) => (part ? encodeURIComponent(part) : '')).join('/');
+    variants.add(encoded);
+  }
+  let masked = value;
+  for (const variant of [...variants].sort((a, b) => b.length - a.length)) {
+    if (!variant) continue;
+    const flags = trimmed.includes('\\') ? 'gi' : 'g';
+    const pattern = new RegExp(`${escapeRegExp(variant)}(?=$|[\\\\/\\s'"\\)\\],;:])`, flags);
+    masked = masked.replace(pattern, '~');
+  }
+  return masked;
+}
+
+function appendDebugLogFile(filePath: string, line: string, maxBytes = TRANSLATION_DEBUG_LOG_MAX_BYTES): void {
+  try {
+    mkdirSync(path.dirname(filePath), { recursive: true });
+    let size = 0;
+    try { size = statSync(filePath).size; } catch { size = 0; }
+    const lineBytes = Buffer.byteLength(line, 'utf8');
+    if (size > 0 && size + lineBytes > maxBytes) {
+      const keepBytes = Math.max(0, Math.floor(maxBytes / 2) - lineBytes);
+      let tail = Buffer.alloc(0);
+      if (keepBytes > 0) {
+        const existing = readFileSync(filePath);
+        const sliced = existing.subarray(Math.max(0, existing.length - keepBytes));
+        const newlineIndex = sliced.indexOf(0x0a);
+        tail = newlineIndex >= 0 ? sliced.subarray(newlineIndex + 1) : sliced;
+      }
+      writeFileSync(filePath, tail, { mode: 0o600 });
+    }
+    appendFileSync(filePath, line, { mode: 0o600 });
+  } catch {
+    // Diagnostic log I/O must never interfere with translation.
+  }
+}
 
 export function debugTranslationLog(stage: string, detail?: string): void {
   if (typeof process === 'undefined' || process.env?.BAGIN_DEBUG_TRANSLATION !== '1') return;
-  process.stderr.write(`[TRANSLATION_DEBUG] ${stage}${detail ? ` ${detail}` : ''}\n`);
+  const maskedDetail = detail ? maskHomeDirectory(detail) : undefined;
+  const suffix = maskedDetail ? ` ${maskedDetail}` : '';
+  process.stderr.write(`[TRANSLATION_DEBUG] ${stage}${suffix}\n`);
+  if (translationDebugLogPath) {
+    appendDebugLogFile(translationDebugLogPath, `${new Date().toISOString()} [TRANSLATION_DEBUG] ${stage}${suffix}\n`);
+  }
 }
 
 export function resolveTranslationModelsRoot(appPath: string, resourcesPath: string, isPackaged: boolean, pathApi: typeof path = path): string {

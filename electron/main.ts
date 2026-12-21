@@ -19,7 +19,7 @@ import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOri
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { contentTopOffset, tabViewBounds } from './tab-bounds.js';
 import { barMenuSize, panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
-import { canOfferSelectedTextTranslation, debugTranslationLog, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, translateText, translationPairForLanguages, TRANSLATION_STALL_TIMEOUT_MS, unloadTranslationModel, type TranslationPair } from './page-translation.js';
+import { canOfferSelectedTextTranslation, debugTranslationLog, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, setTranslationDebugLogPath, translateText, translationPairForLanguages, TRANSLATION_STALL_TIMEOUT_MS, unloadTranslationModel, type TranslationPair } from './page-translation.js';
 import { classifyNavigationError } from './navigation-error.js';
 import { localFileUrlsFromArgs } from './open-file-args.js';
 import { externalSchemeFromUrl, webUrlsFromArgs } from './external-url-args.js';
@@ -455,6 +455,7 @@ if (appDataPath === installedAppDataPath && (!app.isPackaged || !!testUserDataPa
 }
 app.setPath('userData', appDataPath);
 app.setPath('sessionData', appDataPath);
+setTranslationDebugLogPath(path.join(appDataPath, 'translation-debug.log'));
 const diagnosticLogPath = path.join(appDataPath, 'crash-diagnostics.log');
 const lastDiagnosticByKind = new Map<string, number>();
 
