@@ -1,5 +1,25 @@
 export const MANUAL_RELEASES_URL: string;
+export const CLEAR_DATA_ON_CLOSE_TIMEOUT_MS: number;
+export const UPDATE_FORCE_QUIT_TIMEOUT_MS: number;
 export const UPDATE_WINDOW_COMMANDS: readonly string[];
+
+export function shouldPreventMainWindowCloseForClear(options: {
+  quitting: boolean;
+  quittingForUpdate: boolean;
+  clearingForWindowClose: boolean;
+  clearDataOnClose: boolean;
+  openWindowCount: number;
+}): boolean;
+
+export function shouldDelayBeforeQuitForClear(options: {
+  quittingForUpdate: boolean;
+  clearDataOnClose: boolean;
+}): boolean;
+
+export function shouldBypassBeforeUnload(options: {
+  quitting: boolean;
+  quittingForUpdate: boolean;
+}): boolean;
 
 export function resolveLinuxInstallMode(options: {
   platform: string;

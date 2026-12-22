@@ -1,4 +1,6 @@
 export const MANUAL_RELEASES_URL = 'https://github.com/azizgiorgis/bagini/releases/latest';
+export const CLEAR_DATA_ON_CLOSE_TIMEOUT_MS = 3000;
+export const UPDATE_FORCE_QUIT_TIMEOUT_MS = 4000;
 
 export const UPDATE_WINDOW_COMMANDS = Object.freeze([
   'check_updates',
@@ -7,6 +9,24 @@ export const UPDATE_WINDOW_COMMANDS = Object.freeze([
   'set_auto_install_on_quit',
   'open_manual_download',
 ]);
+
+export function shouldPreventMainWindowCloseForClear({
+  quitting,
+  quittingForUpdate,
+  clearingForWindowClose,
+  clearDataOnClose,
+  openWindowCount,
+}) {
+  return Boolean(clearDataOnClose) && !quitting && !quittingForUpdate && !clearingForWindowClose && openWindowCount <= 1;
+}
+
+export function shouldDelayBeforeQuitForClear({ quittingForUpdate, clearDataOnClose }) {
+  return Boolean(clearDataOnClose) && !quittingForUpdate;
+}
+
+export function shouldBypassBeforeUnload({ quitting, quittingForUpdate }) {
+  return Boolean(quitting || quittingForUpdate);
+}
 
 export function resolveLinuxInstallMode({ platform, appImageEnv, downloadedFile }) {
   if (platform !== 'linux') return 'native';

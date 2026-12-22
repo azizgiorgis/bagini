@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  CLEAR_DATA_ON_CLOSE_TIMEOUT_MS,
   MANUAL_RELEASES_URL,
+  UPDATE_FORCE_QUIT_TIMEOUT_MS,
   UPDATE_WINDOW_COMMANDS,
   buildUpdateWindowView,
   canSenderInvokeCommand,
@@ -10,6 +12,9 @@ import {
   formatSpeed,
   resolveDevUpdateFeedUrl,
   resolveLinuxInstallMode,
+  shouldBypassBeforeUnload,
+  shouldDelayBeforeQuitForClear,
+  shouldPreventMainWindowCloseForClear,
   stripReleaseNotesMarkup,
 } from '../electron/updater-helpers.js';
 
@@ -165,4 +170,36 @@ test('resolveLinuxInstallMode separates AppImage from deb and never routes AppIm
   assert.equal(resolveLinuxInstallMode({ platform: 'linux', appImageEnv: '/opt/Bagin.AppImage', downloadedFile: '/tmp/Bagin-linux-x64.AppImage' }), 'appimage');
   assert.equal(resolveLinuxInstallMode({ platform: 'linux', appImageEnv: undefined, downloadedFile: '/tmp/Bagin-linux-x64.AppImage' }), 'appimage');
   assert.equal(resolveLinuxInstallMode({ platform: 'linux', appImageEnv: undefined, downloadedFile: '/tmp/Bagin-linux-x64.deb' }), 'deb');
+});
+
+test('quit flow policy skips blocking clears and bypasses beforeunload during update quit', () => {
+  assert.equal(CLEAR_DATA_ON_CLOSE_TIMEOUT_MS, 3000);
+  assert.equal(UPDATE_FORCE_QUIT_TIMEOUT_MS, 4000);
+
+  assert.equal(shouldPreventMainWindowCloseForClear({
+    quitting: false, quittingForUpdate: false, clearingForWindowClose: false, clearDataOnClose: true, openWindowCount: 1,
+  }), true);
+  assert.equal(shouldPreventMainWindowCloseForClear({
+    quitting: true, quittingForUpdate: false, clearingForWindowClose: false, clearDataOnClose: true, openWindowCount: 1,
+  }), false);
+  assert.equal(shouldPreventMainWindowCloseForClear({
+    quitting: false, quittingForUpdate: true, clearingForWindowClose: false, clearDataOnClose: true, openWindowCount: 1,
+  }), false);
+  assert.equal(shouldPreventMainWindowCloseForClear({
+    quitting: false, quittingForUpdate: false, clearingForWindowClose: true, clearDataOnClose: true, openWindowCount: 1,
+  }), false);
+  assert.equal(shouldPreventMainWindowCloseForClear({
+    quitting: false, quittingForUpdate: false, clearingForWindowClose: false, clearDataOnClose: false, openWindowCount: 1,
+  }), false);
+  assert.equal(shouldPreventMainWindowCloseForClear({
+    quitting: false, quittingForUpdate: false, clearingForWindowClose: false, clearDataOnClose: true, openWindowCount: 2,
+  }), false);
+
+  assert.equal(shouldDelayBeforeQuitForClear({ quittingForUpdate: true, clearDataOnClose: true }), false);
+  assert.equal(shouldDelayBeforeQuitForClear({ quittingForUpdate: false, clearDataOnClose: true }), true);
+  assert.equal(shouldDelayBeforeQuitForClear({ quittingForUpdate: false, clearDataOnClose: false }), false);
+
+  assert.equal(shouldBypassBeforeUnload({ quitting: false, quittingForUpdate: false }), false);
+  assert.equal(shouldBypassBeforeUnload({ quitting: true, quittingForUpdate: false }), true);
+  assert.equal(shouldBypassBeforeUnload({ quitting: false, quittingForUpdate: true }), true);
 });

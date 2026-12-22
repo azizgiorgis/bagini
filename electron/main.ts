@@ -27,7 +27,18 @@ import { navigationAvailability } from './navigation-state.js';
 import { parseSettingsPageUrl, safeSettingsCategory } from './settings-menu.js';
 import { internalPageAction } from './internal-page-action.js';
 import { SETTINGS_PAGE_COMMANDS } from './settings-capabilities.js';
-import { MANUAL_RELEASES_URL, UPDATE_WINDOW_COMMANDS, canSenderInvokeCommand, resolveDevUpdateFeedUrl, resolveLinuxInstallMode } from './updater-helpers.js';
+import {
+  CLEAR_DATA_ON_CLOSE_TIMEOUT_MS,
+  MANUAL_RELEASES_URL,
+  UPDATE_FORCE_QUIT_TIMEOUT_MS,
+  UPDATE_WINDOW_COMMANDS,
+  canSenderInvokeCommand,
+  resolveDevUpdateFeedUrl,
+  resolveLinuxInstallMode,
+  shouldBypassBeforeUnload,
+  shouldDelayBeforeQuitForClear,
+  shouldPreventMainWindowCloseForClear,
+} from './updater-helpers.js';
 import { liveTabWebContents, mapLiveTabs } from './tab-snapshot.js';
 import { resolveManualLocationForOrigin } from './geolocation-fallback.js';
 import {
@@ -137,6 +148,76 @@ let htmlFullscreenTabId: string | null = null;
 let panelHeight = TOOLBAR_HEIGHT;
 let nextTabId = 0;
 let quitting = false;
+let quittingForUpdate = false;
+let updateForceQuitTimer: NodeJS.Timeout | null = null;
+
+function clearUpdateForceQuitSafetyTimer() {
+  if (updateForceQuitTimer) {
+    clearTimeout(updateForceQuitTimer);
+    updateForceQuitTimer = null;
+  }
+}
+
+function armUpdateForceQuitSafetyTimer(delayMs = UPDATE_FORCE_QUIT_TIMEOUT_MS) {
+  clearUpdateForceQuitSafetyTimer();
+  updateForceQuitTimer = setTimeout(() => {
+    updateForceQuitTimer = null;
+    for (const win of BrowserWindow.getAllWindows()) {
+      try {
+        if (!win.isDestroyed()) win.destroy();
+      } catch { /* best-effort teardown */ }
+    }
+    try { database?.close(); } catch { /* ignore close error during forced exit */ }
+    app.exit(0);
+  }, delayMs);
+}
+
+async function clearSessionDataWithTimeout(
+  activeSession: Electron.Session,
+  timeoutMs = CLEAR_DATA_ON_CLOSE_TIMEOUT_MS,
+): Promise<void> {
+  let timer: NodeJS.Timeout | null = null;
+  try {
+    await Promise.race([
+      activeSession.clearStorageData().then(() => activeSession.clearCache()).catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function closeGlobalAuxiliaryWindows() {
+  closeUpdateWindow();
+  if (loginPromptWindow && !loginPromptWindow.isDestroyed()) {
+    try { loginPromptWindow.close(); } catch { /* best-effort close */ }
+  }
+  loginPromptWindow = null;
+  for (const tabId of [...selectedTranslationWindows.keys()]) {
+    closeSelectedTranslation(tabId);
+  }
+}
+
+function closeContextOwnedWindows(context: BrowserWindowContext) {
+  if (activeWindowContext === context) saveActiveWindowContext();
+  const state = context.state;
+  cleanupSelectionForContext(context, { kind: 'resolve', value: null });
+  for (const owned of [state.historyWindow, state.panelWindow, state.findBarWindow, state.addressSuggestionsWindow, state.certificateWindow]) {
+    if (owned && !owned.isDestroyed()) {
+      try { owned.close(); } catch { /* best-effort close */ }
+    }
+  }
+  for (const tabId of [...state.tabs.keys()]) {
+    closeSelectedTranslation(tabId);
+  }
+  for (const browser of [...state.auxiliaryBrowsers.values()]) {
+    if (!browser.window.isDestroyed()) {
+      try { browser.window.close(); } catch { /* best-effort close */ }
+    }
+  }
+}
 type PageTranslationJob = { requestId: string; tabId: string; tab: BrowserTab; contents: Electron.WebContents; modelDir: string | null; pair: TranslationPair; cancelled: boolean; modelAbort: AbortController; chain: Promise<void>; done: number; total: number; initialComplete: boolean; stallTimer?: ReturnType<typeof setTimeout> };
 const pageTranslationJobs = new Map<string, PageTranslationJob>();
 const translationPairsByTab = new Map<string, TranslationPair>();
@@ -2174,13 +2255,18 @@ function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
     if (isMainFrame) configureClientHints(popupContents, target, false);
     if (isMainFrame && !allowed(target)) event.preventDefault();
   };
+  const onWillPreventUnload = (event: Electron.Event) => {
+    if (shouldBypassBeforeUnload({ quitting, quittingForUpdate })) event.preventDefault();
+  };
   const cleanup = () => {
     if (!popupContents.isDestroyed()) {
       popupContents.removeListener('will-navigate', onWillNavigate);
       popupContents.removeListener('will-redirect', onWillRedirect);
+      popupContents.removeListener('will-prevent-unload', onWillPreventUnload);
     }
     opener.removeListener('destroyed', cleanup);
   };
+  popupContents.on('will-prevent-unload', onWillPreventUnload);
   popupContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   popupContents.on('will-navigate', onWillNavigate);
   popupContents.on('will-redirect', onWillRedirect);
@@ -2275,6 +2361,9 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
   view.webContents.on('did-navigate', sendState);
   view.webContents.on('did-navigate-in-page', sendState);
   view.webContents.on('page-title-updated', onTitleUpdated);
+  view.webContents.on('will-prevent-unload', (event) => {
+    if (shouldBypassBeforeUnload({ quitting, quittingForUpdate })) event.preventDefault();
+  });
   void child.loadFile(path.join(here, '../electron/auxiliary.html')).then(() => {
     if (child.isDestroyed() || view.webContents.isDestroyed()) return;
     if (isLauncher) void view.webContents.loadFile(path.join(here, '../electron/newtab.html'), { query: { language: browserLanguage(), theme: database.settings().theme } });
@@ -2802,6 +2891,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       writeCrashDiagnostic('Preload', 'preload-error', error instanceof Error ? error.name : 'Error');
     });
   }
+  contents.on('will-prevent-unload', (event) => {
+    if (shouldBypassBeforeUnload({ quitting, quittingForUpdate })) event.preventDefault();
+  });
   contents.on('found-in-page', (_event, result) => {
     if (findBarTabId !== id || activeTabId !== id || !findBarWindow || findBarWindow.isDestroyed() || findBarWindow.webContents.isDestroyed()) return;
     findBarWindow.webContents.send('bagini:event:find-result', {
@@ -4382,7 +4474,17 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         downloadedFile: file,
       });
       if (installMode === 'native') {
-        autoUpdater.quitAndInstall(true, true);
+        quittingForUpdate = true;
+        closeUpdateWindow();
+        armUpdateForceQuitSafetyTimer();
+        try {
+          autoUpdater.quitAndInstall(true, true);
+        } catch (error) {
+          clearUpdateForceQuitSafetyTimer();
+          quittingForUpdate = false;
+          openUpdateWindow();
+          sendUpdateWindowState('error', { message: String(error) });
+        }
         return;
       }
       if (installMode === 'appimage') {
@@ -4390,10 +4492,14 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
           sendUpdateWindowState('error', { message: 'AppImage güncellemesi otomatik uygulanamadı. Yeni sürümü elle indirebilirsiniz.' });
           return;
         }
+        quittingForUpdate = true;
         closeUpdateWindow();
+        armUpdateForceQuitSafetyTimer();
         try {
           autoUpdater.quitAndInstall(true, true);
         } catch (error) {
+          clearUpdateForceQuitSafetyTimer();
+          quittingForUpdate = false;
           openUpdateWindow();
           sendUpdateWindowState('error', { message: String(error) });
         }
@@ -4467,10 +4573,12 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         await failInstall(`Linux paket kurulumu başarısız oldu (${code}). Bagin kapatılmadı. Elle kurmak için: ${manualInstallCommand}`);
         return;
       }
+      quittingForUpdate = true;
       closeUpdateWindow();
       autoUpdater.autoInstallOnAppQuit = false;
       app.relaunch();
       electronAutoUpdater.emit('before-quit-for-update');
+      armUpdateForceQuitSafetyTimer();
       app.quit();
       return;
     }
@@ -4601,11 +4709,17 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
   openedMainWindow.on('close', (event) => {
     if (activeWindowContext !== context) activateWindowContext(context);
     persistOpenTabs();
-    if (clearingForWindowClose || !database.settings().clearDataOnClose || browserWindowContexts.size > 1) return;
+    if (!shouldPreventMainWindowCloseForClear({
+      quitting,
+      quittingForUpdate,
+      clearingForWindowClose,
+      clearDataOnClose: database.settings().clearDataOnClose,
+      openWindowCount: browserWindowContexts.size,
+    })) return;
     event.preventDefault();
     const activeSession = getBrowserSession();
     const closingWindow = openedMainWindow;
-    void activeSession.clearStorageData().then(() => activeSession.clearCache()).finally(() => {
+    void clearSessionDataWithTimeout(activeSession).finally(() => {
       if (activeWindowContext !== context) activateWindowContext(context);
       clearingForWindowClose = true;
       if (closingWindow && !closingWindow.isDestroyed()) closingWindow.close();
@@ -4614,13 +4728,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
   openedMainWindow.on('closed', () => {
     if (activeWindowContext !== context) activateWindowContext(context);
     screen.removeListener('display-metrics-changed', repositionSuggestions);
-    cleanupSelectionForContext(context, { kind: 'resolve', value: null });
-    for (const owned of [historyWindow, panelWindow, addressSuggestionsWindow, certificateWindow]) {
-      if (owned && !owned.isDestroyed()) owned.close();
-    }
-    for (const browser of [...auxiliaryBrowsers.values()]) {
-      if (!browser.window.isDestroyed()) browser.window.close();
-    }
+    closeContextOwnedWindows(context);
     for (const tab of [...tabs.values()]) {
       liveTabWebContents(tab)?.close();
     }
@@ -4631,6 +4739,9 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
       clearingForWindowClose = false;
     }
     browserWindowContexts.delete(openedMainWindow.id);
+    if (browserWindowContexts.size === 0) {
+      closeGlobalAuxiliaryWindows();
+    }
     if (activeWindowContext === context) {
       const next = [...browserWindowContexts.values()].find((candidate) => !candidate.window.isDestroyed());
       activeWindowContext = null;
@@ -5034,6 +5145,10 @@ app.whenReady().then(async () => {
     autoUpdater.updateConfigPath = devUpdateConfigPath;
     autoUpdater.setFeedURL({ provider: 'generic', url: devUpdateFeedUrl });
   }
+  electronAutoUpdater.on('before-quit-for-update', () => {
+    quittingForUpdate = true;
+    closeUpdateWindow();
+  });
   autoUpdater.on('checking-for-update', () => sendUpdateWindowState('checking'));
   autoUpdater.on('update-available', (info) => sendUpdateWindowState('available', { version: info.version, releaseNotes: info.releaseNotes }));
   autoUpdater.on('update-not-available', () => sendUpdateWindowState('current', { currentVersion: app.getVersion() }));
@@ -5259,21 +5374,26 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', (event) => {
-  for (const context of [...browserWindowContexts.values()]) {
-    cleanupSelectionForContext(context, { kind: 'resolve', value: null });
-  }
-  unloadTranslationModel();
   if (tabs.size > 0) persistOpenTabs();
+  unloadTranslationModel();
+  closeGlobalAuxiliaryWindows();
+  for (const context of [...browserWindowContexts.values()]) {
+    closeContextOwnedWindows(context);
+  }
   if (quitting) return;
   quitting = true;
-  const shouldClear = database?.settings().clearDataOnClose ?? true;
+  const shouldClear = shouldDelayBeforeQuitForClear({
+    quittingForUpdate,
+    clearDataOnClose: database?.settings().clearDataOnClose ?? true,
+  });
   if (shouldClear) {
     event.preventDefault();
-    void getBrowserSession().clearStorageData()
-      .then(() => getBrowserSession().clearCache())
-      .finally(() => app.quit());
+    void clearSessionDataWithTimeout(getBrowserSession()).finally(() => app.quit());
   }
 });
 
-app.on('will-quit', () => database?.close());
+app.on('will-quit', () => {
+  clearUpdateForceQuitSafetyTimer();
+  database?.close();
+});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
