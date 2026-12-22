@@ -42,7 +42,8 @@
     "test:user-agent-metadata": "node --experimental-strip-types --test tests/user-agent-metadata.test.ts",
     "test:updater": "node --experimental-strip-types --test tests/updater.test.ts",
     "test:tab-snapshot": "node --experimental-strip-types --test tests/tab-snapshot.test.ts",
-    "test:translation-worker-build": "node --experimental-strip-types --test tests/translation-worker-build.test.ts"
+    "test:translation-worker-build": "node --experimental-strip-types --test tests/translation-worker-build.test.ts",
+    "test:screenshot": "node --experimental-strip-types --test tests/screenshot-stitcher.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

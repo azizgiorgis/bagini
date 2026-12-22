@@ -2,99 +2,244 @@
 <html lang="tr">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Bagin — Alan seç</title>
     <style>
       * { box-sizing: border-box; }
-      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; cursor: crosshair; user-select: none; }
-      body { position: relative; background: #111318; }
-      #capture { display: block; width: 100%; height: 100%; object-fit: fill; }
-      #shade { position: absolute; inset: 0; background: #0005; pointer-events: none; }
-      #selection { position: absolute; display: none; border: 2px solid #1015ed; background: #ffffff12; box-shadow: 0 0 0 9999px #0008; pointer-events: none; }
-      #hint { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border: 1px solid #ffffff35; border-radius: 10px; background: #17191fe8; color: #fff; font: 14px system-ui, sans-serif; box-shadow: 0 8px 28px #0007; white-space: nowrap; }
-      #error { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); display: none; padding: 10px 16px; border-radius: 8px; background: #5a252b; color: #fff; font: 13px system-ui, sans-serif; }
+      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; cursor: crosshair; user-select: none; background: transparent; }
+      body { position: relative; }
+      #shade { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.28); pointer-events: none; }
+      #selection { position: absolute; display: none; border: 2px solid #1015ed; background: rgba(255, 255, 255, 0.07); box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.48); pointer-events: none; }
+      #dims { position: absolute; right: 0; bottom: -26px; display: none; padding: 2px 7px; border-radius: 5px; background: #1015ed; color: #fff; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+      #hint { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); padding: 9px 15px; border: 1px solid #ffffff35; border-radius: 10px; background: #17191fe8; color: #fff; font: 13px system-ui, sans-serif; box-shadow: 0 8px 28px #0007; white-space: nowrap; pointer-events: none; }
+      #error { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: none; padding: 9px 15px; border-radius: 8px; background: #5a252b; color: #fff; font: 13px system-ui, sans-serif; pointer-events: none; }
     </style>
   </head>
   <body>
-    <img id="capture" alt="Ekran görüntüsü" />
     <div id="shade"></div>
-    <div id="selection"></div>
-    <div id="hint">Sürükleyerek alanı seçin · Esc iptal</div>
+    <div id="selection"><span id="dims"></span></div>
+    <div id="hint">Sürükleyerek alanı seçin · Kaydırarak genişletin · Esc iptal</div>
     <div id="error"></div>
     <script>
       const query = new URLSearchParams(location.search);
-      const image = document.getElementById('capture');
+      const isEn = query.get('language') === 'en';
+      const shade = document.getElementById('shade');
       const selection = document.getElementById('selection');
+      const dims = document.getElementById('dims');
       const hint = document.getElementById('hint');
       const error = document.getElementById('error');
-      let start = null;
-      let active = false;
-      let ready = false;
-      if (query.get('language') === 'en') {
+
+      const defaultHint = isEn
+        ? 'Drag to select area · Scroll to extend · Esc to cancel'
+        : 'Sürükleyerek alanı seçin · Kaydırarak genişletin · Esc iptal';
+      const creatingHint = isEn ? 'Creating screenshot…' : 'Ekran görüntüsü hazırlanıyor…';
+
+      if (isEn) {
         document.documentElement.lang = 'en';
         document.title = 'Bagin — Select area';
-        hint.textContent = 'Drag to select an area · Esc to cancel';
+        hint.textContent = defaultHint;
       }
-      image.addEventListener('load', () => {
-        ready = true;
-        hint.textContent = query.get('language') === 'en' ? 'Drag to select an area · Esc to cancel' : 'Sürükleyerek alanı seçin · Esc iptal';
-      }, { once: true });
-      image.addEventListener('error', () => {
-        error.textContent = query.get('language') === 'en' ? 'Screenshot preview could not be loaded.' : 'Ekran görüntüsü önizlemesi yüklenemedi.';
-        error.style.display = 'block';
-      }, { once: true });
-      image.src = query.get('image') || '';
-      function draw(point) {
-        const x = Math.min(start.x, point.x);
-        const y = Math.min(start.y, point.y);
+
+      let scrollX = Number(query.get('scrollX')) || 0;
+      let scrollY = Number(query.get('scrollY')) || 0;
+      let docWidth = Math.max(1, Number(query.get('docWidth')) || window.innerWidth || 1);
+      let docHeight = Math.max(1, Number(query.get('docHeight')) || window.innerHeight || 1);
+      let viewportWidth = Math.max(1, Number(query.get('viewportWidth')) || window.innerWidth || 1);
+      let viewportHeight = Math.max(1, Number(query.get('viewportHeight')) || window.innerHeight || 1);
+
+      let startDoc = null;
+      let pointerClient = { x: 0, y: 0 };
+      let active = false;
+      let submitting = false;
+      let pendingDeltaX = 0;
+      let pendingDeltaY = 0;
+      let scrollInFlight = false;
+      let autoScrollRaf = 0;
+
+      const EDGE_ZONE = 48;
+      const MAX_AUTO_SCROLL_STEP = 28;
+
+      function currentDocRect() {
+        if (!startDoc) return null;
+        const endDocX = Math.max(0, Math.min(docWidth, scrollX + pointerClient.x));
+        const endDocY = Math.max(0, Math.min(docHeight, scrollY + pointerClient.y));
+        const startX = Math.max(0, Math.min(docWidth, startDoc.x));
+        const startY = Math.max(0, Math.min(docHeight, startDoc.y));
+        const x = Math.min(startX, endDocX);
+        const y = Math.min(startY, endDocY);
+        return {
+          x,
+          y,
+          width: Math.abs(endDocX - startX),
+          height: Math.abs(endDocY - startY),
+        };
+      }
+
+      function draw() {
+        const rect = currentDocRect();
+        if (!rect) return;
+        const viewLeft = Math.max(0, rect.x - scrollX);
+        const viewTop = Math.max(0, rect.y - scrollY);
+        const viewRight = Math.min(viewportWidth, rect.x + rect.width - scrollX);
+        const viewBottom = Math.min(viewportHeight, rect.y + rect.height - scrollY);
+        const viewW = Math.max(0, viewRight - viewLeft);
+        const viewH = Math.max(0, viewBottom - viewTop);
+        shade.style.display = 'none';
         selection.style.display = 'block';
-        selection.style.left = `${x}px`;
-        selection.style.top = `${y}px`;
-        selection.style.width = `${Math.abs(point.x - start.x)}px`;
-        selection.style.height = `${Math.abs(point.y - start.y)}px`;
+        selection.style.left = `${viewLeft}px`;
+        selection.style.top = `${viewTop}px`;
+        selection.style.width = `${viewW}px`;
+        selection.style.height = `${viewH}px`;
+        dims.textContent = `${Math.round(rect.width)} × ${Math.round(rect.height)}`;
+        dims.style.display = rect.width >= 4 || rect.height >= 4 ? 'block' : 'none';
+        dims.style.bottom = viewBottom + 28 > viewportHeight ? '6px' : '-26px';
       }
-      window.addEventListener('mousedown', (event) => {
-        if (event.button !== 0) return;
-        if (!ready) {
-          hint.textContent = query.get('language') === 'en' ? 'Preparing screenshot…' : 'Ekran görüntüsü hazırlanıyor…';
+
+      function resetSelection() {
+        startDoc = null;
+        active = false;
+        stopAutoScroll();
+        selection.style.display = 'none';
+        dims.style.display = 'none';
+        shade.style.display = 'block';
+        hint.style.opacity = '1';
+      }
+
+      async function flushScroll() {
+        if (scrollInFlight || submitting) return;
+        if (Math.abs(pendingDeltaX) < 0.5 && Math.abs(pendingDeltaY) < 0.5) return;
+        const deltaX = pendingDeltaX;
+        const deltaY = pendingDeltaY;
+        pendingDeltaX = 0;
+        pendingDeltaY = 0;
+        scrollInFlight = true;
+        try {
+          const next = await window.bagini.invoke('scroll_area_capture', { deltaX, deltaY });
+          if (next && typeof next === 'object') {
+            if (Number.isFinite(next.scrollX)) scrollX = next.scrollX;
+            if (Number.isFinite(next.scrollY)) scrollY = next.scrollY;
+            if (Number.isFinite(next.docWidth) && next.docWidth > 0) docWidth = next.docWidth;
+            if (Number.isFinite(next.docHeight) && next.docHeight > 0) docHeight = next.docHeight;
+            if (Number.isFinite(next.viewportWidth) && next.viewportWidth > 0) viewportWidth = next.viewportWidth;
+            if (Number.isFinite(next.viewportHeight) && next.viewportHeight > 0) viewportHeight = next.viewportHeight;
+            if (active) draw();
+          }
+        } catch {
+          /* overlay may be closing */
+        } finally {
+          scrollInFlight = false;
+          if (!submitting && (Math.abs(pendingDeltaX) >= 0.5 || Math.abs(pendingDeltaY) >= 0.5)) {
+            void flushScroll();
+          }
+        }
+      }
+
+      function edgeStep(coord, size) {
+        if (coord < EDGE_ZONE) {
+          const ratio = Math.min(1, (EDGE_ZONE - coord) / EDGE_ZONE);
+          return -Math.ceil(ratio * MAX_AUTO_SCROLL_STEP);
+        }
+        if (coord > size - EDGE_ZONE) {
+          const ratio = Math.min(1, (coord - (size - EDGE_ZONE)) / EDGE_ZONE);
+          return Math.ceil(ratio * MAX_AUTO_SCROLL_STEP);
+        }
+        return 0;
+      }
+
+      function autoScrollTick() {
+        if (!active || submitting) {
+          autoScrollRaf = 0;
           return;
         }
+        const dx = edgeStep(pointerClient.x, viewportWidth);
+        const dy = edgeStep(pointerClient.y, viewportHeight);
+        if (dx !== 0 || dy !== 0) {
+          pendingDeltaX += dx;
+          pendingDeltaY += dy;
+          void flushScroll();
+        }
+        autoScrollRaf = requestAnimationFrame(autoScrollTick);
+      }
+
+      function startAutoScroll() {
+        if (!autoScrollRaf) autoScrollRaf = requestAnimationFrame(autoScrollTick);
+      }
+
+      function stopAutoScroll() {
+        if (autoScrollRaf) {
+          cancelAnimationFrame(autoScrollRaf);
+          autoScrollRaf = 0;
+        }
+      }
+
+      window.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+      }, true);
+
+      window.addEventListener('wheel', (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (submitting) return;
+        pendingDeltaX += event.deltaX;
+        pendingDeltaY += event.deltaY;
+        void flushScroll();
+      }, { passive: false, capture: true });
+
+      window.addEventListener('mousedown', (event) => {
+        if (event.button !== 0 || submitting) return;
+        error.style.display = 'none';
+        pointerClient = { x: event.clientX, y: event.clientY };
+        startDoc = {
+          x: Math.max(0, Math.min(docWidth, scrollX + event.clientX)),
+          y: Math.max(0, Math.min(docHeight, scrollY + event.clientY)),
+        };
         active = true;
-        start = { x: event.clientX, y: event.clientY };
-        draw(start);
         hint.style.opacity = '.35';
+        draw();
+        startAutoScroll();
       });
-      window.addEventListener('mousemove', (event) => { if (active) draw({ x: event.clientX, y: event.clientY }); });
+
+      window.addEventListener('mousemove', (event) => {
+        pointerClient = { x: event.clientX, y: event.clientY };
+        if (active && !submitting) draw();
+      });
+
       window.addEventListener('mouseup', async (event) => {
-        if (!active || !start) return;
+        if (event.button !== 0 || !active || !startDoc || submitting) return;
+        pointerClient = { x: event.clientX, y: event.clientY };
+        const rect = currentDocRect();
+        stopAutoScroll();
         active = false;
-        const left = Math.min(start.x, event.clientX);
-        const top = Math.min(start.y, event.clientY);
-        const rect = image.getBoundingClientRect();
-        const width = Math.abs(event.clientX - start.x);
-        const height = Math.abs(event.clientY - start.y);
-        if (width < 4 || height < 4) { selection.style.display = 'none'; return; }
-        hint.textContent = query.get('language') === 'en' ? 'Creating screenshot…' : 'Ekran görüntüsü hazırlanıyor…';
-        const scaleX = Number(query.get('width')) / rect.width;
-        const scaleY = Number(query.get('height')) / rect.height;
+        if (!rect || rect.width < 4 || rect.height < 4) {
+          resetSelection();
+          return;
+        }
+        submitting = true;
+        hint.style.opacity = '1';
+        hint.textContent = creatingHint;
         try {
           await window.bagini.invoke('finish_area_capture', {
-            x: Math.round((left - rect.left) * scaleX),
-            y: Math.round((top - rect.top) * scaleY),
-            width: Math.round(width * scaleX),
-            height: Math.round(height * scaleY),
+            x: Math.round(rect.x),
+            y: Math.round(rect.y),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
           });
         } catch (cause) {
+          submitting = false;
           error.textContent = String(cause);
           error.style.display = 'block';
-          hint.textContent = query.get('language') === 'en' ? 'Drag to select an area · Esc to cancel' : 'Sürükleyerek alanı seçin · Esc iptal';
-          active = false;
-          selection.style.display = 'none';
+          hint.textContent = defaultHint;
+          resetSelection();
         }
       });
+
       window.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') void window.bagini.invoke('cancel_area_capture');
+        if (event.key === 'Escape') {
+          stopAutoScroll();
+          active = false;
+          void window.bagini.invoke('cancel_area_capture');
+        }
       });
     </script>
   </body>

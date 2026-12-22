@@ -30,6 +30,16 @@ import { SETTINGS_PAGE_COMMANDS } from './settings-capabilities.js';
 import { MANUAL_RELEASES_URL, UPDATE_WINDOW_COMMANDS, canSenderInvokeCommand, resolveDevUpdateFeedUrl, resolveLinuxInstallMode } from './updater-helpers.js';
 import { liveTabWebContents, mapLiveTabs } from './tab-snapshot.js';
 import { resolveManualLocationForOrigin } from './geolocation-fallback.js';
+import {
+  buildCaptureSessionScripts,
+  buildReadDocumentMetricsScript,
+  clampCaptureRect,
+  planCaptureSlices,
+  stitchBitmapSlices,
+  type CapturedBitmapSlice,
+  type CaptureRect,
+  type DocumentMetrics,
+} from './screenshot-stitcher.js';
 
 const here = __dirname;
 function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
@@ -275,7 +285,10 @@ let selectionWindow: BrowserWindow | null = null;
 let selectionImage: Electron.NativeImage | null = null;
 let selectionImagePath: string | null = null;
 let selectionTempDirectory: string | null = null;
+let selectionTargetTabId: string | null = null;
+let selectionCleanup: (() => void) | null = null;
 let resolveAreaCapture: ((image: string | null) => void) | null = null;
+let rejectAreaCapture: ((error: Error) => void) | null = null;
 const loginE2eMode = process.env.BAGIN_LOGIN_E2E === '1';
 const loginE2eUserDataPath = process.env.BAGIN_LOGIN_TEST_DATA;
 const loginE2eUrl = process.env.BAGIN_LOGIN_TEST_URL;
@@ -309,7 +322,8 @@ type WindowScopedState = {
   blockedPopupTargets: Map<string, string[]>; htmlFullscreenTabId: string | null; panelHeight: number;
   permissionPromptOpen: boolean; panelDialogOpen: boolean; capturePreviewVisible: boolean; rendererContentOverlayVisible: boolean;
   selectionWindow: BrowserWindow | null; selectionImage: Electron.NativeImage | null; selectionImagePath: string | null;
-  selectionTempDirectory: string | null; resolveAreaCapture: ((image: string | null) => void) | null; clearingForWindowClose: boolean;
+  selectionTempDirectory: string | null; selectionTargetTabId: string | null; selectionCleanup: (() => void) | null;
+  resolveAreaCapture: ((image: string | null) => void) | null; rejectAreaCapture: ((error: Error) => void) | null; clearingForWindowClose: boolean;
 };
 type BrowserWindowContext = { window: BrowserWindow; state: WindowScopedState };
 const browserWindowContexts = new Map<number, BrowserWindowContext>();
@@ -374,7 +388,7 @@ function readWindowScopedState(): WindowScopedState {
     pendingPermissionPrompts, permissionPromptCounts, pendingDisplaySourceSelections, recentUserGestureAt,
     blockedPopupTargets, htmlFullscreenTabId, panelHeight, permissionPromptOpen, panelDialogOpen,
     capturePreviewVisible, rendererContentOverlayVisible, selectionWindow, selectionImage, selectionImagePath,
-    selectionTempDirectory, resolveAreaCapture, clearingForWindowClose,
+    selectionTempDirectory, selectionTargetTabId, selectionCleanup, resolveAreaCapture, rejectAreaCapture, clearingForWindowClose,
   };
 }
 
@@ -387,7 +401,7 @@ function applyWindowScopedState(state: WindowScopedState) {
     pendingPermissionPrompts, permissionPromptCounts, pendingDisplaySourceSelections, recentUserGestureAt,
     blockedPopupTargets, htmlFullscreenTabId, panelHeight, permissionPromptOpen, panelDialogOpen,
     capturePreviewVisible, rendererContentOverlayVisible, selectionWindow, selectionImage, selectionImagePath,
-    selectionTempDirectory, resolveAreaCapture, clearingForWindowClose } = state);
+    selectionTempDirectory, selectionTargetTabId, selectionCleanup, resolveAreaCapture, rejectAreaCapture, clearingForWindowClose } = state);
 }
 
 function resetWindowScopedState() {
@@ -402,7 +416,7 @@ function resetWindowScopedState() {
   recentUserGestureAt = new Map(); blockedPopupTargets = new Map(); htmlFullscreenTabId = null; panelHeight = TOOLBAR_HEIGHT;
   permissionPromptOpen = false; panelDialogOpen = false; capturePreviewVisible = false; rendererContentOverlayVisible = false;
   selectionWindow = null; selectionImage = null; selectionImagePath = null; selectionTempDirectory = null;
-  resolveAreaCapture = null; clearingForWindowClose = false;
+  selectionTargetTabId = null; selectionCleanup = null; resolveAreaCapture = null; rejectAreaCapture = null; clearingForWindowClose = false;
 }
 
 function saveActiveWindowContext() {
@@ -1004,66 +1018,278 @@ async function captureDesktopSource(type: 'window' | 'screen'): Promise<Electron
   return source.thumbnail;
 }
 
+async function withHiddenScrollbars<T>(contents: Electron.WebContents, action: () => Promise<T>): Promise<T> {
+  const wasAttached = contents.debugger.isAttached();
+  let attachedHere = false;
+  let usedCdp = false;
+  let cssKey: string | null = null;
+  try {
+    try {
+      if (!wasAttached) {
+        contents.debugger.attach('1.3');
+        attachedHere = true;
+      }
+      await contents.debugger.sendCommand('Emulation.setScrollbarsHidden', { hidden: true });
+      usedCdp = true;
+    } catch {
+      if (attachedHere && !contents.isDestroyed() && contents.debugger.isAttached()) {
+        try { contents.debugger.detach(); } catch { /* ignore detach failure */ }
+        attachedHere = false;
+      }
+      if (!contents.isDestroyed()) {
+        cssKey = await contents.insertCSS(
+          'html, body { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }',
+          { cssOrigin: 'user' },
+        ).catch(() => null);
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 32));
+    return await action();
+  } finally {
+    if (usedCdp && !contents.isDestroyed() && contents.debugger.isAttached()) {
+      await contents.debugger.sendCommand('Emulation.setScrollbarsHidden', { hidden: false }).catch(() => undefined);
+    }
+    if (attachedHere && !contents.isDestroyed() && contents.debugger.isAttached()) {
+      try { contents.debugger.detach(); } catch { /* ignore detach failure */ }
+    }
+    if (cssKey && !contents.isDestroyed()) {
+      await contents.removeInsertedCSS(cssKey).catch(() => undefined);
+    }
+  }
+}
+
+function extractPhysicalBitmap(image: Electron.NativeImage): { bitmap: Buffer; width: number; height: number } {
+  const factors = typeof image.getScaleFactors === 'function' ? image.getScaleFactors() : [1];
+  const scaleFactor = Math.max(1, ...factors.filter((value) => Number.isFinite(value) && value > 0));
+  const sized = typeof image.getSize === 'function' ? image.getSize(scaleFactor) : image.getSize();
+  const bitmap = image.toBitmap({ scaleFactor });
+  if (sized.width > 0 && sized.height > 0 && bitmap.length >= sized.width * sized.height * 4) {
+    return { bitmap, width: sized.width, height: sized.height };
+  }
+  const baseSize = image.getSize();
+  return { bitmap: image.toBitmap(), width: baseSize.width, height: baseSize.height };
+}
+
+async function readDocumentMetrics(contents: Electron.WebContents): Promise<DocumentMetrics> {
+  const raw = await contents.executeJavaScript(buildReadDocumentMetricsScript(), true) as Partial<DocumentMetrics> | null;
+  if (!raw || typeof raw !== 'object') throw new Error('Sayfa boyutları alınamadı.');
+  const viewportWidth = Math.max(1, Math.floor(Number(raw.viewportWidth) || 0));
+  const viewportHeight = Math.max(1, Math.floor(Number(raw.viewportHeight) || 0));
+  const docWidth = Math.max(viewportWidth, Math.ceil(Number(raw.docWidth) || viewportWidth));
+  const docHeight = Math.max(viewportHeight, Math.ceil(Number(raw.docHeight) || viewportHeight));
+  const scrollX = Math.max(0, Number(raw.scrollX) || 0);
+  const scrollY = Math.max(0, Number(raw.scrollY) || 0);
+  const dpr = Number.isFinite(raw.dpr) && Number(raw.dpr) > 0 ? Number(raw.dpr) : 1;
+  return { viewportWidth, viewportHeight, docWidth, docHeight, scrollX, scrollY, dpr };
+}
+
+async function captureStitchedRegion(contents: Electron.WebContents, requested: CaptureRect | 'full'): Promise<string> {
+  if (contents.isDestroyed()) throw new Error('Ekran görüntüsü alınacak sekme kapandı.');
+  return withHiddenScrollbars(contents, async () => {
+    if (contents.isDestroyed()) throw new Error('Ekran görüntüsü alınacak sekme kapandı.');
+    const metrics = await readDocumentMetrics(contents);
+    const fullPage = requested === 'full';
+    const target = fullPage
+      ? { x: 0, y: 0, width: metrics.docWidth, height: metrics.docHeight }
+      : clampCaptureRect(requested, metrics.docWidth, metrics.docHeight);
+    const slices = planCaptureSlices(target, metrics);
+    const scripts = buildCaptureSessionScripts(`bagin-capture-${randomUUID()}`);
+    await contents.executeJavaScript(scripts.init, true);
+    try {
+      const captured: CapturedBitmapSlice[] = [];
+      for (let index = 0; index < slices.length; index += 1) {
+        if (contents.isDestroyed()) throw new Error('Ekran görüntüsü alınırken sekme kapandı.');
+        const slice = slices[index];
+        const actual = await contents.executeJavaScript(
+          scripts.prepareSlice(slice.scrollX, slice.scrollY, {
+            isFirstSlice: index === 0,
+            isLastRow: slice.isLastRow,
+            fullPage,
+          }),
+          true,
+        ) as { actualScrollX?: number; actualScrollY?: number } | null;
+        await new Promise((resolve) => setTimeout(resolve, 32));
+        if (contents.isDestroyed()) throw new Error('Ekran görüntüsü alınırken sekme kapandı.');
+        const image = await contents.capturePage();
+        if (image.isEmpty()) throw new Error('Ekran görüntüsü dilimi alınamadı.');
+        const physical = extractPhysicalBitmap(image);
+        captured.push({
+          docX: slice.docX,
+          docY: slice.docY,
+          docWidth: slice.docWidth,
+          docHeight: slice.docHeight,
+          actualScrollX: Number.isFinite(actual?.actualScrollX) ? Number(actual?.actualScrollX) : slice.scrollX,
+          actualScrollY: Number.isFinite(actual?.actualScrollY) ? Number(actual?.actualScrollY) : slice.scrollY,
+          bitmap: physical.bitmap,
+          bitmapWidth: physical.width,
+          bitmapHeight: physical.height,
+        });
+      }
+      const stitched = stitchBitmapSlices(target, metrics, captured);
+      return nativeImage.createFromBitmap(stitched.bitmap, {
+        width: stitched.width,
+        height: stitched.height,
+        scaleFactor: 1,
+      }).toPNG().toString('base64');
+    } finally {
+      if (!contents.isDestroyed()) {
+        await contents.executeJavaScript(scripts.restore, true).catch(() => undefined);
+      }
+    }
+  });
+}
+
+function cleanupSelectionForContext(
+  context: BrowserWindowContext | null,
+  settle: { kind: 'resolve'; value: string | null } | { kind: 'reject'; error: Error } | { kind: 'none' } = { kind: 'resolve', value: null },
+) {
+  if (!context) return;
+  if (activeWindowContext === context) saveActiveWindowContext();
+  const state = context.state;
+  const detach = state.selectionCleanup;
+  state.selectionCleanup = null;
+  const opened = state.selectionWindow;
+  state.selectionWindow = null;
+  state.selectionImage = null;
+  const imagePath = state.selectionImagePath;
+  state.selectionImagePath = null;
+  const tempDir = state.selectionTempDirectory;
+  state.selectionTempDirectory = null;
+  state.selectionTargetTabId = null;
+  const pendingResolve = state.resolveAreaCapture;
+  const pendingReject = state.rejectAreaCapture;
+  state.resolveAreaCapture = null;
+  state.rejectAreaCapture = null;
+  if (activeWindowContext === context) applyWindowScopedState(state);
+
+  try { detach?.(); } catch { /* best-effort listener cleanup */ }
+  if (opened && !opened.isDestroyed()) {
+    try { opened.close(); } catch { /* best-effort close */ }
+  }
+  if (imagePath) {
+    try { unlinkSync(imagePath); } catch { /* temporary capture may already be removed */ }
+  }
+  if (tempDir) {
+    try { rmSync(tempDir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+  }
+
+  if (settle.kind === 'resolve') pendingResolve?.(settle.value);
+  else if (settle.kind === 'reject') pendingReject?.(settle.error);
+}
+
 async function captureSelectedArea(): Promise<string | null> {
-  if (!mainWindow || selectionWindow) throw new Error('Alan seçimi şu anda kullanılamıyor.');
-  const image = await captureDesktopSource('screen');
-  const display = screen.getDisplayMatching(mainWindow.getBounds());
-  const size = image.getSize();
-  selectionTempDirectory = mkdtempSync(path.join(app.getPath('temp'), 'bagin-capture-'));
-  const filePath = path.join(selectionTempDirectory, 'capture.png');
-  writeFileSync(filePath, image.toPNG(), { flag: 'wx', mode: 0o600 });
-  selectionImage = image;
-  selectionImagePath = filePath;
+  saveActiveWindowContext();
+  const ownerContext = activeWindowContext;
+  const ownerWindow = mainWindow;
+  if (!ownerContext || !ownerWindow || ownerWindow.isDestroyed() || selectionWindow) {
+    throw new Error('Alan seçimi şu anda kullanılamıyor.');
+  }
+  const tab = activeTabId ? tabs.get(activeTabId) : null;
+  const contents = tab ? liveTabWebContents(tab) : null;
+  if (!tab || !contents) throw new Error('Alan seçimi için açık bir sekme gerekli.');
+  const viewBounds = tab.view.getBounds();
+  if (!tab.view.getVisible() || viewBounds.width < 1 || viewBounds.height < 1) {
+    throw new Error('Ekran görüntüsü alınamadı, sayfa henüz yüklenmedi');
+  }
+  const metrics = await readDocumentMetrics(contents);
+  const contentBounds = ownerWindow.getContentBounds();
+  const overlayBounds = {
+    x: contentBounds.x + viewBounds.x,
+    y: contentBounds.y + viewBounds.y,
+    width: Math.max(1, viewBounds.width),
+    height: Math.max(1, viewBounds.height),
+  };
 
   return new Promise((resolve, reject) => {
-    resolveAreaCapture = resolve;
-    selectionWindow = new BrowserWindow({
-      x: display.bounds.x,
-      y: display.bounds.y,
-      width: display.bounds.width,
-      height: display.bounds.height,
-      frame: false,
-      transparent: true,
-      backgroundColor: '#00000000',
-      resizable: false,
-      movable: false,
-      alwaysOnTop: true,
-      skipTaskbar: true,
-      hasShadow: false,
-      webPreferences: {
-        preload: path.join(here, 'preload.cjs'),
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-        webSecurity: true,
-      },
-    });
-    const openedSelection = selectionWindow;
-    openedSelection.setAlwaysOnTop(true, 'floating');
-    openedSelection.once('closed', () => {
-      if (selectionWindow === openedSelection) selectionWindow = null;
-      selectionImage = null;
-      if (selectionImagePath) { try { unlinkSync(selectionImagePath); } catch { /* temporary capture may already be removed */ } selectionImagePath = null; }
-      if (selectionTempDirectory) { try { rmSync(selectionTempDirectory, { recursive: true, force: true }); } catch { /* best-effort cleanup */ } selectionTempDirectory = null; }
-      const pending = resolveAreaCapture;
-      resolveAreaCapture = null;
-      pending?.(null);
-    });
-    void openedSelection.loadFile(path.join(here, '../electron/capture-area.html'), {
-      query: { image: pathToFileURL(filePath).toString(), width: String(size.width), height: String(size.height), language: browserLanguage() },
-    }).then(async () => {
-      if (openedSelection.isDestroyed() || openedSelection.webContents.isDestroyed()) throw new Error('Alan seçimi penceresi kapandı.');
-      await openedSelection.webContents.executeJavaScript("document.querySelector('#capture').decode()");
-      if (!openedSelection.isDestroyed() && !openedSelection.webContents.isDestroyed()) openedSelection.show();
-    }).catch((error) => {
-      resolveAreaCapture = null;
-      if (!openedSelection.isDestroyed()) openedSelection.close();
-      else {
-        selectionImage = null;
-        if (selectionImagePath) { try { unlinkSync(selectionImagePath); } catch { /* best-effort cleanup */ } selectionImagePath = null; }
-        if (selectionTempDirectory) { try { rmSync(selectionTempDirectory, { recursive: true, force: true }); } catch { /* best-effort cleanup */ } selectionTempDirectory = null; }
+    const state = ownerContext.state;
+    state.resolveAreaCapture = resolve;
+    state.rejectAreaCapture = reject;
+    state.selectionTargetTabId = tab.info.id;
+    let openedSelection: BrowserWindow;
+    try {
+      openedSelection = new BrowserWindow({
+        x: overlayBounds.x,
+        y: overlayBounds.y,
+        width: overlayBounds.width,
+        height: overlayBounds.height,
+        frame: false,
+        transparent: true,
+        backgroundColor: '#00000000',
+        resizable: false,
+        movable: false,
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        hasShadow: false,
+        show: false,
+        webPreferences: {
+          preload: path.join(here, 'preload.cjs'),
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          webSecurity: true,
+        },
+      });
+    } catch (error) {
+      cleanupSelectionForContext(ownerContext, {
+        kind: 'reject',
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
+      return;
+    }
+
+    state.selectionWindow = openedSelection;
+    if (activeWindowContext === ownerContext) applyWindowScopedState(state);
+
+    const cancelOverlay = () => cleanupSelectionForContext(ownerContext, { kind: 'resolve', value: null });
+    const onClosed = () => cleanupSelectionForContext(ownerContext, { kind: 'resolve', value: null });
+    const onOwnerMoveOrResize = () => cancelOverlay();
+    const onOwnerMinimizeOrClose = () => cancelOverlay();
+    const onContentsGone = () => cancelOverlay();
+    const onContentsNavigate = () => cancelOverlay();
+    state.selectionCleanup = () => {
+      openedSelection.removeListener('closed', onClosed);
+      if (!ownerWindow.isDestroyed()) {
+        ownerWindow.removeListener('move', onOwnerMoveOrResize);
+        ownerWindow.removeListener('resize', onOwnerMoveOrResize);
+        ownerWindow.removeListener('minimize', onOwnerMinimizeOrClose);
+        ownerWindow.removeListener('close', onOwnerMinimizeOrClose);
       }
-      reject(error);
+      if (!contents.isDestroyed()) {
+        contents.removeListener('destroyed', onContentsGone);
+        contents.removeListener('did-navigate', onContentsNavigate);
+      }
+    };
+
+    openedSelection.once('closed', onClosed);
+    ownerWindow.on('move', onOwnerMoveOrResize);
+    ownerWindow.on('resize', onOwnerMoveOrResize);
+    ownerWindow.on('minimize', onOwnerMinimizeOrClose);
+    ownerWindow.on('close', onOwnerMinimizeOrClose);
+    contents.on('destroyed', onContentsGone);
+    contents.on('did-navigate', onContentsNavigate);
+    openedSelection.setAlwaysOnTop(true, 'floating');
+
+    void openedSelection.loadFile(path.join(here, '../electron/capture-area.html'), {
+      query: {
+        scrollX: String(metrics.scrollX),
+        scrollY: String(metrics.scrollY),
+        docWidth: String(metrics.docWidth),
+        docHeight: String(metrics.docHeight),
+        viewportWidth: String(metrics.viewportWidth),
+        viewportHeight: String(metrics.viewportHeight),
+        language: browserLanguage(),
+      },
+    }).then(() => {
+      if (openedSelection.isDestroyed() || openedSelection.webContents.isDestroyed()) {
+        throw new Error('Alan seçimi penceresi kapandı.');
+      }
+      openedSelection.show();
+      openedSelection.focus();
+    }).catch((error) => {
+      cleanupSelectionForContext(ownerContext, {
+        kind: 'reject',
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
     });
   });
 }
@@ -1090,33 +1316,15 @@ async function captureScreenshot(mode: string): Promise<string | null> {
       });
       if (contents.isLoading()) throw new Error('Ekran görüntüsü alınamadı, sayfa henüz yüklenmedi');
     }
-    await new Promise((resolve) => setTimeout(resolve, 17));
-    const image = await contents.capturePage();
+    const image = await withHiddenScrollbars(contents, () => contents.capturePage());
     if (image.isEmpty() || isBlankOrWhiteScreenshot(image)) throw new Error('Ekran görüntüsü alınamadı, sayfa henüz yüklenmedi');
     return image.toPNG().toString('base64');
   }
   if (mode === 'screen') {
     const tab = activeTabId ? tabs.get(activeTabId) : null;
-    if (!tab) throw new Error('Tam sayfa görüntüsü için açık bir sekme gerekli.');
-    const contents = tab.view.webContents;
-    const attachedHere = !contents.debugger.isAttached();
-    try {
-      if (attachedHere) contents.debugger.attach('1.3');
-      await contents.debugger.sendCommand('Page.enable');
-      const metrics = await contents.debugger.sendCommand('Page.getLayoutMetrics') as { contentSize?: { width: number; height: number } };
-      const width = Math.ceil(metrics.contentSize?.width ?? 0);
-      const height = Math.ceil(metrics.contentSize?.height ?? 0);
-      if (width < 1 || height < 1) throw new Error('Sayfa boyutları alınamadı.');
-      if (width * height > 120_000_000) throw new Error('Sayfa görüntüsü çok büyük. Önce sayfayı kısaltıp yeniden deneyin.');
-      const result = await contents.debugger.sendCommand('Page.captureScreenshot', {
-        format: 'png', fromSurface: true, captureBeyondViewport: true,
-        clip: { x: 0, y: 0, width, height, scale: 1 },
-      }) as { data?: string };
-      if (!result.data) throw new Error('Tam sayfa görüntüsü üretilemedi.');
-      return result.data;
-    } finally {
-      if (attachedHere && contents.debugger.isAttached()) contents.debugger.detach();
-    }
+    const contents = tab ? liveTabWebContents(tab) : null;
+    if (!tab || !contents) throw new Error('Tam sayfa görüntüsü için açık bir sekme gerekli.');
+    return captureStitchedRegion(contents, 'full');
   }
   if (mode === 'window') {
     const image = await captureDesktopSource('window');
@@ -3230,7 +3438,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'check_updates', 'open_update_window', 'download_update', 'install_update', 'clear_all_data', 'close_session',
     ]),
     history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
-    selection: new Set(['finish_area_capture', 'cancel_area_capture']),
+    selection: new Set(['scroll_area_capture', 'finish_area_capture', 'cancel_area_capture']),
     panel: new Set([
       'get_settings', 'list_tabs', 'update_settings', 'settings_hash_changed', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'bookmark_editor_state', 'save_active_bookmark', 'remove_active_bookmark', 'create_tab', 'navigate_tab', 'request_bookmark_edit',
       'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'open_certificate_info',
@@ -3875,29 +4083,67 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })]);
       return true;
     }
+    case 'scroll_area_capture': {
+      const ownerContext = contextForSender(event.sender);
+      if (!ownerContext || event.sender !== ownerContext.state.selectionWindow?.webContents) {
+        throw new Error('Alan seçimi penceresi bulunamadı.');
+      }
+      const targetTab = ownerContext.state.selectionTargetTabId
+        ? ownerContext.state.tabs.get(ownerContext.state.selectionTargetTabId)
+        : null;
+      const targetContents = targetTab ? liveTabWebContents(targetTab) : null;
+      if (!targetContents) throw new Error('Alan seçimi sekmesi artık kullanılamıyor.');
+      const rawDx = Number(args.deltaX);
+      const rawDy = Number(args.deltaY);
+      const dx = Number.isFinite(rawDx) ? Math.max(-4000, Math.min(4000, rawDx)) : 0;
+      const dy = Number.isFinite(rawDy) ? Math.max(-4000, Math.min(4000, rawDy)) : 0;
+      if (dx !== 0 || dy !== 0) {
+        await targetContents.executeJavaScript(
+          `window.scrollBy({ left: ${dx}, top: ${dy}, behavior: 'instant' });`,
+          true,
+        ).catch(() => undefined);
+      }
+      return readDocumentMetrics(targetContents);
+    }
     case 'finish_area_capture': {
-      if (event.sender !== selectionWindow?.webContents || !selectionImage || !resolveAreaCapture) {
+      const ownerContext = contextForSender(event.sender);
+      if (!ownerContext || event.sender !== ownerContext.state.selectionWindow?.webContents || !ownerContext.state.resolveAreaCapture) {
         throw new Error('Alan seçimi artık etkin değil.');
       }
-      const size = selectionImage.getSize();
-      const x = Math.max(0, Math.min(size.width, Math.round(Number(args.x) || 0)));
-      const y = Math.max(0, Math.min(size.height, Math.round(Number(args.y) || 0)));
-      const width = Math.max(0, Math.min(size.width - x, Math.round(Number(args.width) || 0)));
-      const height = Math.max(0, Math.min(size.height - y, Math.round(Number(args.height) || 0)));
-      if (width < 2 || height < 2) throw new Error('Lütfen daha büyük bir alan seçin.');
-      const image = selectionImage.crop({ x, y, width, height }).toPNG().toString('base64');
-      const resolve = resolveAreaCapture;
-      resolveAreaCapture = null;
-      resolve(image);
-      selectionWindow?.close();
+      const targetTab = ownerContext.state.selectionTargetTabId
+        ? ownerContext.state.tabs.get(ownerContext.state.selectionTargetTabId)
+        : null;
+      const targetContents = targetTab ? liveTabWebContents(targetTab) : null;
+      if (!targetContents) {
+        cleanupSelectionForContext(ownerContext, { kind: 'reject', error: new Error('Alan seçimi sekmesi artık kullanılamıyor.') });
+        return false;
+      }
+      const rect: CaptureRect = {
+        x: Math.round(Number(args.x) || 0),
+        y: Math.round(Number(args.y) || 0),
+        width: Math.round(Number(args.width) || 0),
+        height: Math.round(Number(args.height) || 0),
+      };
+      if (rect.width < 2 || rect.height < 2) throw new Error('Lütfen daha büyük bir alan seçin.');
+      const pendingResolve = ownerContext.state.resolveAreaCapture;
+      const pendingReject = ownerContext.state.rejectAreaCapture;
+      cleanupSelectionForContext(ownerContext, { kind: 'none' });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      try {
+        const image = await captureStitchedRegion(targetContents, rect);
+        pendingResolve(image);
+      } catch (error) {
+        pendingReject?.(error instanceof Error ? error : new Error(String(error)));
+        throw error;
+      }
       return true;
     }
     case 'cancel_area_capture': {
-      if (event.sender !== selectionWindow?.webContents) throw new Error('Alan seçimi penceresi bulunamadı.');
-      const resolve = resolveAreaCapture;
-      resolveAreaCapture = null;
-      resolve?.(null);
-      selectionWindow?.close();
+      const ownerContext = contextForSender(event.sender);
+      if (!ownerContext || event.sender !== ownerContext.state.selectionWindow?.webContents) {
+        throw new Error('Alan seçimi penceresi bulunamadı.');
+      }
+      cleanupSelectionForContext(ownerContext, { kind: 'resolve', value: null });
       return true;
     }
     case 'list_search_engines': return database.searchEngines();
@@ -4368,7 +4614,8 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
   openedMainWindow.on('closed', () => {
     if (activeWindowContext !== context) activateWindowContext(context);
     screen.removeListener('display-metrics-changed', repositionSuggestions);
-    for (const owned of [historyWindow, panelWindow, addressSuggestionsWindow, certificateWindow, selectionWindow]) {
+    cleanupSelectionForContext(context, { kind: 'resolve', value: null });
+    for (const owned of [historyWindow, panelWindow, addressSuggestionsWindow, certificateWindow]) {
       if (owned && !owned.isDestroyed()) owned.close();
     }
     for (const browser of [...auxiliaryBrowsers.values()]) {
@@ -5012,6 +5259,9 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', (event) => {
+  for (const context of [...browserWindowContexts.values()]) {
+    cleanupSelectionForContext(context, { kind: 'resolve', value: null });
+  }
   unloadTranslationModel();
   if (tabs.size > 0) persistOpenTabs();
   if (quitting) return;
