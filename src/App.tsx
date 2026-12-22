@@ -8,6 +8,15 @@ import { Icon } from './components/Icon';
 import { AddressSuggestionGate } from './lib/address-suggestion-gate';
 import { SEARCH_SUGGESTION_DEBOUNCE_MS, SuggestionQuerySequence, applyLocalSuggestions, applyRemoteSuggestions, closesSuggestionList, inlineCompletion, moveSuggestionSelection, suggestionInputText, type AddressSuggestion } from './lib/address-suggestions';
 import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_SEARCH_ENGINE } from '../shared/default-settings';
+import {
+  acknowledgeDownloadBadge,
+  applyDownloadEvent,
+  createDownloadBadgeState,
+  deriveDownloadBadgeLight,
+  syncDownloadsSnapshot,
+  unreadDownloadBadgeCount,
+  type DownloadBadgeState,
+} from './downloadBadgeState';
 
 type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass' | 'tls-error' | 'network-error'; zoom?: number; loading?: boolean; canGoBack?: boolean; canGoForward?: boolean; bookmarkable?: boolean; bookmarked?: boolean; errorPage?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
 type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
@@ -166,7 +175,9 @@ function App() {
   const [capturePreview, setCapturePreview] = useState<string | null>(null);
   const [downloadsPopoverOpen, setDownloadsPopoverOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [downloadFlash, setDownloadFlash] = useState(false);
+  const [downloadBadge, setDownloadBadge] = useState<DownloadBadgeState>(createDownloadBadgeState);
+  const downloadBadgeLight = deriveDownloadBadgeLight(downloadBadge);
+  const downloadUnreadCount = unreadDownloadBadgeCount(downloadBadge);
   const [notice, setNotice] = useState('');
   const [updateBadge, setUpdateBadge] = useState<{ state: 'available' | 'downloading' | 'downloaded'; version?: string; percent?: number } | null>(null);
   const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
@@ -209,7 +220,6 @@ function App() {
   const screenshotButtonRef = useRef<HTMLButtonElement>(null);
   const downloadsButtonRef = useRef<HTMLButtonElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const downloadFlashTimer = useRef<number | null>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
   const selectedSuggestionItem = selectedSuggestion >= 0 ? addressSuggestions[selectedSuggestion] : undefined;
@@ -231,10 +241,6 @@ function App() {
     syncInlineGhost();
   }, [url, inlineSuffix, syncInlineGhost]);
   const seenRefreshSequence = useRef<{ tabId: string; sequence: number } | null>(null);
-
-  useEffect(() => () => {
-    if (downloadFlashTimer.current !== null) window.clearTimeout(downloadFlashTimer.current);
-  }, []);
 
   useEffect(() => {
     if (!activeTab) {
@@ -318,6 +324,7 @@ function App() {
   const refreshDownloads = useCallback(async () => {
     const entries = await invoke<DownloadEntry[]>('list_downloads');
     setDownloads(entries);
+    setDownloadBadge((current) => syncDownloadsSnapshot(current, entries));
     return entries;
   }, []);
 
@@ -341,20 +348,19 @@ function App() {
           .then(() => refreshTabs())
           .catch((error) => setNotice(String(error)));
       }),
-      listen<DownloadEntry[]>('downloads-changed', (event) => setDownloads(event.payload)),
+      listen<DownloadEntry[]>('downloads-changed', (event) => {
+        setDownloads(event.payload);
+        setDownloadBadge((current) => syncDownloadsSnapshot(current, event.payload));
+      }),
       listen<DownloadEntry & { started?: boolean }>('download-changed', (event) => {
-        setDownloads((current) => {
-          const next = [event.payload, ...current.filter((item) => item.id !== event.payload.id)];
-          return next;
-        });
-        if (['completed', 'failed', 'cancelled', 'interrupted'].includes(event.payload.status)) {
-          setDownloadFlash(true);
-          if (downloadFlashTimer.current !== null) window.clearTimeout(downloadFlashTimer.current);
-          downloadFlashTimer.current = window.setTimeout(() => setDownloadFlash(false), 1500);
-        }
+        setDownloads((current) => [event.payload, ...current.filter((item) => item.id !== event.payload.id)]);
+        setDownloadBadge((current) => applyDownloadEvent(current, event.payload));
       }),
       listen<{ mode: string }>('panel-opened', (event) => {
-        if (event.payload.mode === 'downloads') setDownloadsPopoverOpen(true);
+        if (event.payload.mode === 'downloads') {
+          setDownloadsPopoverOpen(true);
+          setDownloadBadge((current) => acknowledgeDownloadBadge(current));
+        }
         setMenuOpen(event.payload.mode === 'menu');
       }),
       listen<null>('panel-closed', () => { setDownloadsPopoverOpen(false); setMenuOpen(false); setBarMenu(null); setBarPanelOpen(false); void refreshBar(); }),
@@ -401,6 +407,7 @@ function App() {
       setSetupSearchEngine(loadedSettings.searchEngine);
       setEngines(loadedEngines);
       setDownloads(loadedDownloads);
+      setDownloadBadge((current) => syncDownloadsSnapshot(current, loadedDownloads));
     }).catch((error) => setNotice(String(error)));
     return () => {
       disposed = true;
@@ -740,6 +747,7 @@ function App() {
       return;
     }
     setDownloadsPopoverOpen(true);
+    setDownloadBadge((current) => acknowledgeDownloadBadge(current));
     const rect = downloadsButtonRef.current?.getBoundingClientRect();
     void invoke('open_panel', {
       mode: 'downloads',
@@ -1217,6 +1225,7 @@ function App() {
     setUrl('');
     setBookmarks([]);
     setDownloads([]);
+    setDownloadBadge(createDownloadBadgeState());
     setEngines(await invoke<SearchEngine[]>('list_search_engines'));
     setSettings(await invoke<Settings>('get_settings'));
     setPopover(null);
@@ -1442,7 +1451,7 @@ function App() {
           )}
           <button ref={screenshotButtonRef} className="icon-button" type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-haspopup="dialog" onClick={openScreenshotPanel}><Icon name="camera" /></button>
           <button className={`icon-button ${settings.adBlockEnabled ? 'button-selected' : ''}`} type="button" title={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-label={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-pressed={settings.adBlockEnabled} onClick={() => updateSetting('adBlockEnabled', !settings.adBlockEnabled)}><Icon name="shield" /></button>
-          <button ref={downloadsButtonRef} className={`icon-button downloads-toolbar-button${downloadFlash ? ' downloads-flash' : ''}`} type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} aria-expanded={downloadsPopoverOpen} onClick={() => openDownloadsPanel()}><Icon name="download" />{downloads.some((item) => item.status === 'downloading' || item.status === 'paused') && <span className="download-live-dot" aria-hidden="true" />}</button>
+          <button ref={downloadsButtonRef} className="icon-button downloads-toolbar-button" type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} aria-expanded={downloadsPopoverOpen} data-download-badge={downloadBadgeLight} data-download-unread={downloadUnreadCount} onClick={() => openDownloadsPanel()}><Icon name="download" />{downloadBadgeLight !== 'off' && <span className={`download-status-dot is-${downloadBadgeLight}`} aria-hidden="true" />}</button>
           <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
             <Icon name="bookmark" />
           </button>

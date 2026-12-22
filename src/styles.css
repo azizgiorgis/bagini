@@ -156,10 +156,10 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .address-context button:hover { background: #343842; }
 .right-actions { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; }
 .downloads-toolbar-button { position: relative; }
-.download-live-dot { position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border: 1px solid #17191f; border-radius: 50%; background: #35d39a; box-shadow: 0 0 0 2px #35d39a33; }
-.downloads-toolbar-button:has(.download-live-dot) svg { animation: download-pulse 1.25s ease-in-out infinite; }
-.downloads-toolbar-button.downloads-flash { color: #6de2ae; }
-@keyframes download-pulse { 50% { opacity: .48; } }
+.download-status-dot { position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border: 1.5px solid #17191f; border-radius: 50%; pointer-events: none; animation: none; }
+.download-status-dot.is-active { background: #f97316; }
+.download-status-dot.is-success { background: #22c55e; }
+.download-status-dot.is-warning { background: #ef4444; }
 .button-selected { background: #2a2d35; color: #d8e6d1; }
 .window-divider { width: 1px; height: 18px; margin: 0 4px; background: #343740; }
 .window-button { width: 28px; flex-basis: 28px; border-radius: 5px; color: #aeb1b8; }
@@ -699,6 +699,7 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .update-toolbar-badge:hover { background: #4849f524; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .update-toolbar-badge.is-downloaded { border-color: #1e7f5066; background: #1e7f5018; color: #145c3a; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .update-toolbar-badge.is-downloaded:hover { background: #1e7f5029; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .download-status-dot { border-color: #ffffff; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .site-permission-prompt { background: #f6f8fb; color: #18202a; border-color: #cbd2dd; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .site-permission-prompt button { background: #fff; color: #1f2733; border: 1px solid #cbd2dd; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .site-permission-prompt button.primary-button { background: #4849f5; color: #fff; border-color: #4849f5; }
