@@ -12,6 +12,13 @@ export type ClientRuntime = {
 
 export const CHROME_COMPATIBLE_HOSTS = ['web.whatsapp.com'] as const;
 
+export function sanitizeNativeUserAgent(rawUserAgent: string): string {
+  return rawUserAgent
+    .replace(/\s+(?:Bagin|Electron)\/[^\s]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function clientIdentityForUrl(value: string): ClientIdentity {
   try {
     const url = new URL(value);

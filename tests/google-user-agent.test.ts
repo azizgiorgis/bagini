@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clientIdentityForUrl, metadataForIdentity, requestHeadersForIdentity, requestHeadersForUrl, transitionClientIdentity } from '../electron/google-user-agent.ts';
+import { clientIdentityForUrl, metadataForIdentity, requestHeadersForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from '../electron/google-user-agent.ts';
 
 const runtime = { chromeVersion: '156.0.8078.129', appVersion: '0.1.48', electronVersion: '45.7.0', platform: 'linux' as NodeJS.Platform, arch: 'x64' };
 
@@ -87,4 +87,29 @@ test('leaving WhatsApp invokes cleanup and clears the stored override state', ()
   current = undefined;
   assert.equal(detached, 1);
   assert.equal(current, undefined);
+});
+
+test('sanitizeNativeUserAgent removes Bagin and Electron tokens cleanly across platforms', () => {
+  const cases = [
+    [
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Bagin/0.1.81 Chrome/156.0.8078.129 Electron/45.7.0 Safari/537.36',
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.129 Safari/537.36',
+    ],
+    [
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) bagin/0.1.81 Chrome/156.0.8078.129 electron/45.7.0 Safari/537.36',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.129 Safari/537.36',
+    ],
+    [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Bagin/0.1.81  Chrome/156.0.8078.129  Electron/45.7.0 Safari/537.36',
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.129 Safari/537.36',
+    ],
+  ] as const;
+
+  for (const [raw, expected] of cases) {
+    const cleaned = sanitizeNativeUserAgent(raw);
+    assert.equal(cleaned, expected);
+    assert.equal(/bagin|electron/i.test(cleaned), false);
+    assert.equal(/\s{2,}/.test(cleaned), false);
+    assert.equal(sanitizeNativeUserAgent(cleaned), cleaned);
+  }
 });

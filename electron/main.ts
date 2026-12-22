@@ -12,7 +12,7 @@ import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissi
 import { DownloadProgressThrottle } from './download-progress.js';
 import { assertDownloadCanBeRemoved, downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
 import { acceptLanguageHeaderForLocale } from './user-agent-metadata.js';
-import { clientIdentityForUrl, metadataForIdentity, requestHeadersForUrl, transitionClientIdentity } from './google-user-agent.js';
+import { clientIdentityForUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from './google-user-agent.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, PROMPT_QUERY_PERMISSIONS, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
@@ -60,7 +60,7 @@ function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
   return 'X11; Linux x86_64';
 }
 const chromeCompatibleUserAgent = `Mozilla/5.0 (${chromePlatformToken(process.platform, process.arch)}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
-const electronDefaultUserAgent = app.userAgentFallback;
+const cleanNativeUserAgent = sanitizeNativeUserAgent(app.userAgentFallback) || chromeCompatibleUserAgent;
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
@@ -532,6 +532,7 @@ function contextForSender(sender: Electron.WebContents): BrowserWindowContext | 
 }
 
 app.setName('Bagin');
+app.userAgentFallback = cleanNativeUserAgent;
 const testUserDataPath = loginE2eMode ? loginE2eUserDataPath : securityE2eMode ? securityE2eUserDataPath : uiZoomE2eMode ? uiZoomE2eUserDataPath : undefined;
 if (uiZoomE2eMode && !testUserDataPath) throw new Error('UI zoom E2E requires an isolated userData directory.');
 const requestedDevProfilePath = !app.isPackaged ? process.env.BAGIN_DEV_PROFILE_DIR?.trim() : undefined;
@@ -1001,7 +1002,7 @@ function configureClientHints(contents: Electron.WebContents, navigationUrl = co
     }
   }, () => {
     if (current === 'bagin') {
-      contents.setUserAgent(electronDefaultUserAgent);
+      contents.setUserAgent(cleanNativeUserAgent);
       if (contents.debugger.isAttached()) contents.debugger.detach();
     }
     clientHintOverrides.delete(contents);
@@ -5080,6 +5081,7 @@ app.whenReady().then(async () => {
   ipcMain.on('bagini:login-preload-ready', () => { if (loginE2eMode) console.info('LOGIN_TEST_STAGE preload-ready'); });
   ipcMain.on('bagini:login-preload-failed', (event, name) => { if (loginE2eMode) console.info(`LOGIN_TEST_STAGE preload-failed name=${typeof name === 'string' ? name : 'Error'}`); });
   browserSession = session.fromPartition(sharedSessionPartition);
+  browserSession.setUserAgent(cleanNativeUserAgent);
   if (loginE2eMode || securityE2eMode) {
     browserSession.setCertificateVerifyProc((request, callback) => {
       callback(request.hostname === '127.0.0.1' ? 0 : -3);
