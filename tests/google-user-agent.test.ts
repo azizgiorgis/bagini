@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { clientIdentityForUrl, metadataForIdentity, requestHeadersForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from '../electron/google-user-agent.ts';
+import { authPopupAllowed, classifyWindowOpenForAuthPopup, parseAuthPopupFeatures, sanitizeUrlForDiagnostic } from '../electron/auth-popup.ts';
 
 const runtime = { chromeVersion: '156.0.8078.129', appVersion: '0.1.48', electronVersion: '45.7.0', platform: 'linux' as NodeJS.Platform, arch: 'x64' };
 
@@ -112,4 +113,150 @@ test('sanitizeNativeUserAgent removes Bagin and Electron tokens cleanly across p
     assert.equal(/\s{2,}/.test(cleaned), false);
     assert.equal(sanitizeNativeUserAgent(cleaned), cleaned);
   }
+});
+
+test('authPopupAllowed handles claude.ai OAuth initiation and callback while blocking untrusted origins', () => {
+  const opener = 'claude.ai';
+  for (const allowedOpen of [
+    '',
+    'about:blank',
+    'https://accounts.google.com/o/oauth2/v2/auth?client_id=abc&state=xyz',
+    'https://claude.ai/api/auth/google',
+    'https://auth.claude.ai/oauth2/authorize?client_id=1',
+    'https://app.firebaseapp.com/__/auth/handler',
+  ]) {
+    assert.equal(authPopupAllowed(allowedOpen, opener, 'open'), true, `open should allow ${allowedOpen}`);
+  }
+
+  for (const blockedOpen of [
+    'https://claude.ai/chats/123',
+    'http://claude.ai/api/auth/google',
+    'https://evil.com/auth',
+    'https://claude.ai.evil.com/auth',
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+  ]) {
+    assert.equal(authPopupAllowed(blockedOpen, opener, 'open'), false, `open should block ${blockedOpen}`);
+  }
+
+  // Distinct tenants on shared hosting suffixes must never be treated as same-site.
+  assert.equal(authPopupAllowed('https://evil.github.io/auth', 'good.github.io', 'open'), false);
+  assert.equal(authPopupAllowed('https://other.firebaseapp.com/login', 'app.firebaseapp.com', 'open'), false);
+  assert.equal(authPopupAllowed('https://other.firebaseapp.com/callback', 'app.firebaseapp.com', 'navigate'), false);
+
+  for (const allowedNavigate of [
+    'https://claude.ai/api/auth/google/callback?code=1&state=2',
+    'https://claude.ai/',
+    'https://www.claude.ai/login',
+    'https://accounts.google.com/v3/signin/accountchooser',
+    'https://app.firebaseapp.com/__/auth/handler',
+  ]) {
+    assert.equal(authPopupAllowed(allowedNavigate, opener, 'navigate'), true, `navigate should allow ${allowedNavigate}`);
+  }
+
+  for (const blockedNavigate of [
+    'https://evil.com/callback',
+    'http://claude.ai/callback',
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+  ]) {
+    assert.equal(authPopupAllowed(blockedNavigate, opener, 'navigate'), false, `navigate should block ${blockedNavigate}`);
+  }
+});
+
+test('parseAuthPopupFeatures accepts numeric, inner*, and explicit popup flags while rejecting invalid values', () => {
+  assert.deepEqual(parseAuthPopupFeatures('width=500,height=600'), { width: 500, height: 600 });
+  assert.deepEqual(parseAuthPopupFeatures('width=512.5,height=640.5'), { width: 513, height: 641 });
+  assert.deepEqual(parseAuthPopupFeatures('innerWidth=520,innerHeight=620'), { width: 520, height: 620 });
+  assert.deepEqual(parseAuthPopupFeatures('popup'), { width: 520, height: 640 });
+  assert.deepEqual(parseAuthPopupFeatures('popup=yes'), { width: 520, height: 640 });
+  assert.deepEqual(parseAuthPopupFeatures('popup=1'), { width: 520, height: 640 });
+
+  for (const invalid of ['', 'noopener', 'popup=no', 'width=0,height=600', 'width=20000,height=600']) {
+    assert.equal(parseAuthPopupFeatures(invalid), null, `should reject ${JSON.stringify(invalid)}`);
+  }
+});
+
+test('classifyWindowOpenForAuthPopup supports FedCM fallback gesture window and emits exact diagnostic reasons', () => {
+  const allowedByFallbackGesture = classifyWindowOpenForAuthPopup({
+    url: 'https://claude.ai/api/auth/google',
+    openerHost: 'claude.ai',
+    disposition: 'new-window',
+    features: 'width=500,height=600',
+    gestureAgeMs: 2500,
+    popupsAllowed: false,
+  });
+  assert.equal(allowedByFallbackGesture.decision, 'allow-auth-popup');
+  assert.equal(allowedByFallbackGesture.generalUserGesture, false);
+  assert.equal(allowedByFallbackGesture.authUserGesture, true);
+  assert.equal(allowedByFallbackGesture.diagnosticReason, null);
+
+  const allowedBySitePermission = classifyWindowOpenForAuthPopup({
+    url: 'https://accounts.google.com/o/oauth2/v2/auth',
+    openerHost: 'claude.ai',
+    disposition: 'new-window',
+    features: 'popup',
+    gestureAgeMs: 10_000,
+    popupsAllowed: true,
+  });
+  assert.equal(allowedBySitePermission.decision, 'allow-auth-popup');
+  assert.equal(allowedBySitePermission.diagnosticReason, null);
+
+  assert.equal(classifyWindowOpenForAuthPopup({
+    url: 'https://accounts.google.com/o/oauth2/v2/auth',
+    openerHost: 'claude.ai',
+    disposition: 'new-window',
+    features: 'width=500,height=600',
+    gestureAgeMs: 6000,
+    popupsAllowed: false,
+  }).diagnosticReason, 'no-user-gesture');
+
+  assert.equal(classifyWindowOpenForAuthPopup({
+    url: 'https://accounts.google.com/o/oauth2/v2/auth',
+    openerHost: 'claude.ai',
+    disposition: 'new-window',
+    features: '',
+    gestureAgeMs: 100,
+    popupsAllowed: false,
+  }).diagnosticReason, 'missing-popup-features');
+
+  assert.equal(classifyWindowOpenForAuthPopup({
+    url: 'https://accounts.google.com/o/oauth2/v2/auth',
+    openerHost: 'claude.ai',
+    disposition: 'foreground-tab',
+    features: 'width=500,height=600',
+    gestureAgeMs: 100,
+    popupsAllowed: false,
+  }).diagnosticReason, 'disposition-not-new-window');
+
+  assert.equal(classifyWindowOpenForAuthPopup({
+    url: 'https://evil.example/oauth',
+    openerHost: 'claude.ai',
+    disposition: 'new-window',
+    features: 'width=500,height=600',
+    gestureAgeMs: 100,
+    popupsAllowed: false,
+  }).diagnosticReason, 'url-not-allowed');
+
+  const automatedBlank = classifyWindowOpenForAuthPopup({
+    url: 'about:blank',
+    openerHost: '127.0.0.1',
+    disposition: 'foreground-tab',
+    features: '',
+    gestureAgeMs: Number.POSITIVE_INFINITY,
+    popupsAllowed: false,
+  });
+  assert.equal(automatedBlank.decision, 'fallback');
+  assert.equal(automatedBlank.generalUserGesture, false);
+  assert.equal(automatedBlank.diagnosticReason, 'disposition-not-new-window');
+});
+
+test('sanitizeUrlForDiagnostic strips query strings and fragments', () => {
+  assert.deepEqual(
+    sanitizeUrlForDiagnostic('https://claude.ai/api/auth/google/callback?code=secret&state=123#access_token=xyz'),
+    { target: 'https://claude.ai/api/auth/google/callback', host: 'claude.ai' },
+  );
+  assert.deepEqual(sanitizeUrlForDiagnostic('about:blank'), { target: 'about:blank', host: 'about:blank' });
+  assert.deepEqual(sanitizeUrlForDiagnostic('javascript:alert(1)'), { target: 'javascript://', host: 'javascript' });
+  assert.deepEqual(sanitizeUrlForDiagnostic('not a url'), { target: 'invalid-url', host: 'invalid' });
 });

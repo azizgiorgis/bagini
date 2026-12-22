@@ -13,6 +13,7 @@ import { DownloadProgressThrottle } from './download-progress.js';
 import { assertDownloadCanBeRemoved, downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
 import { acceptLanguageHeaderForLocale } from './user-agent-metadata.js';
 import { clientIdentityForUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from './google-user-agent.js';
+import { authPopupAllowed, classifyWindowOpenForAuthPopup, normalizeAuthHost, parseAuthPopupFeatures, sanitizeUrlForDiagnostic, type AuthPopupDimensions } from './auth-popup.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, PROMPT_QUERY_PERMISSIONS, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
@@ -2198,31 +2199,37 @@ async function autofillSavedLogin(event: Electron.IpcMainEvent) {
   }
 }
 
-function authPopupAllowed(value: string, openerHost: string): boolean {
-  if (value === 'about:blank') return true;
-  const url = isWebUrl(value);
-  if (!url || url.protocol !== 'https:') return false;
-  const host = url.hostname.toLowerCase().replace(/\.$/, '');
-  if (host === 'accounts.google.com' || host === 'google.com' || host.endsWith('.google.com')) return true;
-  return url.pathname.startsWith('/__/auth/handler') &&
-    (host === openerHost || host === 'firebaseapp.com' || host.endsWith('.firebaseapp.com') || host === 'web.app' || host.endsWith('.web.app'));
+function logAuthPopupDiagnostic(
+  stage: 'window-open' | 'popup-navigate' | 'popup-redirect',
+  reason: string,
+  info: {
+    targetUrl: string;
+    openerHost?: string;
+    disposition?: string;
+    hasFeatures?: boolean;
+    userGesture?: boolean;
+    popupsAllowed?: boolean;
+  },
+) {
+  const { target, host } = sanitizeUrlForDiagnostic(info.targetUrl);
+  writeCrashDiagnostic('AuthPopup', `${stage}:${reason}`, host);
+  const parts = [`[AuthPopup] stage=${stage}`, `reason=${reason}`, `target=${target}`];
+  if (info.openerHost) parts.push(`openerHost=${normalizeAuthHost(info.openerHost)}`);
+  if (info.disposition !== undefined) parts.push(`disposition=${info.disposition}`);
+  if (info.hasFeatures !== undefined) parts.push(`hasFeatures=${info.hasFeatures}`);
+  if (info.userGesture !== undefined) parts.push(`userGesture=${info.userGesture}`);
+  if (info.popupsAllowed !== undefined) parts.push(`popupsAllowed=${info.popupsAllowed}`);
+  console.warn(parts.join(' '));
 }
 
 function authPopupBackgroundColor(): string {
   return resolvedColorTheme() === 'light' ? '#f3f5f8' : '#191b20';
 }
 
-function authPopupWindowOptions(features: string, parent?: BrowserWindow): Electron.BrowserWindowConstructorOptions | null {
-  const widthMatch = /(?:^|[;,\s])width\s*=\s*(\d+)(?=$|[;,\s])/i.exec(features);
-  const heightMatch = /(?:^|[;,\s])height\s*=\s*(\d+)(?=$|[;,\s])/i.exec(features);
-  if (!widthMatch || !heightMatch) return null;
-  const requestedWidth = Number(widthMatch[1]);
-  const requestedHeight = Number(heightMatch[1]);
-  if (!Number.isSafeInteger(requestedWidth) || !Number.isSafeInteger(requestedHeight) ||
-      requestedWidth < 1 || requestedHeight < 1 || requestedWidth > 10_000 || requestedHeight > 10_000) return null;
+function authPopupWindowOptionsFromDimensions(dimensions: AuthPopupDimensions, parent?: BrowserWindow): Electron.BrowserWindowConstructorOptions {
   const options: Electron.BrowserWindowConstructorOptions = {
-    width: Math.max(500, requestedWidth),
-    height: Math.max(600, requestedHeight),
+    width: dimensions.width,
+    height: dimensions.height,
     minWidth: 500,
     minHeight: 600,
     center: true,
@@ -2241,25 +2248,51 @@ function authPopupWindowOptions(features: string, parent?: BrowserWindow): Elect
   return options;
 }
 
+function authPopupWindowOptions(features: string, parent?: BrowserWindow): Electron.BrowserWindowConstructorOptions | null {
+  const dimensions = parseAuthPopupFeatures(features);
+  return dimensions ? authPopupWindowOptionsFromDimensions(dimensions, parent) : null;
+}
+
 function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
   const popupContents = popup.webContents;
   if (popup.isDestroyed() || popupContents.isDestroyed()) return;
+  let initialOpenerHost = '';
+  try {
+    if (!opener.isDestroyed()) initialOpenerHost = normalizeAuthHost(new URL(opener.getURL()).hostname);
+  } catch { /* opener may still be navigating */ }
   watchNativeFrameIdentityReset(popupContents);
   popup.setMenu(null);
   if (process.platform !== 'darwin') popup.setMenuBarVisibility(false);
   popup.setBackgroundColor(authPopupBackgroundColor());
   configureClientHints(popupContents, popupContents.getURL());
-  const allowed = (target: string) => {
-    if (opener.isDestroyed()) return false;
-    let host = '';
-    try { host = new URL(opener.getURL()).hostname.toLowerCase().replace(/\.$/, ''); } catch { /* opener may be closing */ }
+  const checkAllowed = (target: string): { ok: boolean; reason: 'opener-destroyed' | 'url-not-allowed' | null; host: string } => {
+    if (opener.isDestroyed()) return { ok: false, reason: 'opener-destroyed', host: initialOpenerHost || 'invalid.local' };
+    let host = initialOpenerHost;
+    try {
+      const current = normalizeAuthHost(new URL(opener.getURL()).hostname);
+      if (current) host = current;
+    } catch { /* retain initial host if opener is mid-navigation */ }
     if (!host) host = 'invalid.local';
-    return authPopupAllowed(target, host);
+    return authPopupAllowed(target, host, 'navigate')
+      ? { ok: true, reason: null, host }
+      : { ok: false, reason: 'url-not-allowed', host };
   };
-  const onWillNavigate = (event: Electron.Event, target: string) => { configureClientHints(popupContents, target); if (!allowed(target)) event.preventDefault(); };
+  const onWillNavigate = (event: Electron.Event, target: string) => {
+    configureClientHints(popupContents, target);
+    const verdict = checkAllowed(target);
+    if (!verdict.ok) {
+      logAuthPopupDiagnostic('popup-navigate', verdict.reason ?? 'url-not-allowed', { targetUrl: target, openerHost: verdict.host });
+      event.preventDefault();
+    }
+  };
   const onWillRedirect = (event: Electron.Event, target: string, _inPlace: boolean, isMainFrame: boolean) => {
     if (isMainFrame) configureClientHints(popupContents, target, false);
-    if (isMainFrame && !allowed(target)) event.preventDefault();
+    if (!isMainFrame) return;
+    const verdict = checkAllowed(target);
+    if (!verdict.ok) {
+      logAuthPopupDiagnostic('popup-redirect', verdict.reason ?? 'url-not-allowed', { targetUrl: target, openerHost: verdict.host });
+      event.preventDefault();
+    }
   };
   const onWillPreventUnload = (event: Electron.Event) => {
     if (shouldBypassBeforeUnload({ quitting, quittingForUpdate })) event.preventDefault();
@@ -2343,13 +2376,28 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
     const target = details.url;
     let openerHost = url?.hostname ?? '';
     try { openerHost = new URL(view.webContents.getURL()).hostname; } catch { /* retain initial host */ }
+    const features = details.features ?? '';
     const popupOptions = details.disposition === 'new-window'
-      ? authPopupWindowOptions(details.features ?? '', child)
+      ? authPopupWindowOptions(features, child)
       : null;
-    if (popupOptions && authPopupAllowed(target, openerHost)) return {
+    const authTarget = authPopupAllowed(target, openerHost, 'open');
+    if (popupOptions && authTarget) return {
       action: 'allow',
       overrideBrowserWindowOptions: { ...popupOptions, title: 'Kimlik doğrulama' },
     };
+    if (details.disposition === 'new-window' || authTarget) {
+      const reason = details.disposition !== 'new-window'
+        ? 'disposition-not-new-window'
+        : !popupOptions
+          ? 'missing-popup-features'
+          : 'url-not-allowed';
+      logAuthPopupDiagnostic('window-open', reason, {
+        targetUrl: target,
+        openerHost,
+        disposition: details.disposition,
+        hasFeatures: Boolean(features.trim()),
+      });
+    }
     const destination = isWebUrl(target);
     if (destination && ['foreground-tab', 'background-tab', 'new-window'].includes(details.disposition)) {
       openWebTargetAsTab(destination.toString(), details.disposition);
@@ -2956,7 +3004,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     handleBrowserShortcut(event, inputEvent, id);
   });
   contents.on('input-event', (event, inputEvent) => {
-    if (inputEvent.type === 'mouseDown') recentUserGestureAt.set(id, Date.now());
+    if (inputEvent.type === 'mouseDown' || inputEvent.type === 'mouseUp') recentUserGestureAt.set(id, Date.now());
     if (inputEvent.type !== 'mouseWheel') return;
     const wheel = inputEvent as Electron.MouseWheelInputEvent;
     const deltaX = wheel.deltaX ?? 0;
@@ -2989,27 +3037,45 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     }
     let currentHost = new URL(url).hostname;
     try { currentHost = new URL(contents.getURL()).hostname; } catch { /* retain initial host */ }
-    const popupOptions = details.disposition === 'new-window'
-      ? authPopupWindowOptions(details.features ?? '', mainWindow ?? undefined)
-      : null;
-    const userGesture = Date.now() - (recentUserGestureAt.get(id) ?? 0) <= 1500;
+    const features = details.features ?? '';
+    const gestureAgeMs = recentUserGestureAt.has(id)
+      ? Date.now() - (recentUserGestureAt.get(id) ?? 0)
+      : Number.POSITIVE_INFINITY;
     const popupOrigin = normalizePermissionOrigin(contents.getURL());
     const popupsAllowed = !!popupOrigin && sitePermissionDecision(popupOrigin, 'popups') === 'allow';
-    if (popupOptions && userGesture && authPopupAllowed(details.url, currentHost)) {
+    const classification = classifyWindowOpenForAuthPopup({
+      url: details.url,
+      openerHost: currentHost,
+      disposition: details.disposition,
+      features,
+      gestureAgeMs,
+      popupsAllowed,
+    });
+    if (classification.decision === 'allow-auth-popup') {
       return {
         action: 'allow',
-        overrideBrowserWindowOptions: { ...popupOptions, title: 'Kimlik doğrulama' },
+        overrideBrowserWindowOptions: { ...authPopupWindowOptionsFromDimensions(classification.dimensions, mainWindow ?? undefined), title: 'Kimlik doğrulama' },
       };
+    }
+    if (classification.diagnosticReason) {
+      logAuthPopupDiagnostic('window-open', classification.diagnosticReason, {
+        targetUrl: details.url,
+        openerHost: currentHost,
+        disposition: details.disposition,
+        hasFeatures: Boolean(features.trim()),
+        userGesture: classification.generalUserGesture,
+        popupsAllowed,
+      });
     }
     // Regular links, including un-sized window.open() calls, belong in browser tabs.
     const target = isWebUrl(details.url);
-    if (target && (userGesture || popupsAllowed) && ['foreground-tab', 'background-tab', 'new-window'].includes(details.disposition)) {
+    if (target && (classification.generalUserGesture || popupsAllowed) && ['foreground-tab', 'background-tab', 'new-window'].includes(details.disposition)) {
       openWebTargetAsTab(target.toString(), details.disposition, id);
-    } else if (target && !userGesture && !popupsAllowed) {
+    } else if (target && !classification.generalUserGesture && !popupsAllowed) {
       const existing = blockedPopupTargets.get(id) ?? [];
       if (!existing.includes(target.toString())) blockedPopupTargets.set(id, [...existing, target.toString()].slice(-20));
       emitTabs();
-    } else if (!target && userGesture && externalSchemeFromUrl(details.url)) {
+    } else if (!target && classification.generalUserGesture && externalSchemeFromUrl(details.url)) {
       void promptExternalScheme(details.url);
     }
     return { action: 'deny' };
