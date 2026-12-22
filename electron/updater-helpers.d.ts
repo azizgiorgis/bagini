@@ -21,6 +21,24 @@ export function shouldBypassBeforeUnload(options: {
   quittingForUpdate: boolean;
 }): boolean;
 
+export interface InstallUpdateGuard {
+  isActive(): boolean;
+  tryAcquire(): boolean;
+  release(): void;
+}
+
+export function createInstallUpdateGuard(): InstallUpdateGuard;
+export function shouldRetryWithAptFix(error: unknown): boolean;
+export function summarizeLinuxInstallError(error: unknown, toolName?: string): {
+  toolName: string;
+  code: string;
+  hint: string;
+  stderrSummary: string;
+  stdoutSummary: string;
+  detail: string;
+};
+export function formatLinuxInstallErrorMessage(error: unknown, manualInstallCommand: string, toolName?: string): string;
+
 export function resolveLinuxInstallMode(options: {
   platform: string;
   appImageEnv?: string;

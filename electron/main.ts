@@ -38,6 +38,10 @@ import {
   shouldBypassBeforeUnload,
   shouldDelayBeforeQuitForClear,
   shouldPreventMainWindowCloseForClear,
+  createInstallUpdateGuard,
+  formatLinuxInstallErrorMessage,
+  shouldRetryWithAptFix,
+  summarizeLinuxInstallError,
 } from './updater-helpers.js';
 import { liveTabWebContents, mapLiveTabs } from './tab-snapshot.js';
 import { resolveManualLocationForOrigin } from './geolocation-fallback.js';
@@ -149,6 +153,7 @@ let panelHeight = TOOLBAR_HEIGHT;
 let nextTabId = 0;
 let quitting = false;
 let quittingForUpdate = false;
+const installUpdateGuard = createInstallUpdateGuard();
 let updateForceQuitTimer: NodeJS.Timeout | null = null;
 
 function clearUpdateForceQuitSafetyTimer() {
@@ -4467,6 +4472,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     }
     case 'install_update': {
+      if (installUpdateGuard.isActive()) return;
       const helper = (autoUpdater as unknown as { downloadedUpdateHelper?: { file?: string; downloadedFileInfo?: { sha512?: string }; fileInfo?: { info?: { size?: number; version?: string } } } }).downloadedUpdateHelper;
       const file = helper?.file;
       const installMode = resolveLinuxInstallMode({
@@ -4475,6 +4481,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         downloadedFile: file,
       });
       if (installMode === 'native') {
+        if (!installUpdateGuard.tryAcquire()) return;
         quittingForUpdate = true;
         closeUpdateWindow();
         armUpdateForceQuitSafetyTimer();
@@ -4483,6 +4490,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         } catch (error) {
           clearUpdateForceQuitSafetyTimer();
           quittingForUpdate = false;
+          installUpdateGuard.release();
           openUpdateWindow();
           sendUpdateWindowState('error', { message: String(error) });
         }
@@ -4493,6 +4501,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
           sendUpdateWindowState('error', { message: 'AppImage güncellemesi otomatik uygulanamadı. Yeni sürümü elle indirebilirsiniz.' });
           return;
         }
+        if (!installUpdateGuard.tryAcquire()) return;
         quittingForUpdate = true;
         closeUpdateWindow();
         armUpdateForceQuitSafetyTimer();
@@ -4501,6 +4510,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         } catch (error) {
           clearUpdateForceQuitSafetyTimer();
           quittingForUpdate = false;
+          installUpdateGuard.release();
           openUpdateWindow();
           sendUpdateWindowState('error', { message: String(error) });
         }
@@ -4558,20 +4568,34 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         sendUpdateWindowState('confirm_install', { version: helper?.fileInfo?.info?.version ?? '', currentVersion: app.getVersion() });
         return;
       }
+      if (!installUpdateGuard.tryAcquire()) return;
       sendUpdateWindowState('installing', { version: helper?.fileInfo?.info?.version ?? '', currentVersion: app.getVersion() });
+      let failedTool = 'pkexec/dpkg';
       try {
+        const execOptions = { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 };
         if (dpkg) {
-          try { await execFileAsync(pkexec, ['--disable-internal-agent', dpkg, '-i', file], { timeout: 120_000, maxBuffer: 1024 * 1024 }); }
-          catch (error) {
-            if (!aptGet) throw error;
-            await execFileAsync(pkexec, ['--disable-internal-agent', aptGet, 'install', '-f', '-y'], { timeout: 120_000, maxBuffer: 1024 * 1024 });
+          try {
+            await execFileAsync(pkexec, ['--disable-internal-agent', dpkg, '-i', file], execOptions);
+          } catch (error) {
+            if (!aptGet || !shouldRetryWithAptFix(error)) throw error;
+            failedTool = 'pkexec/apt-get';
+            await execFileAsync(pkexec, ['--disable-internal-agent', aptGet, 'install', '-f', '-y'], execOptions);
           }
         } else if (apt) {
-          await execFileAsync(pkexec, ['--disable-internal-agent', apt, 'install', '-y', '--allow-unauthenticated', '--allow-downgrades', '--allow-change-held-packages', file], { timeout: 120_000, maxBuffer: 1024 * 1024 });
+          failedTool = 'pkexec/apt';
+          await execFileAsync(pkexec, ['--disable-internal-agent', apt, 'install', '-y', '--allow-unauthenticated', '--allow-downgrades', '--allow-change-held-packages', file], execOptions);
         }
       } catch (error) {
-        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'INSTALL_FAILED';
-        await failInstall(`Linux paket kurulumu başarısız oldu (${code}). Bagin kapatılmadı. Elle kurmak için: ${manualInstallCommand}`);
+        const summary = summarizeLinuxInstallError(error, failedTool);
+        console.error('[Updater] Linux .deb install failed', {
+          tool: summary.toolName,
+          code: summary.code,
+          stderr: summary.stderrSummary,
+          stdout: summary.stdoutSummary,
+        });
+        writeCrashDiagnostic('Update', 'linux-install-failed', summary.code);
+        installUpdateGuard.release();
+        await failInstall(formatLinuxInstallErrorMessage(error, manualInstallCommand, failedTool));
         return;
       }
       quittingForUpdate = true;

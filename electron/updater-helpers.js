@@ -28,6 +28,66 @@ export function shouldBypassBeforeUnload({ quitting, quittingForUpdate }) {
   return Boolean(quitting || quittingForUpdate);
 }
 
+export function createInstallUpdateGuard() {
+  let active = false;
+  return {
+    isActive: () => active,
+    tryAcquire: () => {
+      if (active) return false;
+      active = true;
+      return true;
+    },
+    release: () => {
+      active = false;
+    },
+  };
+}
+
+function sanitizeOutputSummary(raw, maxLength = 260) {
+  if (raw == null) return '';
+  const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
+  const lines = text
+    .split(/\r?\n+/)
+    .map((line) => line.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim())
+    .filter(Boolean);
+  if (!lines.length) return '';
+  const joined = lines.slice(-3).join(' | ');
+  return joined.length > maxLength ? `${joined.slice(0, maxLength - 1)}…` : joined;
+}
+
+export function shouldRetryWithAptFix(error) {
+  if (!error || typeof error !== 'object') return false;
+  if (error.killed || error.signal) return false;
+  const code = 'code' in error ? String(error.code) : '';
+  if (code === '126' || code === '127') return false;
+  const combined = `${sanitizeOutputSummary(error.stderr, 2000)}\n${sanitizeOutputSummary(error.stdout, 2000)}`;
+  return /dependency problems|unmet dependencies|bağımlılık sorunları/i.test(combined);
+}
+
+export function summarizeLinuxInstallError(error, toolName = 'pkexec/dpkg') {
+  const obj = error && typeof error === 'object' ? error : null;
+  const code = obj && 'code' in obj && obj.code != null ? String(obj.code) : 'INSTALL_FAILED';
+  const stderrSummary = obj ? sanitizeOutputSummary(obj.stderr) : '';
+  const stdoutSummary = obj ? sanitizeOutputSummary(obj.stdout) : '';
+  const fallbackMessage = obj && 'message' in obj && obj.message != null ? sanitizeOutputSummary(obj.message) : '';
+  const hint = code === '126'
+    ? 'Yönetici doğrulaması iptal edildi.'
+    : code === '127'
+      ? 'Polkit yetkilendirme aracı veya yönetici izni alınamadı (pkexec çıkış 127).'
+      : '';
+  const detail = stderrSummary || stdoutSummary || fallbackMessage;
+  return { toolName, code, hint, stderrSummary, stdoutSummary, detail };
+}
+
+export function formatLinuxInstallErrorMessage(error, manualInstallCommand, toolName = 'pkexec/dpkg') {
+  const summary = summarizeLinuxInstallError(error, toolName);
+  const parts = [`Linux paket kurulumu başarısız oldu (${summary.toolName}, kod: ${summary.code}).`];
+  if (summary.hint) parts.push(summary.hint);
+  if (summary.detail) parts.push(`Ayrıntı: ${summary.detail}`);
+  parts.push(`Bagin kapatılmadı. Elle kurmak için: ${manualInstallCommand}`);
+  return parts.join(' ');
+}
+
 export function resolveLinuxInstallMode({ platform, appImageEnv, downloadedFile }) {
   if (platform !== 'linux') return 'native';
   if (typeof appImageEnv === 'string' && appImageEnv.trim() !== '') return 'appimage';

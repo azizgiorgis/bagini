@@ -15,6 +15,10 @@ import {
   shouldBypassBeforeUnload,
   shouldDelayBeforeQuitForClear,
   shouldPreventMainWindowCloseForClear,
+  createInstallUpdateGuard,
+  formatLinuxInstallErrorMessage,
+  shouldRetryWithAptFix,
+  summarizeLinuxInstallError,
   stripReleaseNotesMarkup,
 } from '../electron/updater-helpers.js';
 
@@ -202,4 +206,45 @@ test('quit flow policy skips blocking clears and bypasses beforeunload during up
   assert.equal(shouldBypassBeforeUnload({ quitting: false, quittingForUpdate: false }), false);
   assert.equal(shouldBypassBeforeUnload({ quitting: true, quittingForUpdate: false }), true);
   assert.equal(shouldBypassBeforeUnload({ quitting: false, quittingForUpdate: true }), true);
+});
+
+test('installUpdateGuard blocks concurrent installs until released', () => {
+  const guard = createInstallUpdateGuard();
+  assert.equal(guard.isActive(), false);
+  assert.equal(guard.tryAcquire(), true);
+  assert.equal(guard.isActive(), true);
+  assert.equal(guard.tryAcquire(), false);
+  guard.release();
+  assert.equal(guard.isActive(), false);
+  assert.equal(guard.tryAcquire(), true);
+});
+
+test('shouldRetryWithAptFix skips second pkexec on 127/126/locks and allows real dependency failures', () => {
+  assert.equal(shouldRetryWithAptFix({ code: 127, stderr: 'Error executing command as another user: Not authorized' }), false);
+  assert.equal(shouldRetryWithAptFix({ code: '126', stderr: 'Request dismissed' }), false);
+  assert.equal(shouldRetryWithAptFix({ code: 2, stderr: 'dpkg: error: dpkg frontend lock was locked by another process' }), false);
+  assert.equal(shouldRetryWithAptFix({ code: 1, killed: true, signal: 'SIGTERM', stderr: 'dependency problems' }), false);
+  assert.equal(shouldRetryWithAptFix({ code: 1, stderr: '' }), false);
+  assert.equal(shouldRetryWithAptFix({ code: 1, stderr: 'dpkg: dependency problems prevent configuration of bagin:' }), true);
+  assert.equal(shouldRetryWithAptFix({ code: 1, stdout: 'Unmet dependencies. Try apt --fix-broken install' }), true);
+});
+
+test('Linux install error formatter includes tool, code, Polkit/cancel hint, stderr detail, and manual command', () => {
+  const manual = "sudo dpkg -i '/tmp/Bagin-linux-x64.deb'";
+
+  const err127 = { code: 127, stderr: 'pkexec must be setuid root\nNot authorized\n' };
+  const sum127 = summarizeLinuxInstallError(err127, 'pkexec/dpkg');
+  assert.equal(sum127.code, '127');
+  assert.match(sum127.hint, /Polkit/i);
+  const msg127 = formatLinuxInstallErrorMessage(err127, manual, 'pkexec/dpkg');
+  assert.match(msg127, /pkexec\/dpkg, kod: 127/);
+  assert.match(msg127, /Not authorized/);
+  assert.ok(msg127.includes(manual));
+
+  const err126 = { code: 126, stdout: 'Dialog dismissed' };
+  const msg126 = formatLinuxInstallErrorMessage(err126, manual, 'pkexec/apt-get');
+  assert.match(msg126, /pkexec\/apt-get, kod: 126/);
+  assert.match(msg126, /iptal edildi/i);
+  assert.match(msg126, /Dialog dismissed/);
+  assert.ok(msg126.includes(manual));
 });
