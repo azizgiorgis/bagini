@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.85",
+  "version": "0.1.86",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -93,7 +93,10 @@
     ],
     "fileAssociations": [
       {
-        "ext": ["html", "htm"],
+        "ext": [
+          "html",
+          "htm"
+        ],
         "name": "BaginHTML",
         "description": "HTML document opened with Bagin",
         "mimeType": "text/html",
@@ -155,7 +158,13 @@
       "dist-electron/bergamot-worker/**"
     ],
     "extraResources": [
-      { "from": "resources/translation-models", "to": "translation-models", "filter": ["**/*"] }
+      {
+        "from": "resources/translation-models",
+        "to": "translation-models",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "directories": {
       "buildResources": "build/icons"
