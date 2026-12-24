@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
+import { isGoogleAuthNativeHost } from './google-user-agent.js';
 
 type Fields = { username: HTMLInputElement | null; password: HTMLInputElement | null };
 const textTypes = new Set(['text', 'email', 'tel', 'number']);
@@ -17,6 +18,7 @@ function fields(root: ParentNode = document): Fields {
 }
 function installMainWorldShims() {
   if (!['http:', 'https:'].includes(location.protocol)) return;
+  if (isGoogleAuthNativeHost(location.hostname)) return;
   const isTopFrame = window === window.top;
   const initialPermStates = isTopFrame
     ? ipcRenderer.sendSync('bagini:permission-prompt-state') as Record<string, 'ask' | 'allow' | 'block'> | null

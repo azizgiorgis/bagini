@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyNativeRequestHeaders, clientIdentityForUrl, metadataForIdentity, requestHeadersForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from '../electron/google-user-agent.ts';
+import { applyNativeRequestHeaders, clientIdentityForUrl, GOOGLE_AUTH_NATIVE_HOSTS, isGoogleAuthNativeHost, isGoogleAuthNativeUrl, metadataForIdentity, requestHeadersForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from '../electron/google-user-agent.ts';
 import { authPopupAllowed, classifyWindowOpenForAuthPopup, parseAuthPopupFeatures, sanitizeUrlForDiagnostic } from '../electron/auth-popup.ts';
 
 const runtime = { chromeVersion: '156.0.8078.129', appVersion: '0.1.48', electronVersion: '45.7.0', platform: 'linux' as NodeJS.Platform, arch: 'x64' };
@@ -261,34 +261,89 @@ test('sanitizeUrlForDiagnostic strips query strings and fragments', () => {
   assert.deepEqual(sanitizeUrlForDiagnostic('not a url'), { target: 'invalid-url', host: 'invalid' });
 });
 
-test('applyNativeRequestHeaders adds missing low-entropy Client Hints and Accept-Language without touching User-Agent or Cookie', () => {
+test('GOOGLE_AUTH_NATIVE_HOSTS matches exact hosts and subdomains without catching look-alikes or other sites', () => {
+  assert.deepEqual(GOOGLE_AUTH_NATIVE_HOSTS, [
+    'accounts.google.com',
+    'accounts.youtube.com',
+    'consent.google.com',
+    'myaccount.google.com',
+    'ogs.google.com',
+    'gds.google.com',
+  ]);
+  for (const host of [
+    'accounts.google.com',
+    'sub.accounts.google.com',
+    'ACCOUNTS.YOUTUBE.COM.',
+    'consent.google.com',
+    'myaccount.google.com',
+    'ogs.google.com',
+    'gds.google.com',
+  ]) {
+    assert.equal(isGoogleAuthNativeHost(host), true, `should match ${host}`);
+    assert.equal(isGoogleAuthNativeUrl(`https://${host.replace(/\.$/, '').toLowerCase()}/signin`), true, `URL should match ${host}`);
+  }
+  for (const host of [
+    'accounts.google.com.evil.example',
+    'notaccounts.google.com',
+    'google.com',
+    'facebook.com',
+    'accounts.meta.com',
+    'claude.ai',
+    'web.whatsapp.com',
+  ]) {
+    assert.equal(isGoogleAuthNativeHost(host), false, `should NOT match ${host}`);
+    assert.equal(isGoogleAuthNativeUrl(`https://${host}/`), false, `URL should NOT match ${host}`);
+  }
+  assert.equal(isGoogleAuthNativeUrl('file:///accounts.google.com/'), false);
+  assert.equal(isGoogleAuthNativeUrl('not-a-url'), false);
+});
+
+test('applyNativeRequestHeaders keeps Google auth hosts untouched with raw Electron UA and adds low-entropy Client Hints elsewhere', () => {
   const hints = {
     'Sec-CH-UA': '"Not:A-Brand";v="8", "Chromium";v="156"',
     'Sec-CH-UA-Mobile': '?0',
     'Sec-CH-UA-Platform': '"Linux"',
   };
-  const input = { 'User-Agent': 'Chrome-UA', Cookie: 'SID=1', 'Accept-Language': 'tr' };
-  const result = applyNativeRequestHeaders('https://accounts.google.com/signin/', input, hints, 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7');
-  assert.equal(result['User-Agent'], 'Chrome-UA');
-  assert.equal(result.Cookie, 'SID=1');
-  assert.equal(result['Accept-Language'], 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7');
-  assert.equal(result['Sec-CH-UA'], hints['Sec-CH-UA']);
-  assert.equal(result['Sec-CH-UA-Mobile'], '?0');
-  assert.equal(result['Sec-CH-UA-Platform'], '"Linux"');
+  const rawElectronUa = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.129 Electron/45.7.0 Safari/537.36';
+  const acceptLanguage = 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7';
 
-  // Existing Sec-CH-UA header (case-insensitive) is preserved verbatim.
-  const preserved = applyNativeRequestHeaders('https://accounts.google.com/', { 'sec-ch-ua': '"Custom";v="1"' }, hints, 'tr-TR,tr;q=0.9');
+  // Google auth hosts: no Sec-CH-UA injection, no Accept-Language rewrite, restore raw Electron UA.
+  for (const domain of GOOGLE_AUTH_NATIVE_HOSTS) {
+    const googleInput = { 'User-Agent': 'Clean-Chrome-UA', Cookie: 'SID=1', 'Accept-Language': 'tr' };
+    const googleOut = applyNativeRequestHeaders(`https://${domain}/signin/`, googleInput, hints, acceptLanguage, rawElectronUa);
+    assert.equal(googleOut['User-Agent'], rawElectronUa, domain);
+    assert.equal(googleOut.Cookie, 'SID=1', domain);
+    assert.equal(googleOut['Accept-Language'], 'tr', domain);
+    assert.equal('Sec-CH-UA' in googleOut, false, domain);
+    assert.equal('Sec-CH-UA-Mobile' in googleOut, false, domain);
+    assert.equal('Sec-CH-UA-Platform' in googleOut, false, domain);
+  }
+
+  // Other native HTTPS sites (Meta, Facebook, Claude): keep low-entropy Client Hints and weighted Accept-Language.
+  for (const url of ['https://accounts.meta.com/', 'https://facebook.com/', 'https://claude.ai/']) {
+    const input = { 'User-Agent': 'Chrome-UA', Cookie: 'SID=1', 'Accept-Language': 'tr' };
+    const result = applyNativeRequestHeaders(url, input, hints, acceptLanguage, rawElectronUa);
+    assert.equal(result['User-Agent'], 'Chrome-UA', url);
+    assert.equal(result.Cookie, 'SID=1', url);
+    assert.equal(result['Accept-Language'], acceptLanguage, url);
+    assert.equal(result['Sec-CH-UA'], hints['Sec-CH-UA'], url);
+    assert.equal(result['Sec-CH-UA-Mobile'], '?0', url);
+    assert.equal(result['Sec-CH-UA-Platform'], '"Linux"', url);
+  }
+
+  // Existing Sec-CH-UA header (case-insensitive) is preserved verbatim on non-Google sites.
+  const preserved = applyNativeRequestHeaders('https://claude.ai/', { 'sec-ch-ua': '"Custom";v="1"' }, hints, 'tr-TR,tr;q=0.9', rawElectronUa);
   assert.equal(preserved['sec-ch-ua'], '"Custom";v="1"');
   assert.equal('Sec-CH-UA' in preserved, false);
 
   // Plain HTTP never receives Sec-CH-UA headers.
-  const httpResult = applyNativeRequestHeaders('http://example.org/', { 'Accept-Language': 'tr' }, hints, 'tr-TR,tr;q=0.9');
+  const httpResult = applyNativeRequestHeaders('http://example.org/', { 'Accept-Language': 'tr' }, hints, 'tr-TR,tr;q=0.9', rawElectronUa);
   assert.equal('Sec-CH-UA' in httpResult, false);
   assert.equal(httpResult['Accept-Language'], 'tr-TR,tr;q=0.9');
 
   // WhatsApp ('bagin' identity) stays untouched by native header helper.
   const whatsappInput = { 'Accept-Language': 'en' };
-  const whatsappOut = applyNativeRequestHeaders('https://web.whatsapp.com/', whatsappInput, hints, 'tr-TR,tr;q=0.9');
+  const whatsappOut = applyNativeRequestHeaders('https://web.whatsapp.com/', whatsappInput, hints, 'tr-TR,tr;q=0.9', rawElectronUa);
   assert.deepEqual(whatsappOut, whatsappInput);
   assert.notEqual(whatsappOut, whatsappInput);
 });

@@ -12,6 +12,31 @@ export type ClientRuntime = {
 
 export const CHROME_COMPATIBLE_HOSTS = ['web.whatsapp.com'] as const;
 
+export const GOOGLE_AUTH_NATIVE_HOSTS = [
+  'accounts.google.com',
+  'accounts.youtube.com',
+  'consent.google.com',
+  'myaccount.google.com',
+  'ogs.google.com',
+  'gds.google.com',
+] as const;
+
+export function isGoogleAuthNativeHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '');
+  if (!host) return false;
+  return GOOGLE_AUTH_NATIVE_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+export function isGoogleAuthNativeUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+    return isGoogleAuthNativeHost(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeNativeUserAgent(rawUserAgent: string): string {
   return rawUserAgent
     .replace(/\s+(?:Bagin|Electron)\/[^\s]+/gi, '')
@@ -79,6 +104,7 @@ export function applyNativeRequestHeaders(
   input: Record<string, string>,
   clientHints: Record<string, string>,
   acceptLanguage: string,
+  rawElectronUserAgent?: string,
 ): Record<string, string> {
   if (clientIdentityForUrl(value) !== 'native') return { ...input };
   let url: URL;
@@ -88,6 +114,15 @@ export function applyNativeRequestHeaders(
     return { ...input };
   }
   const headers = { ...input };
+  if (isGoogleAuthNativeHost(url.hostname) && (url.protocol === 'https:' || url.protocol === 'http:')) {
+    if (rawElectronUserAgent) {
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'user-agent') delete headers[key];
+      }
+      headers['User-Agent'] = rawElectronUserAgent;
+    }
+    return headers;
+  }
   if (acceptLanguage) {
     for (const key of Object.keys(headers)) {
       if (key.toLowerCase() === 'accept-language') delete headers[key];

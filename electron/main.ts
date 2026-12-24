@@ -12,7 +12,7 @@ import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissi
 import { DownloadProgressThrottle } from './download-progress.js';
 import { assertDownloadCanBeRemoved, downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
 import { acceptLanguageHeaderForLocale, buildNativeLowEntropyClientHints } from './user-agent-metadata.js';
-import { applyNativeRequestHeaders, clientIdentityForUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from './google-user-agent.js';
+import { applyNativeRequestHeaders, clientIdentityForUrl, isGoogleAuthNativeUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from './google-user-agent.js';
 import { authPopupAllowed, classifyWindowOpenForAuthPopup, normalizeAuthHost, parseAuthPopupFeatures, sanitizeUrlForDiagnostic, type AuthPopupDimensions } from './auth-popup.js';
 import { BROWSING_COOKIE_STORAGES, cookieMatchesSiteForRemoval, cookieRemovalUrl, isExternalWebTabUrl, normalizeBrowsingDataSelection, type BrowsingDataSelection } from './browsing-data.js';
 import { ElectronSecretStorage } from './safe-storage.js';
@@ -66,7 +66,8 @@ function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
   return 'X11; Linux x86_64';
 }
 const chromeCompatibleUserAgent = `Mozilla/5.0 (${chromePlatformToken(process.platform, process.arch)}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
-const cleanNativeUserAgent = sanitizeNativeUserAgent(app.userAgentFallback) || chromeCompatibleUserAgent;
+const electronDefaultUserAgent = app.userAgentFallback;
+const cleanNativeUserAgent = sanitizeNativeUserAgent(electronDefaultUserAgent) || chromeCompatibleUserAgent;
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
@@ -110,7 +111,7 @@ const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.jso
   version?: string;
   author?: string;
 };
-const clientHintOverrides = new WeakMap<Electron.WebContents, 'bagin'>();
+const clientHintOverrides = new WeakMap<Electron.WebContents, 'bagin' | 'google-native'>();
 const clientIdentityFrameWatchers = new WeakSet<Electron.WebContents>();
 let database: LocalDatabase;
 const secretStorage = new ElectronSecretStorage();
@@ -1047,8 +1048,9 @@ function clientRuntime() {
 function configureClientHints(contents: Electron.WebContents, navigationUrl = contents.getURL(), allowApply = true) {
   if (contents.isDestroyed()) return;
   const identity = clientIdentityForUrl(navigationUrl);
+  const googleAuth = isGoogleAuthNativeUrl(navigationUrl);
   const current = clientHintOverrides.get(contents);
-  transitionClientIdentity(identity, current, (siteIdentity) => {
+  transitionClientIdentity(identity, current === 'bagin' ? 'bagin' : undefined, (siteIdentity) => {
     const userAgent = chromeCompatibleUserAgent;
     const metadata = metadataForIdentity(clientRuntime(), siteIdentity);
     contents.setUserAgent(userAgent);
@@ -1068,9 +1070,16 @@ function configureClientHints(contents: Electron.WebContents, navigationUrl = co
       if (!contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach();
     }
   }, () => {
-    if (current === 'bagin') {
+    if (current === 'bagin' && contents.debugger.isAttached()) contents.debugger.detach();
+    if (googleAuth) {
+      if (current !== 'google-native') {
+        contents.setUserAgent(electronDefaultUserAgent);
+        clientHintOverrides.set(contents, 'google-native');
+      }
+      return;
+    }
+    if (current === 'bagin' || current === 'google-native') {
       contents.setUserAgent(cleanNativeUserAgent);
-      if (contents.debugger.isAttached()) contents.debugger.detach();
     }
     clientHintOverrides.delete(contents);
   }, allowApply);
@@ -1128,6 +1137,7 @@ function installAdBlocker() {
         headers,
         buildNativeLowEntropyClientHints({ chromeVersion: process.versions.chrome, platform: process.platform }),
         acceptLanguageHeaderForLocale(app.getLocale()),
+        electronDefaultUserAgent,
       );
     }
     if (thirdPartyCookiesBlockedEnabled && details.initiatorOrigin) {
@@ -2375,6 +2385,9 @@ function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
       event.preventDefault();
     }
   };
+  const onDidStartNavigation = (_event: Electron.Event, target: string, _inPlace: boolean, isMainFrame: boolean) => {
+    if (isMainFrame) configureClientHints(popupContents, target, false);
+  };
   const onWillPreventUnload = (event: Electron.Event) => {
     if (shouldBypassBeforeUnload({ quitting, quittingForUpdate })) event.preventDefault();
   };
@@ -2382,6 +2395,7 @@ function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
     if (!popupContents.isDestroyed()) {
       popupContents.removeListener('will-navigate', onWillNavigate);
       popupContents.removeListener('will-redirect', onWillRedirect);
+      popupContents.removeListener('did-start-navigation', onDidStartNavigation);
       popupContents.removeListener('will-prevent-unload', onWillPreventUnload);
     }
     opener.removeListener('destroyed', cleanup);
@@ -2390,6 +2404,7 @@ function guardAuthPopup(popup: BrowserWindow, opener: Electron.WebContents) {
   popupContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   popupContents.on('will-navigate', onWillNavigate);
   popupContents.on('will-redirect', onWillRedirect);
+  popupContents.on('did-start-navigation', onDidStartNavigation);
   popup.once('closed', cleanup);
   opener.once('destroyed', cleanup);
 }
@@ -5235,7 +5250,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.on('bagini:permission-prompt-state', (event) => {
     try {
-      if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+      if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame || isGoogleAuthNativeUrl(event.senderFrame.url || '')) {
         event.returnValue = null;
         return;
       }
@@ -5252,6 +5267,10 @@ app.whenReady().then(async () => {
         event.returnValue = { active: false, permission: 'block', hasApiKey: Boolean(process.env.GOOGLE_API_KEY?.trim()) };
         return;
       }
+      if (isGoogleAuthNativeUrl(event.senderFrame.url || '')) {
+        event.returnValue = null;
+        return;
+      }
       const owner = [...tabs.values()].find((tab) => liveTabWebContents(tab) === event.sender);
       const origin = owner ? normalizePermissionOrigin(event.senderFrame.url || owner.info.url) : null;
       event.returnValue = geolocationFallbackStateForOrigin(origin);
@@ -5266,7 +5285,7 @@ app.whenReady().then(async () => {
         return;
       }
       const frameUrl = event.senderFrame.url || '';
-      if (!isExternalWebTabUrl(frameUrl)) {
+      if (!isExternalWebTabUrl(frameUrl) || isGoogleAuthNativeUrl(frameUrl)) {
         event.returnValue = null;
         return;
       }
