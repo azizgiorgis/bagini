@@ -92,8 +92,8 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .tab-close:hover { background: var(--border-strong); opacity: 1; }
 .tab-close svg { width: 12px; height: 12px; }
 .icon-button, .window-button { display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--icon-dim); cursor: pointer; }
-.icon-button:hover, .window-button:hover { background: var(--control); color: var(--text); }
-.icon-button:disabled { opacity: .35; cursor: default; }
+.icon-button:not(:disabled):hover, .window-button:not(:disabled):hover { background: var(--control); color: var(--text); }
+.icon-button:disabled { opacity: .32; color: var(--icon-dim); background: transparent; cursor: default; pointer-events: none; }
 .icon-button svg, .window-button svg { width: 15px; height: 15px; }
 .icon-button .brand-mark { width: 20px; height: 20px; }
 .new-tab { width: 25px; flex-basis: 25px; }
@@ -160,6 +160,10 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .download-status-dot.is-active { background: #f97316; }
 .download-status-dot.is-success { background: #22c55e; }
 .download-status-dot.is-warning { background: #ef4444; }
+.adblock-button.is-active { color: #4ade80; --shield-check-color: #102418; }
+.adblock-button.is-active:not(:disabled):hover { background: rgba(74, 222, 128, 0.14); color: #6ee79c; }
+.adblock-button.is-inactive { color: var(--icon-dim); opacity: .68; }
+.adblock-button.is-inactive:not(:disabled):hover { color: var(--text); opacity: 1; }
 .button-selected { background: #2a2d35; color: #d8e6d1; }
 .window-divider { width: 1px; height: 18px; margin: 0 4px; background: #343740; }
 .window-button { width: 28px; flex-basis: 28px; border-radius: 5px; color: #aeb1b8; }
@@ -489,9 +493,8 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 .tab-close { width: 16px; height: 16px; min-width: 16px; min-height: 16px; border-radius: 4px; }
 .tab-close svg { width: 12px; height: 12px; }
 .new-tab { width: var(--hit); flex-basis: var(--hit); }
-.icon-button:disabled { opacity: .4; color: #fff; }
-.icon-button:disabled { cursor: default; }
-.navigation-history-button:disabled { opacity: .4; }
+.icon-button:disabled { opacity: .32; color: var(--icon-dim); background: transparent; cursor: default; pointer-events: none; }
+.navigation-history-button:disabled { opacity: .32; color: var(--icon-dim); background: transparent; cursor: default; pointer-events: none; }
 .address-bookmark svg { width: 20px !important; height: 20px !important; }
 .address-bookmark.is-bookmarked { color: var(--accent); }
 .address-bookmark.is-bookmarked svg { fill: currentColor; stroke: currentColor; }
@@ -591,8 +594,14 @@ html[data-color-mode="dark"] .theme-logo-dark { display: block !important; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .tab-active { background: #e4e8ef; border-color: #cbd1dc; color: #1d2430; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button,
 :is(html[data-theme="light"], html[data-color-mode="light"]) .window-button { color: #4c5564; }
-:is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button:hover,
-:is(html[data-theme="light"], html[data-color-mode="light"]) .window-button:hover { background: #e0e5ed; color: #171b22; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button:not(:disabled):hover,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .window-button:not(:disabled):hover { background: #e0e5ed; color: #171b22; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .icon-button:disabled,
+:is(html[data-theme="light"], html[data-color-mode="light"]) .navigation-history-button:disabled { opacity: .32; color: #4c5564; background: transparent; cursor: default; pointer-events: none; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .adblock-button.is-active { color: #15803d; --shield-check-color: #ffffff; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .adblock-button.is-active:not(:disabled):hover { background: rgba(21, 128, 61, 0.12); color: #166534; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .adblock-button.is-inactive { color: #64748b; opacity: .72; }
+:is(html[data-theme="light"], html[data-color-mode="light"]) .adblock-button.is-inactive:not(:disabled):hover { color: #171b22; opacity: 1; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .tab-close:hover { background: #d9dee7; color: #20232a; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .close-window:hover { background: #c94b55; color: #fff; }
 :is(html[data-theme="light"], html[data-color-mode="light"]) .address-security:not(.address-insecure):hover { background: #e0e5ed; color: #171b22; }

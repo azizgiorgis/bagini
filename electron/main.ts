@@ -13,7 +13,8 @@ import { DownloadProgressThrottle } from './download-progress.js';
 import { assertDownloadCanBeRemoved, downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
 import { acceptLanguageHeaderForLocale, buildNativeLowEntropyClientHints } from './user-agent-metadata.js';
 import { applyNativeRequestHeaders, clientIdentityForUrl, firefoxUserAgentForPlatform, isGoogleAuthNativeUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, shouldResetNativeFrameIdentity, transitionClientIdentity } from './google-user-agent.js';
-import { authPopupAllowed, classifyWindowOpenForAuthPopup, normalizeAuthHost, parseAuthPopupFeatures, sanitizeUrlForDiagnostic, type AuthPopupDimensions } from './auth-popup.js';
+import { authPopupAllowed, classifyWindowOpenForAuthPopup, nonAuthWindowOpenTarget, normalizeAuthHost, parseAuthPopupFeatures, sanitizeUrlForDiagnostic, type AuthPopupDimensions } from './auth-popup.js';
+import { ClosedTabStack, sanitizeNavigationStack, type ClosedTabSnapshot } from './closed-tabs.js';
 import { BROWSING_COOKIE_STORAGES, cookieMatchesSiteForRemoval, cookieRemovalUrl, isExternalWebTabUrl, normalizeBrowsingDataSelection, type BrowsingDataSelection } from './browsing-data.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
@@ -114,6 +115,7 @@ const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.jso
 };
 const clientHintOverrides = new WeakMap<Electron.WebContents, 'bagin'>();
 const clientIdentityFrameWatchers = new WeakSet<Electron.WebContents>();
+const closedTabStack = new ClosedTabStack();
 let database: LocalDatabase;
 const secretStorage = new ElectronSecretStorage();
 let vault: LoginVault;
@@ -231,6 +233,7 @@ async function clearSelectedBrowsingData(selection: BrowsingDataSelection) {
   }
   if (selection.history) {
     database.clearHistory();
+    closedTabStack.clear();
     emit('history-changed', null);
   }
   const reloadedWebTabs = selection.cookies ? reloadExternalWebTabsAcrossWindows() : 0;
@@ -844,7 +847,7 @@ function resolveInput(input: string): string {
   if (value.length > 8192) throw new Error('Adres çok uzun.');
   const settingsPage = parseSettingsPageUrl(value);
   if (settingsPage) return settingsPage.url;
-  if (value === 'bagini://newtab' || value === 'bagini://downloads') return value;
+  if (value === 'bagini://newtab' || value === 'bagini://downloads' || value === 'bagini://history') return value;
   if (!value) {
     const template = database.searchEngines().find((engine) => engine.id === database.settings().searchEngine)?.template;
     const base = (template ?? 'https://duckduckgo.com/?q={query}').split('{query}')[0];
@@ -1004,7 +1007,7 @@ function emit(channel: string, payload: unknown) {
     if (channel === 'settings-changed' || channel === 'update-status' || channel === 'history-changed') {
       for (const tab of state.tabs.values()) {
       const shouldSend = channel === 'settings-changed'
-        ? tab.info.url === 'bagini://newtab' || parseSettingsPageUrl(tab.info.url) !== null || tab.info.url === 'bagini://downloads'
+        ? tab.info.url === 'bagini://newtab' || parseSettingsPageUrl(tab.info.url) !== null || tab.info.url === 'bagini://downloads' || tab.info.url === 'bagini://history'
         : channel === 'update-status' ? parseSettingsPageUrl(tab.info.url) !== null
           : tab.info.url === 'bagini://history';
       if (shouldSend) {
@@ -1541,6 +1544,7 @@ function tabSnapshot(state: WindowScopedState = readWindowScopedState()) {
       };
     }),
     activeId: state.activeTabId,
+    canReopenClosedTab: closedTabStack.size > 0,
   };
 }
 
@@ -1615,7 +1619,7 @@ function persistOpenTabs() {
     database.saveOpenTabs(tabsBeforeRecordingPause);
     return;
   }
-  const visibleTabs = [...tabs.values()].filter((tab) => Boolean(liveTabWebContents(tab)) && (['bagini://newtab', 'bagini://bookmarks', 'bagini://downloads'].includes(tab.info.url) || parseSettingsPageUrl(tab.info.url) !== null || Boolean(isWebUrl(tab.info.url))));
+  const visibleTabs = [...tabs.values()].filter((tab) => Boolean(liveTabWebContents(tab)) && (['bagini://newtab', 'bagini://bookmarks', 'bagini://downloads', 'bagini://history'].includes(tab.info.url) || parseSettingsPageUrl(tab.info.url) !== null || Boolean(isWebUrl(tab.info.url))));
   const activeIndex = visibleTabs.findIndex(({ info }) => info.id === activeTabId);
   database.saveOpenTabs(visibleTabs.map(({ info }, index) => ({ url: info.url, active: index === activeIndex })));
 }
@@ -1629,7 +1633,7 @@ function setRecordingPaused(paused: unknown) {
   if (paused === recordingPaused) return appSettings();
   if (paused) {
     tabsBeforeRecordingPause = [...tabs.values()]
-      .filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://downloads'].includes(info.url) || parseSettingsPageUrl(info.url) !== null || Boolean(isWebUrl(info.url)))
+      .filter(({ info }) => ['bagini://newtab', 'bagini://bookmarks', 'bagini://downloads', 'bagini://history'].includes(info.url) || parseSettingsPageUrl(info.url) !== null || Boolean(isWebUrl(info.url)))
       .map(({ info }) => ({ url: info.url, active: info.id === activeTabId }));
     recordingPaused = true;
   } else {
@@ -2559,7 +2563,14 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
   return child;
 }
 
-function openNewBrowserWindow(): BrowserWindow | null {
+function openNewBrowserWindow(
+  initialUrl = 'bagini://newtab',
+  options: {
+    restoreHistory?: { entries: { url: string; title: string }[]; index: number };
+    extraTabs?: ClosedTabSnapshot[];
+    activeIndex?: number;
+  } = {},
+): BrowserWindow | null {
   const previous = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : null;
   const display = previous ? screen.getDisplayMatching(previous) : screen.getPrimaryDisplay();
   const area = display.workArea;
@@ -2568,13 +2579,68 @@ function openNewBrowserWindow(): BrowserWindow | null {
   const x = Math.min(Math.max(area.x, (previous?.x ?? area.x) + 32), area.x + Math.max(0, area.width - width));
   const y = Math.min(Math.max(area.y, (previous?.y ?? area.y) + 32), area.y + Math.max(0, area.height - height));
   const window = createMainWindow({ x, y, width, height });
-  createTab('bagini://newtab', { focusAddressBar: true });
+  if (options.extraTabs && options.extraTabs.length > 0) {
+    const createdIds: string[] = [];
+    for (const snap of options.extraTabs) {
+      const restoreHistory = snap.entries.length > 0 && /^https?:\/\//i.test(snap.url)
+        ? { entries: snap.entries, index: snap.index }
+        : undefined;
+      const created = createTab(snap.url, { restoreHistory });
+      createdIds.push(created.id);
+    }
+    const targetId = createdIds[Math.max(0, Math.min(options.activeIndex ?? 0, createdIds.length - 1))];
+    if (targetId && tabs.has(targetId)) activateTab(targetId);
+  } else {
+    createTab(initialUrl, {
+      focusAddressBar: initialUrl === 'bagini://newtab',
+      restoreHistory: options.restoreHistory,
+    });
+  }
   if (window && !window.isDestroyed()) {
     if (window.isMinimized()) window.restore();
     window.show();
     window.focus();
   }
   return window;
+}
+
+function captureTabForReopen(tab: BrowserTab): ClosedTabSnapshot | null {
+  const contents = liveTabWebContents(tab);
+  if (!contents) {
+    return sanitizeNavigationStack([], 0, tab.info.url, tab.info.title);
+  }
+  try {
+    const history = contents.navigationHistory;
+    const entries = history.getAllEntries().map((entry) => ({ url: entry.url, title: entry.title }));
+    const activeIndex = history.getActiveIndex();
+    return sanitizeNavigationStack(entries, activeIndex, tab.info.url, tab.info.title);
+  } catch {
+    return sanitizeNavigationStack([], 0, tab.info.url, tab.info.title);
+  }
+}
+
+function reopenLastClosed(): boolean {
+  const entry = closedTabStack.pop();
+  if (!entry) return false;
+  if (entry.kind === 'tab') {
+    const [snap] = entry.tabs;
+    const restoreHistory = snap.entries.length > 0 && /^https?:\/\//i.test(snap.url)
+      ? { entries: snap.entries, index: snap.index }
+      : undefined;
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      createTab(snap.url, { restoreHistory });
+    } else {
+      openNewBrowserWindow(snap.url, { restoreHistory });
+    }
+    emitTabs();
+    return true;
+  }
+  openNewBrowserWindow(entry.tabs[0].url, {
+    extraTabs: entry.tabs,
+    activeIndex: entry.activeIndex,
+  });
+  emitTabs();
+  return true;
 }
 
 function createSourceTab(url: string, sourceTabId?: string) {
@@ -2591,13 +2657,6 @@ function panelWindowMode(window: BrowserWindow | null) {
 }
 
 function openOrActivateInternalPage(page: InternalPageName, category: string | null = null) {
-  if (page === 'history') {
-    const open = Boolean(historyWindow && !historyWindow.isDestroyed() && !historyWindow.webContents.isDestroyed());
-    const action = internalPageAction(open, open && historyWindow!.isFocused());
-    if (action === 'open') createHistoryWindow();
-    else if (action === 'activate') { historyWindow!.show(); historyWindow!.focus(); }
-    return action;
-  }
   if (page === 'passwords') {
     const open = panelWindowMode(panelWindow) === 'passwords';
     if (open && panelWindow && !panelWindow.isDestroyed()) { panelWindow.close(); return 'close'; }
@@ -2613,7 +2672,8 @@ function openOrActivateInternalPage(page: InternalPageName, category: string | n
     : page === 'about' ? 'bagini://about'
       : page === 'bookmarks' ? 'bagini://bookmarks'
         : page === 'downloads' ? 'bagini://downloads'
-          : 'bagini://support';
+          : page === 'history' ? 'bagini://history'
+            : 'bagini://support';
   const matchesPage = (url: string) => page === 'settings'
     ? parseSettingsPageUrl(url) !== null
     : url === internalUrl;
@@ -2629,6 +2689,7 @@ function openOrActivateInternalPage(page: InternalPageName, category: string | n
     emitTabs();
   }
   if (page === 'downloads' && existing && action === 'activate' && liveTabWebContents(existing)) existing.view.webContents.send('bagini:event:downloads-refresh', null);
+  if (page === 'history' && existing && action === 'activate' && liveTabWebContents(existing)) existing.view.webContents.send('bagini:event:history-changed', null);
   return action;
 }
 
@@ -2739,7 +2800,7 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
   if (linkUrl) {
     items.push(
       { label: labels.openTab, click: () => { if (tabs.has(tabId)) createTab(linkUrl, relatedTabOptions(tabId)); } },
-      { label: labels.openWindow, click: () => { createAuxiliaryWindow(linkUrl); } },
+      { label: labels.openWindow, click: () => { openNewBrowserWindow(linkUrl); } },
       { label: labels.copyLink, click: () => clipboard.writeText(linkUrl) },
       { type: 'separator' },
     );
@@ -2907,7 +2968,10 @@ function handleBrowserShortcut(
   const id = targetTabId ?? activeTabId ?? undefined;
   const tab = id ? tabs.get(id) : undefined;
   const contents = tab?.view.webContents;
-  if (modified && key === 't') {
+  if (modified && input.shift && key === 't') {
+    event.preventDefault();
+    reopenLastClosed();
+  } else if (modified && key === 't') {
     event.preventDefault();
     createTab('bagini://newtab', { focusAddressBar: true });
   } else if (modified && key === 'd') {
@@ -2990,6 +3054,7 @@ async function clearAllLocalData(): Promise<boolean> {
     : await dialog.showMessageBox(options);
   if (confirmation.response !== 1) return false;
   database.clearAll();
+  closedTabStack.clear();
   adBlockEnabled = database.settings().adBlockEnabled;
   thirdPartyCookiesBlockedEnabled = database.thirdPartyCookiesBlocked();
   notifyGeolocationStateChanged();
@@ -3005,7 +3070,7 @@ async function clearAllLocalData(): Promise<boolean> {
   return true;
 }
 
-function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string; openerTabId?: string; localFile?: boolean } = {}): TabInfo {
+function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string; openerTabId?: string; localFile?: boolean; restoreHistory?: { entries: { url: string; title: string }[]; index: number } } = {}): TabInfo {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Ana pencere hazır değil.');
   closeAddressSuggestions();
   let localFileUrl: string | null = null;
@@ -3023,7 +3088,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const settingsPage = parseSettingsPageUrl(input);
   const isSettingsPage = settingsPage !== null;
   const isDownloadsPage = input === 'bagini://downloads';
-  const isInternalPage = isSupportPage || isAboutPage || isNewTabPage || isBookmarksPage || isSettingsPage || isDownloadsPage;
+  const isHistoryPage = input === 'bagini://history';
+  const isInternalPage = isSupportPage || isAboutPage || isNewTabPage || isBookmarksPage || isSettingsPage || isDownloadsPage || isHistoryPage;
   const url = isSettingsPage ? settingsPage.url : isInternalPage ? input : localFileUrl ?? resolveInput(input);
   const loadUrl = options.viewSource ? `view-source:${url}` : url;
   const id = `page-${++nextTabId}`;
@@ -3031,7 +3097,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const view = new WebContentsView({
     webPreferences: {
       session: getBrowserSession(),
-      preload: options.localFile ? undefined : path.join(here, isSettingsPage || isDownloadsPage ? 'preload.cjs' : 'preload-login.cjs'),
+      preload: options.localFile ? undefined : path.join(here, isSettingsPage || isDownloadsPage || isHistoryPage ? 'preload.cjs' : 'preload-login.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -3043,7 +3109,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
   const info: TabInfo = {
     id,
-    title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : isNewTabPage ? 'Yeni sekme' : isBookmarksPage ? 'Yer imleri' : isSettingsPage ? 'Ayarlar' : options.localFile ? path.basename(fileURLToPath(url)) : new URL(url).hostname,
+    title: options.viewSource ? `Kaynak: ${new URL(url).hostname}` : isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : isNewTabPage ? 'Yeni sekme' : isBookmarksPage ? 'Yer imleri' : isSettingsPage ? 'Ayarlar' : isHistoryPage ? (browserLanguage() === 'tr' ? 'Geçmiş' : 'History') : isDownloadsPage ? (browserLanguage() === 'tr' ? 'İndirilenler' : 'Downloads') : options.localFile ? path.basename(fileURLToPath(url)) : new URL(url).hostname,
     url: loadUrl,
     security: isWebUrl(loadUrl)?.protocol === 'http:' ? 'insecure' : isWebUrl(loadUrl)?.protocol === 'https:' ? 'secure' : undefined,
   };
@@ -3079,7 +3145,10 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     tab.isLoading = false;
     emitTabs();
   });
-  contents.on('did-finish-load', () => detectTranslationOfferForTab(createdTab));
+  contents.on('did-finish-load', () => {
+    detectTranslationOfferForTab(createdTab);
+    emitTabsForTab(createdTab);
+  });
   {
     contents.on('preload-error', (_event, _preloadPath, error) => {
       writeCrashDiagnostic('Preload', 'preload-error', error instanceof Error ? error.name : 'Error');
@@ -3207,10 +3276,16 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
         popupsAllowed,
       });
     }
-    // Regular links, including un-sized window.open() calls, belong in browser tabs.
+    // Regular links with no popup features opened as new-window (e.g. Shift+click)
+    // open in a full browser window; un-sized tab dispositions remain tabs.
     const target = isWebUrl(details.url);
-    if (target && (classification.generalUserGesture || popupsAllowed) && ['foreground-tab', 'background-tab', 'new-window'].includes(details.disposition)) {
-      openWebTargetAsTab(target.toString(), details.disposition, id);
+    if (target && (classification.generalUserGesture || popupsAllowed)) {
+      const openMode = nonAuthWindowOpenTarget(details.disposition, features);
+      if (openMode === 'new-window') {
+        openNewBrowserWindow(target.toString());
+      } else if (openMode === 'tab') {
+        openWebTargetAsTab(target.toString(), details.disposition, id);
+      }
     } else if (target && !classification.generalUserGesture && !popupsAllowed) {
       const existing = blockedPopupTargets.get(id) ?? [];
       if (!existing.includes(target.toString())) blockedPopupTargets.set(id, [...existing, target.toString()].slice(-20));
@@ -3281,7 +3356,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       const tab = tabs.get(id);
       if (tab) {
         tab.info.url = isSettingsPage ? (settingsCategoryByTab.get(id) ? `bagini://settings#${settingsCategoryByTab.get(id)}` : 'bagini://settings') : input;
-        tab.info.title = isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : isNewTabPage ? 'Yeni sekme' : isBookmarksPage ? 'Yer imleri' : isSettingsPage ? 'Ayarlar' : 'İndirilenler';
+        tab.info.title = isSupportPage ? 'Destek Ol' : isAboutPage ? 'Hakkında' : isNewTabPage ? 'Yeni sekme' : isBookmarksPage ? 'Yer imleri' : isSettingsPage ? 'Ayarlar' : isHistoryPage ? (browserLanguage() === 'tr' ? 'Geçmiş' : 'History') : (browserLanguage() === 'tr' ? 'İndirilenler' : 'Downloads');
         tab.info.security = undefined;
         tab.info.favicon = undefined;
       }
@@ -3331,7 +3406,13 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       emitTabs();
       return;
     }
-    const internalTitle = parseSettingsPageUrl(tab.info.url) ? (browserLanguage() === 'tr' ? 'Ayarlar' : 'Settings') : tab.info.url === 'bagini://downloads' ? (browserLanguage() === 'tr' ? 'İndirilenler' : 'Downloads') : null;
+    const internalTitle = parseSettingsPageUrl(tab.info.url)
+      ? (browserLanguage() === 'tr' ? 'Ayarlar' : 'Settings')
+      : tab.info.url === 'bagini://downloads'
+        ? (browserLanguage() === 'tr' ? 'İndirilenler' : 'Downloads')
+        : tab.info.url === 'bagini://history'
+          ? (browserLanguage() === 'tr' ? 'Geçmiş' : 'History')
+          : null;
     const fallbackTitle = new URL(tab.info.url).hostname || (tab.localFile ? path.basename(fileURLToPath(tab.info.url)) : '');
     tab.info.title = internalTitle ?? (title.slice(0, 160) || fallbackTitle);
     database.updateVisitTitle(historyVisitByTab.get(id) ?? null, tab.info.title);
@@ -3444,7 +3525,11 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
           ? contents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'settings', fullpage: 'true', tabId: id, category: settingsPage.category ?? '', language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
         : isDownloadsPage
           ? contents.loadFile(path.join(here, '../electron/panel.html'), { query: { mode: 'downloads', fullpage: 'true', tabId: id, language: browserLanguage(), theme: database.settings().theme, platform: process.platform } })
-        : contents.loadURL(loadUrl);
+        : isHistoryPage
+          ? contents.loadFile(path.join(here, '../electron/history.html'), { query: { language: browserLanguage(), theme: database.settings().theme } })
+        : options.restoreHistory && options.restoreHistory.entries.length > 0 && !options.viewSource && !options.localFile
+          ? contents.navigationHistory.restore({ entries: options.restoreHistory.entries, index: options.restoreHistory.index }).then(() => { emitTabsForTab(createdTab); })
+          : contents.loadURL(loadUrl);
   void load.catch((error) => emit('browser-error', { tabId: id, message: String(error) }));
   if (options.focusAddressBar && isNewTabPage) {
     contents.once('did-finish-load', () => {
@@ -3475,6 +3560,9 @@ function updateTabLocation(id: string, value: string) {
 function closeTab(id: string) {
   const item = tabs.get(id);
   if (!item) return null;
+  if (!recordingPaused && !quitting && !quittingForUpdate) {
+    closedTabStack.pushTab(captureTabForReopen(item));
+  }
   const nextActiveId = activeTabAfterClose([...tabs.keys()], activeTabId, id, item.openerTabId);
   if (findBarTabId === id) closeFindBar();
   const wasActive = activeTabId === id;
@@ -3688,10 +3776,11 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const auxiliary = [...auxiliaryBrowsers.values()].find((browser) => !browser.window.isDestroyed() && !browser.window.webContents.isDestroyed() && browser.window.webContents === event.sender);
   const settingsTab = [...tabs.values()].find((tab) => parseSettingsPageUrl(tab.info.url) !== null && tab.view.webContents === event.sender);
   const downloadsTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://downloads' && tab.view.webContents === event.sender);
+  const historyTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://history' && tab.view.webContents === event.sender);
   const findBar = windowHasSender(findBarWindow);
   const suggestions = windowHasSender(addressSuggestionsWindow);
   const senderKind = windowHasSender(mainWindow) ? 'main'
-    : windowHasSender(historyWindow) ? 'history'
+    : windowHasSender(historyWindow) || historyTab ? 'history'
       : windowHasSender(selectionWindow) ? 'selection'
         : windowHasSender(panelWindow) ? 'panel'
           : windowHasSender(updateWindow) ? 'updateWindow'
@@ -3729,7 +3818,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
       'window:minimize', 'window:toggle-maximize', 'window:toggle-fullscreen', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab', 'open_settings_tab', 'open_internal_page', 'open_bookmarks_tab', 'settings_hash_changed', 'open_find_bar', 'find_next_active', 'open_active_bookmark_editor',
-      'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'clear_history', 'open_downloads_tab',
+      'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'delete_history_entries', 'clear_history', 'open_downloads_tab', 'reopen_closed_tab',
       'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation', 'continue_insecure_http', 'network_online',
@@ -3741,7 +3830,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'move_bookmark', 'update_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
       'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'check_updates', 'open_update_window', 'download_update', 'install_update', 'clear_browsing_data', 'clear_all_data', 'close_session',
     ]),
-    history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
+    history: new Set(['get_settings', 'list_history', 'open_tab_url', 'open_new_window', 'delete_history_entry', 'delete_history_entries', 'clear_history', 'open_settings_tab']),
     selection: new Set(['scroll_area_capture', 'finish_area_capture', 'cancel_area_capture']),
     panel: new Set([
       'get_settings', 'list_tabs', 'update_settings', 'settings_hash_changed', 'start_page_translation', 'cancel_page_translation', 'restore_page_translation', 'ignore_translation_site', 'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'bookmark_editor_state', 'save_active_bookmark', 'remove_active_bookmark', 'create_tab', 'navigate_tab', 'request_bookmark_edit',
@@ -3935,7 +4024,11 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const input = String(args.input ?? 'bagini://newtab');
       return createTab(input, { focusAddressBar: input === 'bagini://newtab' });
     }
-    case 'open_settings_tab': openSettingsTab(); return;
+    case 'open_settings_tab': {
+      const category = args.category !== undefined ? safeSettingsCategory(String(args.category)) : null;
+      openOrActivateInternalPage('settings', category);
+      return;
+    }
     case 'open_internal_page': {
       const page = String(args.page ?? '');
       if (!['settings', 'about', 'bookmarks', 'downloads', 'history', 'passwords', 'support'].includes(page)) throw new Error('İç sayfa geçersiz.');
@@ -4070,9 +4163,16 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       openOrActivateInternalPage('about');
       return;
     }
+    case 'reopen_closed_tab': return reopenLastClosed();
     case 'list_history': return database.history(String(args.search ?? ''));
     case 'delete_history_entry': database.removeHistoryEntry(Number(args.id)); emit('history-changed', null); return;
-    case 'clear_history': database.clearHistory(); emit('history-changed', null); return;
+    case 'delete_history_entries': {
+      const rawIds = Array.isArray(args.ids) ? args.ids.map((item) => Number(item)) : [];
+      const removed = database.removeHistoryEntries(rawIds);
+      if (removed > 0) emit('history-changed', null);
+      return removed;
+    }
+    case 'clear_history': database.clearHistory(); closedTabStack.clear(); emit('history-changed', null); return;
     case 'print_tab': {
       const tab = tabs.get(String(args.id ?? activeTabId));
       if (!tab) return false;
@@ -4081,7 +4181,8 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'open_new_window': {
       const input = String(args.input ?? 'bagini://newtab');
-      const window = input === 'bagini://newtab' ? openNewBrowserWindow() : createAuxiliaryWindow(resolveInput(input));
+      const target = input === 'bagini://newtab' ? 'bagini://newtab' : resolveInput(input);
+      const window = openNewBrowserWindow(target);
       return window?.id ?? null;
     }
     case 'open_default_browser_settings': return setDefaultBrowser();
@@ -4985,6 +5086,18 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
     if (activeWindowContext !== context) activateWindowContext(context);
     screen.removeListener('display-metrics-changed', repositionSuggestions);
     closeContextOwnedWindows(context);
+    if (!quitting && !quittingForUpdate && !recordingPaused && browserWindowContexts.size > 1) {
+      const tabList = [...tabs.values()];
+      const snapshots: ClosedTabSnapshot[] = [];
+      let activeIndex = 0;
+      for (const tab of tabList) {
+        const snap = captureTabForReopen(tab);
+        if (!snap) continue;
+        if (tab.info.id === activeTabId) activeIndex = snapshots.length;
+        snapshots.push(snap);
+      }
+      closedTabStack.pushWindow(snapshots, activeIndex);
+    }
     for (const tab of [...tabs.values()]) {
       liveTabWebContents(tab)?.close();
     }
@@ -5148,7 +5261,8 @@ async function runSecurityE2e() {
     await new Promise((resolve) => setTimeout(resolve, 150));
     console.info(`SECURITY_TEST_RESULT check=Ctrl+W closes exactly one tab status=${ctrlWTab && !tabs.has(ctrlWTab.info.id) ? 'PASS' : 'FAIL'}`);
     openHistoryWindow();
-    const historyContents = historyWindow?.webContents;
+    const historyTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://history');
+    const historyContents = historyTab?.view.webContents ?? historyWindow?.webContents;
     if (historyContents) {
       await waitForSecurityTestLoad(historyContents);
       await new Promise((resolve) => setTimeout(resolve, 250));

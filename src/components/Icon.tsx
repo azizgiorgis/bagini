@@ -6,6 +6,8 @@ export type IconName =
   | 'reload'
   | 'star'
   | 'shield'
+  | 'shield-active'
+  | 'shield-off'
   | 'minus'
   | 'maximize'
   | 'restore'
@@ -34,6 +36,8 @@ const paths: Record<IconName, ReactNode> = {
   reload: <g transform="translate(24 0) scale(-1 1)"><path d="M20 11a8.1 8.1 0 0 0-14.9-4L3 10" /><path d="M3 4v6h6" /><path d="M4 13a8.1 8.1 0 0 0 14.9 4L21 14" /><path d="M21 20v-6h-6" /></g>,
   star: <path d="m12 3 2.8 5.68 6.27.91-4.54 4.42 1.07 6.24L12 17.3l-5.6 2.95 1.07-6.24L2.93 9.6l6.27-.91L12 3Z" />,
   shield: <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" /><path d="m9 12 2 2 4-4" /></>,
+  'shield-active': <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" fill="currentColor" stroke="currentColor" /><path d="m8.8 12.2 2.2 2.2 4.4-4.6" fill="none" stroke="var(--shield-check-color, #0f172a)" strokeWidth="2.1" /></>,
+  'shield-off': <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" opacity="0.65" /><path d="M4 4l16 16" strokeWidth="1.9" /></>,
   minus: <path d="M5 12h14" />,
   maximize: <rect x="5" y="5" width="14" height="14" rx="1" />,
   restore: <><path d="M8 8h11v11H8z" /><path d="M5 16V5h11" /></>,

@@ -189,6 +189,12 @@ export function classifyWindowOpenForAuthPopup(input: WindowOpenClassificationIn
   };
 }
 
+export function nonAuthWindowOpenTarget(disposition: string, features: string): 'new-window' | 'tab' | 'ignore' {
+  if (disposition === 'new-window' && !features.trim()) return 'new-window';
+  if (disposition === 'foreground-tab' || disposition === 'background-tab' || disposition === 'new-window') return 'tab';
+  return 'ignore';
+}
+
 export function sanitizeUrlForDiagnostic(value: string): { target: string; host: string } {
   if (value === '' || value === 'about:blank') {
     return { target: 'about:blank', host: 'about:blank' };

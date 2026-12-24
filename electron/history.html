@@ -6,98 +6,683 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Geçmiş — Bagin</title>
     <style>
-      :root { --font-ui: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; --fs-xs: .75rem; --fs-sm: .8125rem; --fs-md: .875rem; --fs-lg: 1rem; --text-secondary: #b7bdc7; color-scheme: dark; font: var(--fs-md)/1.4 var(--font-ui); background: #17191f; color: #e7e9ee; }
+      :root {
+        --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+        --bg: #17191f;
+        --surface: #20232b;
+        --surface-hover: #282c36;
+        --surface-active: #2e3746;
+        --border: #30343f;
+        --border-strong: #424856;
+        --text: #e8ebf1;
+        --text-muted: #9da4b2;
+        --accent: #6ea8fe;
+        --accent-soft: rgba(110, 168, 254, 0.16);
+        --danger: #f87171;
+        --danger-bg: rgba(248, 113, 113, 0.14);
+        --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+        color-scheme: dark;
+      }
+      :root[data-theme="light"] {
+        --bg: #f4f6f9;
+        --surface: #ffffff;
+        --surface-hover: #eef1f6;
+        --surface-active: #e2ecfc;
+        --border: #dde2ea;
+        --border-strong: #c6cedb;
+        --text: #1c222d;
+        --text-muted: #5d6675;
+        --accent: #1a66db;
+        --accent-soft: rgba(26, 102, 219, 0.12);
+        --danger: #c62828;
+        --danger-bg: rgba(198, 40, 40, 0.08);
+        --shadow: 0 10px 26px rgba(15, 23, 42, 0.12);
+        color-scheme: light;
+      }
       * { box-sizing: border-box; }
-      body { max-width: 920px; margin: 0 auto; padding: 36px 24px; }
-      header { position: sticky; top: 0; padding: 8px 0 14px; background: #17191f; }
-      h1 { margin: 0 0 16px; font-size: 1.5rem; font-weight: 600; }
-      .tools { display: flex; gap: 8px; }
-      input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid #343741; border-radius: 8px; outline: none; background: #202229; color: inherit; font: inherit; }
-      input:focus { border-color: #71806c; }
-      button { border: 1px solid #42464f; border-radius: 7px; background: #292c34; color: inherit; padding: 8px 11px; font: inherit; cursor: pointer; }
-      button:hover { background: #373a43; }
-      .entry { display: flex; align-items: center; gap: 12px; padding: 12px 8px; border-bottom: 1px solid #30333b; }
-      .open { flex: 1; min-width: 0; border: 0; padding: 0; text-align: left; background: transparent; }
-      .open:hover { background: transparent; }
-      .title, .url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .title { font-weight: 550; }
-      .url, time { margin-top: 4px; color: var(--text-secondary); font-size: var(--fs-xs); }
-      .delete { flex: 0 0 auto; padding: 6px 9px; }
-      .empty { padding: 32px; color: #969ba5; text-align: center; }
-      @media (max-width: 560px) { body { padding: 22px 14px; } .tools { flex-direction: column; } }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.45 var(--font-ui);
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: 240px minmax(0, 1fr);
+        min-height: 100vh;
+      }
+      aside {
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        padding: 24px 12px;
+        border-right: 1px solid var(--border);
+        background: var(--bg);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .brand-title {
+        margin: 0 12px 14px;
+        font-size: 1.25rem;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+      }
+      .nav-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        padding: 10px 14px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: var(--text-muted);
+        font: inherit;
+        font-weight: 500;
+        text-align: left;
+        cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+      .nav-item:hover { background: var(--surface-hover); color: var(--text); }
+      .nav-item.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+      .nav-divider { height: 1px; margin: 10px 12px; background: var(--border); }
+      .nav-danger { color: var(--danger); }
+      .nav-danger:hover { background: var(--danger-bg); color: var(--danger); }
+      .main-area {
+        min-width: 0;
+        padding: 20px 32px 48px;
+      }
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        max-width: 960px;
+        margin: 0 auto 18px;
+        padding: 4px 0 12px;
+        background: var(--bg);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .search-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .search-box {
+        flex: 1;
+        min-width: 0;
+        padding: 10px 14px;
+        border: 1px solid var(--border-strong);
+        border-radius: 999px;
+        background: var(--surface);
+        color: var(--text);
+        font: inherit;
+        outline: none;
+      }
+      .search-box:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+      .btn {
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--text);
+        padding: 8px 13px;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .btn:hover { background: var(--surface-hover); }
+      .btn-danger { border-color: transparent; background: var(--danger-bg); color: var(--danger); }
+      .btn-danger:hover { filter: brightness(1.06); }
+      .selection-bar {
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 14px;
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        background: var(--surface-active);
+      }
+      .selection-bar.is-visible { display: flex; }
+      .selection-actions { display: flex; gap: 8px; }
+      #entries {
+        max-width: 960px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .group-card {
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--surface);
+        overflow: visible;
+      }
+      .group-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 13px 18px;
+        border-bottom: 1px solid var(--border);
+      }
+      .group-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .group-title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .group-meta {
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+      .entry-row {
+        position: relative;
+        display: grid;
+        grid-template-columns: 24px 52px 28px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 14px;
+        border-bottom: 1px solid var(--border);
+      }
+      .entry-row:last-child { border-bottom: 0; }
+      .entry-row:hover { background: var(--surface-hover); }
+      .entry-check { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+      .entry-time { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+      .site-badge {
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+        display: grid;
+        place-items: center;
+        font-size: 12px;
+        font-weight: 700;
+        color: #fff;
+        user-select: none;
+      }
+      .entry-open {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        min-width: 0;
+        padding: 4px 0;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .entry-title {
+        flex: 0 1 auto;
+        max-width: 68%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 500;
+      }
+      .entry-domain {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+      .menu-trigger {
+        width: 30px;
+        height: 30px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: var(--text-muted);
+        font-size: 18px;
+        line-height: 1;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+      }
+      .menu-trigger:hover { background: var(--border); color: var(--text); }
+      .row-menu {
+        position: absolute;
+        top: 38px;
+        right: 12px;
+        z-index: 50;
+        min-width: 196px;
+        padding: 6px;
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .row-menu button {
+        border: 0;
+        border-radius: 6px;
+        padding: 8px 10px;
+        background: transparent;
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .row-menu button:hover { background: var(--surface-hover); }
+      .row-menu button.danger { color: var(--danger); }
+      .empty {
+        padding: 48px 20px;
+        border: 1px dashed var(--border-strong);
+        border-radius: 14px;
+        color: var(--text-muted);
+        text-align: center;
+      }
+      @media (max-width: 780px) {
+        .layout { grid-template-columns: 1fr; }
+        aside {
+          position: static;
+          height: auto;
+          border-right: 0;
+          border-bottom: 1px solid var(--border);
+          flex-direction: row;
+          flex-wrap: wrap;
+          align-items: center;
+          padding: 12px 16px;
+        }
+        .brand-title { margin: 0 10px 0 0; }
+        .nav-item { width: auto; }
+        .nav-divider { display: none; }
+        .main-area { padding: 16px 14px 36px; }
+        .entry-row { grid-template-columns: 22px 46px 26px minmax(0, 1fr) auto; gap: 6px; }
+        .entry-open { flex-direction: column; gap: 2px; }
+        .entry-title { max-width: 100%; }
+      }
     </style>
   </head>
   <body>
-    <header>
-      <h1 id="heading">Geçmiş</h1>
-      <div class="tools">
-        <input id="search" type="search" placeholder="Geçmişte ara" aria-label="Geçmişte ara" />
-        <button id="clear" type="button">Geçmişi temizle</button>
+    <div class="layout">
+      <aside>
+        <h1 class="brand-title" id="heading">Geçmiş</h1>
+        <button id="view-date" class="nav-item is-active" type="button">Tarihe göre</button>
+        <button id="view-group" class="nav-item" type="button">Gruba göre</button>
+        <div class="nav-divider"></div>
+        <button id="delete-browsing-data" class="nav-item" type="button">Tarama verilerini sil</button>
+        <button id="clear-all" class="nav-item nav-danger" type="button">Tüm geçmişi temizle</button>
+      </aside>
+      <div class="main-area">
+        <div class="topbar">
+          <div class="search-row">
+            <input id="search" class="search-box" type="search" placeholder="Geçmişte ara" aria-label="Geçmişte ara" />
+          </div>
+          <div id="selection-bar" class="selection-bar" role="region" aria-live="polite">
+            <span id="selection-count">0 öğe seçildi</span>
+            <div class="selection-actions">
+              <button id="delete-selected" class="btn btn-danger" type="button">Seçilenleri sil</button>
+              <button id="clear-selection" class="btn" type="button">İptal</button>
+            </div>
+          </div>
+        </div>
+        <main id="entries" aria-live="polite"></main>
       </div>
-    </header>
-    <main id="entries" aria-live="polite"></main>
+    </div>
     <script>
-      let tr = (window.navigator.language || '').toLowerCase().startsWith('tr');
-      function applyLanguage(language) {
-        tr = language !== 'en';
-        document.documentElement.lang = tr ? 'tr' : 'en';
-        document.title = tr ? 'Geçmiş — Bagin' : 'History — Bagin';
-        document.querySelector('#heading').textContent = tr ? 'Geçmiş' : 'History';
-        document.querySelector('#search').placeholder = tr ? 'Geçmişte ara' : 'Search history';
-        document.querySelector('#search').setAttribute('aria-label', tr ? 'Geçmişte ara' : 'Search history');
-        document.querySelector('#clear').textContent = tr ? 'Geçmişi temizle' : 'Clear history';
-      }
-      const search = document.querySelector('#search');
-      const entries = document.querySelector('#entries');
-      window.bagini.listen('history-changed', () => { void load(); });
-      window.bagini.invoke('get_settings').then((settings) => applyLanguage(settings.language));
-      async function load() {
-        const rows = await window.bagini.invoke('list_history', { search: search.value });
-        entries.replaceChildren();
-        if (!rows.length) {
-          const empty = document.createElement('p');
-          empty.className = 'empty';
-          empty.textContent = tr ? 'Kayıtlı gezinme yok.' : 'No history entries.';
-          entries.append(empty);
-          return;
+      (function () {
+        const params = new URLSearchParams(window.location.search);
+        let tr = (params.get('language') || window.navigator.language || 'tr').toLowerCase() !== 'en';
+        let viewMode = 'date';
+        let currentRows = [];
+        const selectedIds = new Set();
+        let openMenuId = null;
+
+        const headingEl = document.getElementById('heading');
+        const viewDateBtn = document.getElementById('view-date');
+        const viewGroupBtn = document.getElementById('view-group');
+        const deleteDataBtn = document.getElementById('delete-browsing-data');
+        const clearAllBtn = document.getElementById('clear-all');
+        const searchInput = document.getElementById('search');
+        const selectionBar = document.getElementById('selection-bar');
+        const selectionCount = document.getElementById('selection-count');
+        const deleteSelectedBtn = document.getElementById('delete-selected');
+        const clearSelectionBtn = document.getElementById('clear-selection');
+        const entriesEl = document.getElementById('entries');
+
+        const badgeColors = ['#2f6feb', '#1f883d', '#8250df', '#bf3989', '#bc4c00', '#0969da', '#0f766e', '#9a6700'];
+
+        function applyTheme(theme) {
+          const resolved = theme === 'light' || theme === 'dark'
+            ? theme
+            : (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+          document.documentElement.dataset.theme = resolved;
         }
-        for (const row of rows) {
-          const item = document.createElement('article');
-          item.className = 'entry';
+
+        function applyLanguage(language) {
+          tr = language !== 'en';
+          document.documentElement.lang = tr ? 'tr' : 'en';
+          document.title = tr ? 'Geçmiş — Bagin' : 'History — Bagin';
+          headingEl.textContent = tr ? 'Geçmiş' : 'History';
+          viewDateBtn.textContent = tr ? 'Tarihe göre' : 'By date';
+          viewGroupBtn.textContent = tr ? 'Gruba göre' : 'By group';
+          deleteDataBtn.textContent = tr ? 'Tarama verilerini sil' : 'Delete browsing data';
+          clearAllBtn.textContent = tr ? 'Tüm geçmişi temizle' : 'Clear all history';
+          searchInput.placeholder = tr ? 'Geçmişte ara' : 'Search history';
+          searchInput.setAttribute('aria-label', tr ? 'Geçmişte ara' : 'Search history');
+          deleteSelectedBtn.textContent = tr ? 'Seçilenleri sil' : 'Delete selected';
+          clearSelectionBtn.textContent = tr ? 'İptal' : 'Cancel';
+          updateSelectionBar();
+          render();
+        }
+
+        function parseTimestamp(visitedAt) {
+          const raw = String(visitedAt || '').trim();
+          if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(raw)) {
+            return new Date(raw.replace(' ', 'T') + 'Z');
+          }
+          const d = new Date(raw);
+          return Number.isNaN(d.getTime()) ? new Date(0) : d;
+        }
+
+        function domainOf(url) {
+          try {
+            const parsed = new URL(url);
+            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+              return parsed.hostname.toLowerCase().replace(/^www\./, '') || url;
+            }
+            return parsed.hostname || url;
+          } catch {
+            return url;
+          }
+        }
+
+        function dayKey(date) {
+          return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+        }
+
+        function formatTime(date) {
+          return date.toLocaleTimeString(tr ? 'tr-TR' : 'en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+        }
+
+        function badgeFor(domain) {
+          const badge = document.createElement('span');
+          badge.className = 'site-badge';
+          let hash = 0;
+          for (let i = 0; i < domain.length; i += 1) hash = (hash * 31 + domain.charCodeAt(i)) >>> 0;
+          badge.style.background = badgeColors[hash % badgeColors.length];
+          const ch = (domain.replace(/^[^a-zA-Z0-9]+/, '').charAt(0) || '?').toUpperCase();
+          badge.textContent = ch;
+          return badge;
+        }
+
+        function groupByDate(rows) {
+          const now = new Date();
+          const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          const yesterday = new Date(today);
+          yesterday.setDate(today.getDate() - 1);
+          const todayKey = dayKey(today);
+          const yesterdayKey = dayKey(yesterday);
+          const formatter = new Intl.DateTimeFormat(tr ? 'tr-TR' : 'en-US', {
+            weekday: 'long',
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+          });
+          const groups = new Map();
+          for (const row of rows) {
+            const date = parseTimestamp(row.visitedAt);
+            const key = dayKey(date);
+            let group = groups.get(key);
+            if (!group) {
+              const label = key === todayKey
+                ? (tr ? 'Bugün' : 'Today')
+                : key === yesterdayKey
+                  ? (tr ? 'Dün' : 'Yesterday')
+                  : formatter.format(date);
+              group = { key, label, items: [] };
+              groups.set(key, group);
+            }
+            group.items.push(row);
+          }
+          return Array.from(groups.values());
+        }
+
+        function groupByDomain(rows) {
+          const groups = new Map();
+          for (const row of rows) {
+            const domain = domainOf(row.url);
+            const ms = parseTimestamp(row.visitedAt).getTime();
+            let group = groups.get(domain);
+            if (!group) {
+              group = { key: domain, domain, latestMs: ms, items: [] };
+              groups.set(domain, group);
+            } else if (ms > group.latestMs) {
+              group.latestMs = ms;
+            }
+            group.items.push(row);
+          }
+          return Array.from(groups.values()).sort((a, b) => b.latestMs - a.latestMs);
+        }
+
+        function updateSelectionBar() {
+          const count = selectedIds.size;
+          selectionBar.classList.toggle('is-visible', count > 0);
+          selectionCount.textContent = tr ? `${count} öğe seçildi` : `${count} selected`;
+        }
+
+        function closeMenus() {
+          openMenuId = null;
+          for (const menu of entriesEl.querySelectorAll('.row-menu')) menu.remove();
+        }
+
+        function createRow(row) {
+          const el = document.createElement('article');
+          el.className = 'entry-row';
+
+          const check = document.createElement('input');
+          check.type = 'checkbox';
+          check.className = 'entry-check';
+          check.checked = selectedIds.has(row.id);
+          check.setAttribute('aria-label', (tr ? 'Seç: ' : 'Select: ') + (row.title || row.url));
+          check.addEventListener('change', () => {
+            if (check.checked) selectedIds.add(row.id);
+            else selectedIds.delete(row.id);
+            updateSelectionBar();
+          });
+
+          const date = parseTimestamp(row.visitedAt);
+          const time = document.createElement('time');
+          time.className = 'entry-time';
+          time.dateTime = row.visitedAt;
+          time.textContent = formatTime(date);
+
+          const domain = domainOf(row.url);
+          const badge = badgeFor(domain);
+
           const open = document.createElement('button');
-          open.className = 'open';
+          open.type = 'button';
+          open.className = 'entry-open';
           open.title = row.url;
           const title = document.createElement('span');
-          title.className = 'title';
+          title.className = 'entry-title';
           title.textContent = row.title || row.url;
-          const url = document.createElement('span');
-          url.className = 'url';
-          url.textContent = row.url;
-          const time = document.createElement('time');
-          time.dateTime = row.visitedAt;
-          time.textContent = new Date(row.visitedAt.replace(' ', 'T') + 'Z').toLocaleString(tr ? 'tr-TR' : undefined);
-          open.append(title, url, time);
+          const domSpan = document.createElement('span');
+          domSpan.className = 'entry-domain';
+          domSpan.textContent = domain;
+          open.append(title, domSpan);
           open.addEventListener('click', () => window.bagini.invoke('open_tab_url', { input: row.url }));
-          const remove = document.createElement('button');
-          remove.className = 'delete';
-          remove.type = 'button';
-          remove.textContent = tr ? 'Sil' : 'Delete';
-          remove.setAttribute('aria-label', `${tr ? 'Geçmiş kaydını sil' : 'Delete history entry'}: ${row.title || row.url}`);
-          remove.addEventListener('click', async () => {
-            await window.bagini.invoke('delete_history_entry', { id: row.id });
-            await load();
+
+          const menuBtn = document.createElement('button');
+          menuBtn.type = 'button';
+          menuBtn.className = 'menu-trigger';
+          menuBtn.textContent = '⋮';
+          menuBtn.setAttribute('aria-label', (tr ? 'İşlemler: ' : 'Actions: ') + (row.title || row.url));
+          menuBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            const already = openMenuId === row.id;
+            closeMenus();
+            if (already) return;
+            openMenuId = row.id;
+            const menu = document.createElement('div');
+            menu.className = 'row-menu';
+            menu.setAttribute('role', 'menu');
+
+            const actTab = document.createElement('button');
+            actTab.type = 'button';
+            actTab.setAttribute('role', 'menuitem');
+            actTab.textContent = tr ? 'Yeni sekmede aç' : 'Open in new tab';
+            actTab.addEventListener('click', () => { closeMenus(); void window.bagini.invoke('open_tab_url', { input: row.url }); });
+
+            const actWin = document.createElement('button');
+            actWin.type = 'button';
+            actWin.setAttribute('role', 'menuitem');
+            actWin.textContent = tr ? 'Yeni pencerede aç' : 'Open in new window';
+            actWin.addEventListener('click', () => { closeMenus(); void window.bagini.invoke('open_new_window', { input: row.url }); });
+
+            const actDel = document.createElement('button');
+            actDel.type = 'button';
+            actDel.className = 'danger';
+            actDel.setAttribute('role', 'menuitem');
+            actDel.textContent = tr ? 'Geçmişten sil' : 'Delete from history';
+            actDel.addEventListener('click', async () => {
+              closeMenus();
+              selectedIds.delete(row.id);
+              await window.bagini.invoke('delete_history_entry', { id: row.id });
+              await load();
+            });
+
+            menu.append(actTab, actWin, actDel);
+            el.append(menu);
           });
-          item.append(open, remove);
-          entries.append(item);
+
+          el.append(check, time, badge, open, menuBtn);
+          return el;
         }
-      }
-      let timer;
-      search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 120); });
-      document.querySelector('#clear').addEventListener('click', async () => {
-        await window.bagini.invoke('clear_history');
-        await load();
-      });
-      load();
+
+        function render() {
+          closeMenus();
+          entriesEl.replaceChildren();
+          viewDateBtn.classList.toggle('is-active', viewMode === 'date');
+          viewGroupBtn.classList.toggle('is-active', viewMode === 'group');
+          if (!currentRows.length) {
+            const empty = document.createElement('p');
+            empty.className = 'empty';
+            empty.textContent = searchInput.value.trim()
+              ? (tr ? 'Aramayla eşleşen geçmiş kaydı bulunamadı.' : 'No history entries match your search.')
+              : (tr ? 'Kayıtlı gezinme yok.' : 'No history entries.');
+            entriesEl.append(empty);
+            return;
+          }
+          const groups = viewMode === 'date' ? groupByDate(currentRows) : groupByDomain(currentRows);
+          for (const group of groups) {
+            const card = document.createElement('section');
+            card.className = 'group-card';
+
+            const header = document.createElement('div');
+            header.className = 'group-header';
+
+            const titleWrap = document.createElement('div');
+            titleWrap.className = 'group-title-wrap';
+            if (viewMode === 'group') titleWrap.append(badgeFor(group.domain));
+            const h2 = document.createElement('h2');
+            h2.className = 'group-title';
+            h2.textContent = viewMode === 'date' ? group.label : group.domain;
+            const meta = document.createElement('span');
+            meta.className = 'group-meta';
+            meta.textContent = tr ? `${group.items.length} kayıt` : `${group.items.length} items`;
+            titleWrap.append(h2, meta);
+
+            const delGroupBtn = document.createElement('button');
+            delGroupBtn.type = 'button';
+            delGroupBtn.className = 'btn';
+            delGroupBtn.textContent = viewMode === 'date'
+              ? (tr ? 'Grubu sil' : 'Delete group')
+              : (tr ? 'Tümünü sil' : 'Delete all');
+            delGroupBtn.addEventListener('click', async () => {
+              const ids = group.items.map((item) => item.id);
+              for (const id of ids) selectedIds.delete(id);
+              await window.bagini.invoke('delete_history_entries', { ids });
+              await load();
+            });
+
+            header.append(titleWrap, delGroupBtn);
+            card.append(header);
+
+            for (const row of group.items) card.append(createRow(row));
+            entriesEl.append(card);
+          }
+        }
+
+        async function load() {
+          const rows = await window.bagini.invoke('list_history', { search: searchInput.value });
+          currentRows = Array.isArray(rows) ? rows : [];
+          const present = new Set(currentRows.map((row) => row.id));
+          for (const id of Array.from(selectedIds)) {
+            if (!present.has(id)) selectedIds.delete(id);
+          }
+          updateSelectionBar();
+          render();
+        }
+
+        applyTheme(params.get('theme') || 'system');
+        applyLanguage(params.get('language') || window.navigator.language || 'tr');
+
+        window.bagini.listen('history-changed', () => { void load(); });
+        window.bagini.listen('settings-changed', (settings) => {
+          if (settings && settings.theme) applyTheme(settings.theme);
+          if (settings && settings.language) applyLanguage(settings.language);
+        });
+        window.bagini.invoke('get_settings').then((settings) => {
+          if (settings && settings.theme) applyTheme(settings.theme);
+          if (settings && settings.language) applyLanguage(settings.language);
+        }).catch(() => {});
+
+        viewDateBtn.addEventListener('click', () => { viewMode = 'date'; render(); });
+        viewGroupBtn.addEventListener('click', () => { viewMode = 'group'; render(); });
+        deleteDataBtn.addEventListener('click', () => {
+          void window.bagini.invoke('open_settings_tab', { category: 'privacy' });
+        });
+        clearAllBtn.addEventListener('click', async () => {
+          selectedIds.clear();
+          await window.bagini.invoke('clear_history');
+          await load();
+        });
+        deleteSelectedBtn.addEventListener('click', async () => {
+          const ids = Array.from(selectedIds);
+          if (!ids.length) return;
+          selectedIds.clear();
+          await window.bagini.invoke('delete_history_entries', { ids });
+          await load();
+        });
+        clearSelectionBtn.addEventListener('click', () => {
+          selectedIds.clear();
+          updateSelectionBar();
+          render();
+        });
+        document.addEventListener('click', closeMenus);
+        document.addEventListener('keydown', (event) => {
+          if (event.key === 'Escape') closeMenus();
+        });
+        let timer;
+        searchInput.addEventListener('input', () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => { void load(); }, 120);
+        });
+
+        void load();
+      })();
     </script>
   </body>
 </html>

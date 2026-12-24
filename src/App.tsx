@@ -44,7 +44,7 @@ type BookmarkEditor = { id: number | null; title: string; url: string; folderId:
 type BookmarkFolderEditor = { mode: 'create'; parentId: number | null; value: string } | { mode: 'rename'; folderId: number; value: string };
 type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 type DownloadEntry = { id: number; url: string; path?: string; fileName: string; status: string; startedAt: string; finishedAt: string | null; receivedBytes: number; totalBytes: number; speedBytesPerSecond?: number };
-type TabSnapshot = { tabs: Tab[]; activeId: string | null };
+type TabSnapshot = { tabs: Tab[]; activeId: string | null; canReopenClosedTab?: boolean };
 type Popover = 'bookmarks' | null;
 
 function ThemeLogo({ className = '', alt = '' }: { className?: string; alt?: string }) {
@@ -78,7 +78,7 @@ const translations = {
     minimizeWindow: 'Küçült', maximizeWindow: 'Büyüt', closeWindow: 'Pencereyi kapat',
     historyView: 'Geçmiş', clearHistory: 'Geçmişi temizle', searchHistory: 'Geçmişte ara', noHistory: 'Kayıtlı gezinme yok.', deleteHistory: 'Geçmiş kaydını sil', newWindow: 'Yeni pencere', printPage: 'Sayfayı yazdır',
     about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz. Sayfa çevirisi cihazda çalışır; sayfa metni dışarı gönderilmez. Çeviri modelleri uygulamaya gömülüdür.',
-    adBlock: 'Reklamları Gizle', adBlockHint: 'Bilinen reklam ve takip alan adlarını engeller', screenshot: 'Ekran Görüntüsü Al', screenshotTab: 'Geçerli Sekme', screenshotWindow: 'Pencere', screenshotArea: 'Seçili Alan', screenshotScreen: 'Tam Sayfa (kaydırma dahil)', savePng: 'Dosyaya Kaydet (PNG)', copyClipboard: 'Panoya Kopyala', closePreview: 'Kapat', savedScreenshot: 'Ekran görüntüsü kaydedildi.', copiedScreenshot: 'Ekran görüntüsü panoya kopyalandı.',
+    adBlock: 'Reklamları Gizle', adBlockOn: 'Reklam engelleme açıldı.', adBlockOff: 'Reklam engelleme kapatıldı.', reopenClosedTab: 'Kapatılan sekmeyi yeniden aç', adBlockHint: 'Bilinen reklam ve takip alan adlarını engeller', screenshot: 'Ekran Görüntüsü Al', screenshotTab: 'Geçerli Sekme', screenshotWindow: 'Pencere', screenshotArea: 'Seçili Alan', screenshotScreen: 'Tam Sayfa (kaydırma dahil)', savePng: 'Dosyaya Kaydet (PNG)', copyClipboard: 'Panoya Kopyala', closePreview: 'Kapat', savedScreenshot: 'Ekran görüntüsü kaydedildi.', copiedScreenshot: 'Ekran görüntüsü panoya kopyalandı.',
     address: 'Adres veya ara', bookmark: 'Yer imi ekle', bookmarkAddTip: 'Bu sayfayı yer imlerine ekle (Ctrl+D)', bookmarkEditTip: 'Yer imini düzenle', bookmarks: 'Yer imleri', settings: 'Gizlilik ve ayarlar', downloads: 'İndirilenler',
     bookmarkCount: 'kayıt', localOnly: 'Bu cihazda saklanır', save: 'Kaydet', importHtml: 'HTML içe aktar', searchBookmarks: 'Yer imlerinde ara', emptyBookmarks: 'Henüz yer imi yok.',
     privacy: 'Gizlilik', settingsLocal: 'Ayarlar bu cihazda saklanır', clearClose: 'Kapanışta verileri temizle', clearCloseHint: 'Çerezler, önbellek ve oturum verileri', pauseRecording: 'Geçmiş ve yeni kayıtları durdur', pauseRecordingHint: 'Açık site oturumları etkilenmez. Bu mod açılışta kapalıdır.', pausedNotice: 'Geçmiş ve parola kaydı duraklatıldı.', searchEngine: 'Arama motoru', searchEngineHint: 'Arama terimleri seçilen sağlayıcıya gönderilir', language: 'Arayüz dili', theme: 'Tema', darkTheme: 'Koyu', lightTheme: 'Açık', systemTheme: 'Sistem',
@@ -96,7 +96,7 @@ const translations = {
     minimizeWindow: 'Minimize', maximizeWindow: 'Maximize', closeWindow: 'Close window',
     historyView: 'History', clearHistory: 'Clear history', searchHistory: 'Search history', noHistory: 'No history entries.', deleteHistory: 'Delete history entry', newWindow: 'New window', printPage: 'Print page',
     about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync. Page translation runs on this device; page text is not sent elsewhere. Translation models are bundled with the app.',
-    adBlock: 'Hide ads', adBlockHint: 'Blocks known advertising and tracking domains', screenshot: 'Take screenshot', screenshotTab: 'Current tab', screenshotWindow: 'Window', screenshotArea: 'Selected area', screenshotScreen: 'Full page (including scroll)', savePng: 'Save as PNG', copyClipboard: 'Copy to clipboard', closePreview: 'Close', savedScreenshot: 'Screenshot saved.', copiedScreenshot: 'Screenshot copied to clipboard.',
+    adBlock: 'Hide ads', adBlockOn: 'Ad blocking turned on.', adBlockOff: 'Ad blocking turned off.', reopenClosedTab: 'Reopen closed tab', adBlockHint: 'Blocks known advertising and tracking domains', screenshot: 'Take screenshot', screenshotTab: 'Current tab', screenshotWindow: 'Window', screenshotArea: 'Selected area', screenshotScreen: 'Full page (including scroll)', savePng: 'Save as PNG', copyClipboard: 'Copy to clipboard', closePreview: 'Close', savedScreenshot: 'Screenshot saved.', copiedScreenshot: 'Screenshot copied to clipboard.',
     address: 'Search or enter address', bookmark: 'Bookmark this page', bookmarkAddTip: 'Bookmark this page (Ctrl+D)', bookmarkEditTip: 'Edit bookmark', bookmarks: 'Bookmarks', settings: 'Privacy and settings', downloads: 'Downloads',
     bookmarkCount: 'items', localOnly: 'Stored on this device', save: 'Save', importHtml: 'Import HTML', searchBookmarks: 'Search bookmarks', emptyBookmarks: 'No bookmarks yet.',
     privacy: 'Privacy', settingsLocal: 'Settings are stored on this device', clearClose: 'Clear data on close', clearCloseHint: 'Cookies, cache and session data', pauseRecording: 'Pause history and new saves', pauseRecordingHint: 'Open site sessions stay active. This mode turns off when Bagin closes.', pausedNotice: 'History and password saving are paused.', searchEngine: 'Search engine', searchEngineHint: 'Search terms go to the selected provider', language: 'Interface language', theme: 'Theme', darkTheme: 'Dark', lightTheme: 'Light', systemTheme: 'System',
@@ -178,6 +178,7 @@ function App() {
   const [downloadsPopoverOpen, setDownloadsPopoverOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [downloadBadge, setDownloadBadge] = useState<DownloadBadgeState>(createDownloadBadgeState);
+  const [canReopenClosedTab, setCanReopenClosedTab] = useState(false);
   const downloadBadgeLight = deriveDownloadBadgeLight(downloadBadge);
   const downloadUnreadCount = unreadDownloadBadgeCount(downloadBadge);
   const [notice, setNotice] = useState('');
@@ -294,6 +295,7 @@ function App() {
   const applySnapshot = useCallback((snapshot: TabSnapshot) => {
     setTabs(snapshot.tabs);
     setActiveId(snapshot.activeId);
+    if (typeof snapshot.canReopenClosedTab === 'boolean') setCanReopenClosedTab(snapshot.canReopenClosedTab);
   }, []);
 
   const refreshTabs = useCallback(async () => {
@@ -596,6 +598,9 @@ function App() {
         setPopover(null);
         closeSuggestions();
         if (capturePreview) closeCapturePreview();
+      } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 't') {
+        event.preventDefault();
+        void invoke('reopen_closed_tab').catch((error) => setNotice(String(error)));
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
         event.preventDefault();
         void invoke('open_new_window').catch((error) => setNotice(String(error)));
@@ -715,8 +720,13 @@ function App() {
     });
   };
 
+  const canGoBack = Boolean(activeTab && !bookmarkPage && activeTab.canGoBack);
+  const canGoForward = Boolean(activeTab && !bookmarkPage && activeTab.canGoForward);
+
   const navigateAction = (command: 'go_back' | 'go_forward' | 'reload_tab') => {
     if (!activeId) return;
+    if (command === 'go_back' && !canGoBack) return;
+    if (command === 'go_forward' && !canGoForward) return;
     void run(() => invoke(command, { id: activeId }).then(() => undefined));
   };
 
@@ -1211,6 +1221,9 @@ function App() {
                         : { language: value };
       const next = await invoke<Settings>('update_settings', payload);
       setSettings(next);
+      if (key === 'adBlockEnabled') {
+        setNotice(tr(next.language, next.adBlockEnabled ? 'adBlockOn' : 'adBlockOff'));
+      }
     });
   };
 
@@ -1274,8 +1287,9 @@ function App() {
             ))}
             <button className="icon-button new-tab" type="button" title={tr(settings.language, 'newTab')} aria-label={tr(settings.language, 'newTab')} onClick={createTab}><Icon name="plus" /></button>
           </nav>
-          {tabContextMenu && <div className="tab-context-menu" role="menu" style={{ left: Math.min(tabContextMenu.x, window.innerWidth - 220), top: Math.min(tabContextMenu.y, window.innerHeight - 100) }} onPointerDown={(event) => event.stopPropagation()}>
+          {tabContextMenu && <div className="tab-context-menu" role="menu" style={{ left: Math.min(tabContextMenu.x, window.innerWidth - 220), top: Math.min(tabContextMenu.y, window.innerHeight - 130) }} onPointerDown={(event) => event.stopPropagation()}>
             <button type="button" role="menuitem" onClick={() => { setTabContextMenu(null); createTab(); }}>{tr(settings.language, 'newTab')}</button>
+            <button type="button" role="menuitem" disabled={!canReopenClosedTab} onClick={() => { setTabContextMenu(null); void invoke('reopen_closed_tab').catch((error) => setNotice(String(error))); }}>{tr(settings.language, 'reopenClosedTab')} <kbd>{navigator.platform.includes('Mac') ? '⌘⇧T' : 'Ctrl+Shift+T'}</kbd></button>
             <button type="button" role="menuitem" onClick={() => { setTabContextMenu(null); openNewWindow(); }}>{tr(settings.language, 'newWindow')} <kbd>{navigator.platform.includes('Mac') ? '⌘N' : 'Ctrl+N'}</kbd></button>
           </div>}
           <div className="window-controls">
@@ -1287,8 +1301,8 @@ function App() {
 
         <div className="toolbar-row address-row">
           <div className="navigation">
-          <button className="icon-button navigation-history-button" type="button" title={tr(settings.language, 'back')} aria-label={tr(settings.language, 'back')} aria-disabled={!activeTab?.canGoBack} disabled={!activeTab?.canGoBack} onClick={() => navigateAction('go_back')}><Icon name="back" /></button>
-          <button className="icon-button navigation-history-button" type="button" title={tr(settings.language, 'forward')} aria-label={tr(settings.language, 'forward')} aria-disabled={!activeTab?.canGoForward} disabled={!activeTab?.canGoForward} onClick={() => navigateAction('go_forward')}><Icon name="forward" /></button>
+          <button className="icon-button navigation-history-button" type="button" title={tr(settings.language, 'back')} aria-label={tr(settings.language, 'back')} aria-disabled={!canGoBack} disabled={!canGoBack} onClick={() => navigateAction('go_back')}><Icon name="back" /></button>
+          <button className="icon-button navigation-history-button" type="button" title={tr(settings.language, 'forward')} aria-label={tr(settings.language, 'forward')} aria-disabled={!canGoForward} disabled={!canGoForward} onClick={() => navigateAction('go_forward')}><Icon name="forward" /></button>
           <button className={`icon-button refresh-button${activeTab && (activeTab.loading || refreshAnimationTabId === activeTab.id) ? ' is-loading' : ''}`} type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')} onAnimationIteration={() => { if (!activeTab?.loading) setRefreshAnimationTabId(null); }}><Icon name="reload" /></button>
           </div>
 
@@ -1438,7 +1452,7 @@ function App() {
             </button>
           )}
           <button ref={screenshotButtonRef} className="icon-button" type="button" title={tr(settings.language, 'screenshot')} aria-label={tr(settings.language, 'screenshot')} aria-haspopup="dialog" onClick={openScreenshotPanel}><Icon name="camera" /></button>
-          <button className={`icon-button ${settings.adBlockEnabled ? 'button-selected' : ''}`} type="button" title={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-label={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-pressed={settings.adBlockEnabled} onClick={() => updateSetting('adBlockEnabled', !settings.adBlockEnabled)}><Icon name="shield" /></button>
+          <button className={`icon-button adblock-button ${settings.adBlockEnabled ? 'is-active' : 'is-inactive'}`} type="button" title={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-label={`${tr(settings.language, 'adBlock')}: ${settings.adBlockEnabled ? (settings.language === 'tr' ? 'Açık' : 'On') : (settings.language === 'tr' ? 'Kapalı' : 'Off')}`} aria-pressed={settings.adBlockEnabled} onClick={() => updateSetting('adBlockEnabled', !settings.adBlockEnabled)}><Icon name={settings.adBlockEnabled ? 'shield-active' : 'shield-off'} /></button>
           <button ref={downloadsButtonRef} className="icon-button downloads-toolbar-button" type="button" title={tr(settings.language, 'downloads')} aria-label={tr(settings.language, 'downloads')} aria-expanded={downloadsPopoverOpen} data-download-badge={downloadBadgeLight} data-download-unread={downloadUnreadCount} onClick={() => openDownloadsPanel()}><Icon name="download" />{downloadBadgeLight !== 'off' && <span className={`download-status-dot is-${downloadBadgeLight}`} aria-hidden="true" />}</button>
           <button className={`icon-button ${bookmarkPage ? 'button-selected' : ''}`} type="button" title={tr(settings.language, 'bookmarks')} aria-label={tr(settings.language, 'bookmarks')} aria-pressed={bookmarkPage} onClick={openBookmarksPage}>
             <Icon name="bookmark" />

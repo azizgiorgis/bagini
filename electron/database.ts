@@ -559,6 +559,24 @@ export class LocalDatabase {
   }
 
   removeHistoryEntry(id: number) { this.db.prepare('DELETE FROM history WHERE id=?').run(id); }
+  removeHistoryEntries(ids: ReadonlyArray<number>): number {
+    const valid = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!valid.length) return 0;
+    const stmt = this.db.prepare('DELETE FROM history WHERE id=?');
+    let removed = 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const id of valid) {
+        const result = stmt.run(id);
+        removed += Number(result.changes ?? 0);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return removed;
+  }
   clearHistory() { this.db.prepare('DELETE FROM history').run(); }
 
   importBookmarks(items: { title: string; url: string; folder?: string | null }[]) {
