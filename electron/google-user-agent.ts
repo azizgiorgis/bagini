@@ -60,6 +60,10 @@ export function transitionClientIdentity<T>(identity: ClientIdentity, current: C
   return identity === 'native' ? reset() : apply(identity);
 }
 
+export function shouldResetNativeFrameIdentity(details: { url: string; isMainFrame?: boolean }): boolean {
+  return details.isMainFrame === true && clientIdentityForUrl(details.url) === 'native';
+}
+
 export function metadataForIdentity(runtime: ClientRuntime, identity: 'bagin') {
   const metadata = buildUserAgentMetadata(runtime);
   if (!metadata.userAgentMetadata.brands.some(({ brand }) => brand === 'Bagin')) {
@@ -104,7 +108,6 @@ export function applyNativeRequestHeaders(
   input: Record<string, string>,
   clientHints: Record<string, string>,
   acceptLanguage: string,
-  rawElectronUserAgent?: string,
 ): Record<string, string> {
   if (clientIdentityForUrl(value) !== 'native') return { ...input };
   let url: URL;
@@ -115,12 +118,6 @@ export function applyNativeRequestHeaders(
   }
   const headers = { ...input };
   if (isGoogleAuthNativeHost(url.hostname) && (url.protocol === 'https:' || url.protocol === 'http:')) {
-    if (rawElectronUserAgent) {
-      for (const key of Object.keys(headers)) {
-        if (key.toLowerCase() === 'user-agent') delete headers[key];
-      }
-      headers['User-Agent'] = rawElectronUserAgent;
-    }
     return headers;
   }
   if (acceptLanguage) {

@@ -12,7 +12,7 @@ import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissi
 import { DownloadProgressThrottle } from './download-progress.js';
 import { assertDownloadCanBeRemoved, downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
 import { acceptLanguageHeaderForLocale, buildNativeLowEntropyClientHints } from './user-agent-metadata.js';
-import { applyNativeRequestHeaders, clientIdentityForUrl, isGoogleAuthNativeUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from './google-user-agent.js';
+import { applyNativeRequestHeaders, clientIdentityForUrl, isGoogleAuthNativeUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, shouldResetNativeFrameIdentity, transitionClientIdentity } from './google-user-agent.js';
 import { authPopupAllowed, classifyWindowOpenForAuthPopup, normalizeAuthHost, parseAuthPopupFeatures, sanitizeUrlForDiagnostic, type AuthPopupDimensions } from './auth-popup.js';
 import { BROWSING_COOKIE_STORAGES, cookieMatchesSiteForRemoval, cookieRemovalUrl, isExternalWebTabUrl, normalizeBrowsingDataSelection, type BrowsingDataSelection } from './browsing-data.js';
 import { ElectronSecretStorage } from './safe-storage.js';
@@ -66,8 +66,7 @@ function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
   return 'X11; Linux x86_64';
 }
 const chromeCompatibleUserAgent = `Mozilla/5.0 (${chromePlatformToken(process.platform, process.arch)}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
-const electronDefaultUserAgent = app.userAgentFallback;
-const cleanNativeUserAgent = sanitizeNativeUserAgent(electronDefaultUserAgent) || chromeCompatibleUserAgent;
+const cleanNativeUserAgent = sanitizeNativeUserAgent(app.userAgentFallback) || chromeCompatibleUserAgent;
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
@@ -111,7 +110,7 @@ const packageInfo = JSON.parse(readFileSync(path.join(__dirname, '../package.jso
   version?: string;
   author?: string;
 };
-const clientHintOverrides = new WeakMap<Electron.WebContents, 'bagin' | 'google-native'>();
+const clientHintOverrides = new WeakMap<Electron.WebContents, 'bagin'>();
 const clientIdentityFrameWatchers = new WeakSet<Electron.WebContents>();
 let database: LocalDatabase;
 const secretStorage = new ElectronSecretStorage();
@@ -1048,9 +1047,8 @@ function clientRuntime() {
 function configureClientHints(contents: Electron.WebContents, navigationUrl = contents.getURL(), allowApply = true) {
   if (contents.isDestroyed()) return;
   const identity = clientIdentityForUrl(navigationUrl);
-  const googleAuth = isGoogleAuthNativeUrl(navigationUrl);
   const current = clientHintOverrides.get(contents);
-  transitionClientIdentity(identity, current === 'bagin' ? 'bagin' : undefined, (siteIdentity) => {
+  transitionClientIdentity(identity, current, (siteIdentity) => {
     const userAgent = chromeCompatibleUserAgent;
     const metadata = metadataForIdentity(clientRuntime(), siteIdentity);
     contents.setUserAgent(userAgent);
@@ -1070,16 +1068,9 @@ function configureClientHints(contents: Electron.WebContents, navigationUrl = co
       if (!contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach();
     }
   }, () => {
-    if (current === 'bagin' && contents.debugger.isAttached()) contents.debugger.detach();
-    if (googleAuth) {
-      if (current !== 'google-native') {
-        contents.setUserAgent(electronDefaultUserAgent);
-        clientHintOverrides.set(contents, 'google-native');
-      }
-      return;
-    }
-    if (current === 'bagin' || current === 'google-native') {
+    if (current === 'bagin') {
       contents.setUserAgent(cleanNativeUserAgent);
+      if (contents.debugger.isAttached()) contents.debugger.detach();
     }
     clientHintOverrides.delete(contents);
   }, allowApply);
@@ -1094,7 +1085,7 @@ function watchNativeFrameIdentityReset(contents: Electron.WebContents) {
   if (contents.isDestroyed() || clientIdentityFrameWatchers.has(contents)) return;
   clientIdentityFrameWatchers.add(contents);
   contents.on('will-frame-navigate', (details) => {
-    if (clientIdentityForUrl(details.url) === 'native') configureClientHints(contents, details.url, false);
+    if (shouldResetNativeFrameIdentity(details)) configureClientHints(contents, details.url, false);
   });
 }
 
@@ -1137,7 +1128,6 @@ function installAdBlocker() {
         headers,
         buildNativeLowEntropyClientHints({ chromeVersion: process.versions.chrome, platform: process.platform }),
         acceptLanguageHeaderForLocale(app.getLocale()),
-        electronDefaultUserAgent,
       );
     }
     if (thirdPartyCookiesBlockedEnabled && details.initiatorOrigin) {
@@ -2504,9 +2494,9 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
   view.webContents.on('did-start-navigation', (_event, target, _inPlace, isMainFrame) => { if (isMainFrame) configureClientHints(view.webContents, target, false); });
   view.webContents.on('did-create-window', (popup) => guardAuthPopup(popup, view.webContents));
   view.webContents.on('will-navigate', (event, target) => { if (!isWebUrl(target) && !(isLauncher && isTrustedAppUiUrl(target))) event.preventDefault(); });
-  view.webContents.on('will-redirect', (event, target) => {
-    configureClientHints(view.webContents, target, false);
-    if (!isWebUrl(target) && !(isLauncher && isTrustedAppUiUrl(target))) event.preventDefault();
+  view.webContents.on('will-redirect', (event, target, _inPlace, isMainFrame) => {
+    if (isMainFrame) configureClientHints(view.webContents, target, false);
+    if (isMainFrame && !isWebUrl(target) && !(isLauncher && isTrustedAppUiUrl(target))) event.preventDefault();
   });
   view.webContents.on('did-navigate', sendState);
   view.webContents.on('did-navigate-in-page', sendState);
