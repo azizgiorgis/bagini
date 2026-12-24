@@ -12,6 +12,8 @@ export type ClientRuntime = {
 
 export const CHROME_COMPATIBLE_HOSTS = ['web.whatsapp.com'] as const;
 
+export const GOOGLE_AUTH_FIREFOX_VERSION = '162.0';
+
 export const GOOGLE_AUTH_NATIVE_HOSTS = [
   'accounts.google.com',
   'accounts.youtube.com',
@@ -20,6 +22,18 @@ export const GOOGLE_AUTH_NATIVE_HOSTS = [
   'ogs.google.com',
   'gds.google.com',
 ] as const;
+
+export function firefoxUserAgentForPlatform(platform: NodeJS.Platform, arch = 'x64'): string {
+  if (platform === 'win32') {
+    const winToken = arch === 'ia32' ? 'Windows NT 10.0' : 'Windows NT 10.0; Win64; x64';
+    return `Mozilla/5.0 (${winToken}; rv:${GOOGLE_AUTH_FIREFOX_VERSION}) Gecko/20100101 Firefox/${GOOGLE_AUTH_FIREFOX_VERSION}`;
+  }
+  if (platform === 'darwin') {
+    return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:${GOOGLE_AUTH_FIREFOX_VERSION}) Gecko/20100101 Firefox/${GOOGLE_AUTH_FIREFOX_VERSION}`;
+  }
+  const linuxArch = arch === 'arm64' ? 'aarch64' : arch === 'arm' ? 'armv7l' : arch === 'ia32' ? 'i686' : 'x86_64';
+  return `Mozilla/5.0 (X11; Linux ${linuxArch}; rv:${GOOGLE_AUTH_FIREFOX_VERSION}) Gecko/20100101 Firefox/${GOOGLE_AUTH_FIREFOX_VERSION}`;
+}
 
 export function isGoogleAuthNativeHost(hostname: string): boolean {
   const host = hostname.trim().toLowerCase().replace(/\.$/, '');
@@ -108,6 +122,7 @@ export function applyNativeRequestHeaders(
   input: Record<string, string>,
   clientHints: Record<string, string>,
   acceptLanguage: string,
+  googleAuthUserAgent?: string,
 ): Record<string, string> {
   if (clientIdentityForUrl(value) !== 'native') return { ...input };
   let url: URL;
@@ -116,10 +131,22 @@ export function applyNativeRequestHeaders(
   } catch {
     return { ...input };
   }
-  // Google auth hosts receive the same header-only treatment as every other
-  // native site: weighted Accept-Language and low-entropy Sec-CH-UA* matching
-  // navigator.userAgentData. User-Agent is never rewritten here.
   const headers = { ...input };
+  if (isGoogleAuthNativeHost(url.hostname) && (url.protocol === 'https:' || url.protocol === 'http:')) {
+    const firefoxUa = googleAuthUserAgent || firefoxUserAgentForPlatform(process.platform, process.arch);
+    for (const key of Object.keys(headers)) {
+      const lower = key.toLowerCase();
+      if (lower === 'user-agent' || lower.startsWith('sec-ch-ua')) delete headers[key];
+    }
+    headers['User-Agent'] = firefoxUa;
+    if (acceptLanguage) {
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'accept-language') delete headers[key];
+      }
+      headers['Accept-Language'] = acceptLanguage;
+    }
+    return headers;
+  }
   if (acceptLanguage) {
     for (const key of Object.keys(headers)) {
       if (key.toLowerCase() === 'accept-language') delete headers[key];

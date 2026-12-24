@@ -12,7 +12,7 @@ import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissi
 import { DownloadProgressThrottle } from './download-progress.js';
 import { assertDownloadCanBeRemoved, downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
 import { acceptLanguageHeaderForLocale, buildNativeLowEntropyClientHints } from './user-agent-metadata.js';
-import { applyNativeRequestHeaders, clientIdentityForUrl, isGoogleAuthNativeUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, shouldResetNativeFrameIdentity, transitionClientIdentity } from './google-user-agent.js';
+import { applyNativeRequestHeaders, clientIdentityForUrl, firefoxUserAgentForPlatform, isGoogleAuthNativeUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, shouldResetNativeFrameIdentity, transitionClientIdentity } from './google-user-agent.js';
 import { authPopupAllowed, classifyWindowOpenForAuthPopup, normalizeAuthHost, parseAuthPopupFeatures, sanitizeUrlForDiagnostic, type AuthPopupDimensions } from './auth-popup.js';
 import { BROWSING_COOKIE_STORAGES, cookieMatchesSiteForRemoval, cookieRemovalUrl, isExternalWebTabUrl, normalizeBrowsingDataSelection, type BrowsingDataSelection } from './browsing-data.js';
 import { ElectronSecretStorage } from './safe-storage.js';
@@ -67,6 +67,7 @@ function chromePlatformToken(platform: NodeJS.Platform, arch: string): string {
 }
 const chromeCompatibleUserAgent = `Mozilla/5.0 (${chromePlatformToken(process.platform, process.arch)}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
 const cleanNativeUserAgent = sanitizeNativeUserAgent(app.userAgentFallback) || chromeCompatibleUserAgent;
+const googleAuthFirefoxUserAgent = firefoxUserAgentForPlatform(process.platform, process.arch);
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
@@ -1128,6 +1129,7 @@ function installAdBlocker() {
         headers,
         buildNativeLowEntropyClientHints({ chromeVersion: process.versions.chrome, platform: process.platform }),
         acceptLanguageHeaderForLocale(app.getLocale()),
+        googleAuthFirefoxUserAgent,
       );
     }
     if (thirdPartyCookiesBlockedEnabled && details.initiatorOrigin) {
