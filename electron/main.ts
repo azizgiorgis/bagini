@@ -2280,6 +2280,39 @@ async function autofillSavedLogin(event: Electron.IpcMainEvent) {
   }
 }
 
+// Opt-in (BAGIN_DEBUG_AUTH=1): logs only the main-frame redirect chain on Google
+// auth hosts (sanitized URL without query/fragment, status code, header NAMES).
+// Never logs cookies, header values, query strings or page content.
+function installGoogleAuthChainDiagnostics(targetSession: Electron.Session) {
+  if (process.env.BAGIN_DEBUG_AUTH !== '1') return;
+  const filter = { urls: ['https://*/*'] };
+  const describe = (url: string) => {
+    if (!isGoogleAuthNativeUrl(url)) return null;
+    return sanitizeUrlForDiagnostic(url).target;
+  };
+  targetSession.webRequest.onBeforeRedirect(filter, (details) => {
+    if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') return;
+    const from = describe(details.url);
+    const to = describe(details.redirectURL);
+    if (!from && !to) return;
+    console.info(`[AuthChain] redirect type=${details.resourceType} status=${details.statusCode} from=${from ?? 'other-host'} to=${to ?? 'other-host'}`);
+  });
+  targetSession.webRequest.onSendHeaders(filter, (details) => {
+    if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') return;
+    const target = describe(details.url);
+    if (!target) return;
+    const names = Object.keys(details.requestHeaders).map((key) => key.toLowerCase());
+    const has = (name: string) => names.includes(name);
+    console.info(`[AuthChain] request type=${details.resourceType} target=${target} sec-ch-ua=${has('sec-ch-ua')} sec-ch-ua-mobile=${has('sec-ch-ua-mobile')} sec-ch-ua-platform=${has('sec-ch-ua-platform')} accept-language=${has('accept-language')}`);
+  });
+  targetSession.webRequest.onCompleted(filter, (details) => {
+    if (details.resourceType !== 'mainFrame') return;
+    const target = describe(details.url);
+    if (!target) return;
+    console.info(`[AuthChain] completed target=${target} status=${details.statusCode}`);
+  });
+}
+
 function logAuthPopupDiagnostic(
   stage: 'window-open' | 'popup-navigate' | 'popup-redirect',
   reason: string,
@@ -5394,6 +5427,7 @@ app.whenReady().then(async () => {
   autoUpdater.on('update-downloaded', (info) => sendUpdateWindowState('downloaded', { version: info.version, currentVersion: app.getVersion() }));
   autoUpdater.on('error', (error) => sendUpdateWindowState('error', { message: error.message }));
   installAdBlocker();
+  installGoogleAuthChainDiagnostics(getBrowserSession());
   browserSession.on('will-download', (_event, item, contents) => {
     const fileName = safeDownloadFileName(item.getFilename());
     const target = (contents && pendingDownloadPaths.get(contents.id)) || uniqueDownloadPath(app.getPath('downloads'), fileName);

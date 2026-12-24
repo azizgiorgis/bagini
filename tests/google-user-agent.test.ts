@@ -298,7 +298,7 @@ test('GOOGLE_AUTH_NATIVE_HOSTS matches exact hosts and subdomains without catchi
   assert.equal(isGoogleAuthNativeUrl('not-a-url'), false);
 });
 
-test('applyNativeRequestHeaders keeps Google auth hosts untouched without rewriting UA and adds low-entropy Client Hints elsewhere', () => {
+test('applyNativeRequestHeaders gives Google auth hosts weighted Accept-Language and low-entropy Client Hints without touching User-Agent', () => {
   const hints = {
     'Sec-CH-UA': '"Not:A-Brand";v="8", "Chromium";v="156"',
     'Sec-CH-UA-Mobile': '?0',
@@ -306,17 +306,19 @@ test('applyNativeRequestHeaders keeps Google auth hosts untouched without rewrit
   };
   const acceptLanguage = 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7';
 
-  // Google auth hosts: preserve User-Agent verbatim, no Sec-CH-UA injection, no Accept-Language rewrite.
+  // Google auth hosts: UA and cookies are never rewritten; hints and weighted Accept-Language are added over HTTPS.
   for (const domain of GOOGLE_AUTH_NATIVE_HOSTS) {
     const googleInput = { 'User-Agent': 'Clean-Chrome-UA', Cookie: 'SID=1', 'Accept-Language': 'tr' };
     const googleOut = applyNativeRequestHeaders(`https://${domain}/signin/`, googleInput, hints, acceptLanguage);
     assert.equal(googleOut['User-Agent'], 'Clean-Chrome-UA', domain);
     assert.equal(googleOut.Cookie, 'SID=1', domain);
-    assert.equal(googleOut['Accept-Language'], 'tr', domain);
-    assert.equal('Sec-CH-UA' in googleOut, false, domain);
-    assert.equal('Sec-CH-UA-Mobile' in googleOut, false, domain);
-    assert.equal('Sec-CH-UA-Platform' in googleOut, false, domain);
+    assert.equal(googleOut['Accept-Language'], acceptLanguage, domain);
+    assert.equal(googleOut['Sec-CH-UA'], hints['Sec-CH-UA'], domain);
+    assert.equal(googleOut['Sec-CH-UA-Mobile'], '?0', domain);
+    assert.equal(googleOut['Sec-CH-UA-Platform'], '"Linux"', domain);
+    assert.equal(/bagin|electron/i.test(JSON.stringify(googleOut)), false, domain);
   }
+  assert.equal('Sec-CH-UA' in applyNativeRequestHeaders('http://accounts.google.com/', {}, hints, acceptLanguage), false);
 
   // Other native HTTPS sites (Meta, Facebook, Claude): keep low-entropy Client Hints and weighted Accept-Language.
   for (const url of ['https://accounts.meta.com/', 'https://facebook.com/', 'https://claude.ai/']) {

@@ -116,10 +116,10 @@ export function applyNativeRequestHeaders(
   } catch {
     return { ...input };
   }
+  // Google auth hosts receive the same header-only treatment as every other
+  // native site: weighted Accept-Language and low-entropy Sec-CH-UA* matching
+  // navigator.userAgentData. User-Agent is never rewritten here.
   const headers = { ...input };
-  if (isGoogleAuthNativeHost(url.hostname) && (url.protocol === 'https:' || url.protocol === 'http:')) {
-    return headers;
-  }
   if (acceptLanguage) {
     for (const key of Object.keys(headers)) {
       if (key.toLowerCase() === 'accept-language') delete headers[key];
