@@ -5,7 +5,7 @@ import { filterSettings, menuActionKeepsOpen, menuPageActions, normalizeSettings
 import { internalPageAction } from '../electron/internal-page-action.js';
 import { SETTINGS_PAGE_COMMANDS } from '../electron/settings-capabilities.js';
 import { cookieMatchesSiteForRemoval, cookieRemovalUrl, isExternalWebTabUrl, normalizeBrowsingDataSelection } from '../electron/browsing-data.ts';
-import { DEFAULT_WEBAUTHN_ENABLED, isPublicKeyCredentialRequest, shouldBlockWebAuthnRequest } from '../electron/webauthn-policy.ts';
+import { applyWebAuthnPermissionsPolicy, DEFAULT_WEBAUTHN_ENABLED, isPublicKeyCredentialRequest, shouldApplyGoogleAuthWebAuthnPolicy, shouldBlockWebAuthnRequest } from '../electron/webauthn-policy.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -148,4 +148,47 @@ test('webauthn policy defaults off and blocks only publicKey credential requests
   assert.equal(shouldBlockWebAuthnRequest(false, { publicKey: {} }), true);
   assert.equal(shouldBlockWebAuthnRequest(true, { publicKey: {} }), false);
   assert.equal(shouldBlockWebAuthnRequest(false, { password: true }), false);
+});
+
+test('applyWebAuthnPermissionsPolicy merges into existing directives without overwriting unrelated headers', () => {
+  const input = {
+    'permissions-policy': ['ch-ua-arch=*, ch-ua-bitness=*, ch-ua-platform=*'],
+    'content-security-policy': ["default-src 'self'"],
+    'set-cookie': ['SID=1; Secure'],
+  };
+  const merged = applyWebAuthnPermissionsPolicy(input);
+  assert.deepEqual(merged['permissions-policy'], [
+    'ch-ua-arch=*, ch-ua-bitness=*, ch-ua-platform=*, publickey-credentials-get=(), publickey-credentials-create=()',
+  ]);
+  assert.equal('Permissions-Policy' in merged, false);
+  assert.deepEqual(merged['content-security-policy'], ["default-src 'self'"]);
+  assert.deepEqual(merged['set-cookie'], ['SID=1; Secure']);
+  // Input must not be mutated.
+  assert.deepEqual(input['permissions-policy'], ['ch-ua-arch=*, ch-ua-bitness=*, ch-ua-platform=*']);
+
+  // Replaces existing publickey-credentials-* directives and consolidates duplicate casing keys.
+  const replaced = applyWebAuthnPermissionsPolicy({
+    'Permissions-Policy': ['publickey-credentials-get=(self), ch-ua-model=*'],
+    'permissions-policy': ['publickey-credentials-create=(self), ch-ua-wow64=*'],
+  });
+  assert.deepEqual(Object.keys(replaced), ['Permissions-Policy']);
+  assert.deepEqual(replaced['Permissions-Policy'], [
+    'ch-ua-model=*, ch-ua-wow64=*, publickey-credentials-get=(), publickey-credentials-create=()',
+  ]);
+
+  // Missing or undefined responseHeaders still yields the blocking policy.
+  assert.deepEqual(applyWebAuthnPermissionsPolicy(undefined), {
+    'Permissions-Policy': ['publickey-credentials-get=(), publickey-credentials-create=()'],
+  });
+});
+
+test('shouldApplyGoogleAuthWebAuthnPolicy scopes blocking strictly to Google auth frames when disabled', () => {
+  assert.equal(shouldApplyGoogleAuthWebAuthnPolicy({ webauthnEnabled: false, isGoogleAuthUrl: true, resourceType: 'mainFrame' }), true);
+  assert.equal(shouldApplyGoogleAuthWebAuthnPolicy({ webauthnEnabled: false, isGoogleAuthUrl: true, resourceType: 'subFrame' }), true);
+  assert.equal(shouldApplyGoogleAuthWebAuthnPolicy({ webauthnEnabled: true, isGoogleAuthUrl: true, resourceType: 'mainFrame' }), false);
+  assert.equal(shouldApplyGoogleAuthWebAuthnPolicy({ webauthnEnabled: true, isGoogleAuthUrl: true, resourceType: 'subFrame' }), false);
+  assert.equal(shouldApplyGoogleAuthWebAuthnPolicy({ webauthnEnabled: false, isGoogleAuthUrl: false, resourceType: 'mainFrame' }), false);
+  for (const resourceType of ['xhr', 'script', 'image', 'stylesheet']) {
+    assert.equal(shouldApplyGoogleAuthWebAuthnPolicy({ webauthnEnabled: false, isGoogleAuthUrl: true, resourceType }), false, resourceType);
+  }
 });

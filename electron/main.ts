@@ -19,6 +19,7 @@ import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, PROMPT_QUERY_PERMISSIONS, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
+import { applyWebAuthnPermissionsPolicy, shouldApplyGoogleAuthWebAuthnPolicy } from './webauthn-policy.js';
 import { contentTopOffset, tabViewBounds } from './tab-bounds.js';
 import { barMenuSize, panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
 import { canOfferSelectedTextTranslation, debugTranslationLog, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, setTranslationDebugLogPath, translateText, translationPairForLanguages, TRANSLATION_STALL_TIMEOUT_MS, unloadTranslationModel, type TranslationPair } from './page-translation.js';
@@ -1142,13 +1143,24 @@ function installAdBlocker() {
     callback({ requestHeaders: headers });
   });
   webRequest.onHeadersReceived({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
-    if (!thirdPartyCookiesBlockedEnabled || !details.initiatorOrigin) { callback({ responseHeaders: details.responseHeaders }); return; }
-    const initiator = cookieSiteKey(details.initiatorOrigin);
-    const destination = cookieSiteKey(details.url);
-    if (initiator && destination && initiator !== destination) {
-      const responseHeaders = Object.fromEntries(Object.entries(details.responseHeaders ?? {}).filter(([key]) => key.toLowerCase() !== 'set-cookie' && key.toLowerCase() !== 'set-cookie2'));
-      callback({ responseHeaders });
-    } else callback({ responseHeaders: details.responseHeaders });
+    let responseHeaders = details.responseHeaders;
+    if (thirdPartyCookiesBlockedEnabled && details.initiatorOrigin) {
+      const initiator = cookieSiteKey(details.initiatorOrigin);
+      const destination = cookieSiteKey(details.url);
+      if (initiator && destination && initiator !== destination) {
+        responseHeaders = Object.fromEntries(
+          Object.entries(responseHeaders ?? {}).filter(([key]) => key.toLowerCase() !== 'set-cookie' && key.toLowerCase() !== 'set-cookie2'),
+        );
+      }
+    }
+    if (shouldApplyGoogleAuthWebAuthnPolicy({
+      webauthnEnabled: Boolean(database?.settings().webauthnEnabled),
+      isGoogleAuthUrl: isGoogleAuthNativeUrl(details.url),
+      resourceType: details.resourceType,
+    })) {
+      responseHeaders = applyWebAuthnPermissionsPolicy(responseHeaders);
+    }
+    callback({ responseHeaders });
   });
 }
 
