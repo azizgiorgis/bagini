@@ -15,6 +15,7 @@ export const SETTINGS_PAGE_COMMANDS = Object.freeze([
   'reset_page_zoom',
   'open_internal_page',
   'check_updates',
+  'clear_browsing_data',
   'clear_all_data',
   'close_settings_page',
 ]);

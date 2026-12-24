@@ -29,6 +29,7 @@ export type Settings = {
   manualLocationLongitude: number | null;
   manualLocationAccuracy: number;
   manualLocationLabel: string;
+  webauthnEnabled: boolean;
 };
 export type SearchEngine = { id: string; name: string; template: string; builtIn: boolean };
 export type Bookmark = { id: number; title: string; url: string; folder: string | null; folderId: number | null; sortOrder: number; createdAt: string };
@@ -148,6 +149,7 @@ export class LocalDatabase {
     setDefault.run('translation_never_sites', '[]');
     setDefault.run('check_updates_on_startup', String(DEFAULT_CHECK_UPDATES_ON_STARTUP));
     setDefault.run('restore_last_tabs', 'false');
+    setDefault.run('webauthn_enabled', 'false');
     setDefault.run('setup_complete', String(hadPreviousSettings));
     const addEngine = this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)');
     for (const engine of defaultEngines) addEngine.run(engine.id, engine.name, engine.template);
@@ -198,14 +200,15 @@ export class LocalDatabase {
         return isValidAccuracy(parsed) ? parsed : DEFAULT_MANUAL_LOCATION_ACCURACY;
       })(),
       manualLocationLabel: (values.get('manual_location_label') ?? '').slice(0, MAX_MANUAL_LOCATION_LABEL_LENGTH),
+      webauthnEnabled: values.get('webauthn_enabled') === 'true',
     };
   }
 
   updateSettings(values: Partial<Settings>): Settings {
-    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language', 'theme', 'bookmarkBarMode', 'accentColor', 'pageTranslationEnabled', 'translationTargetLanguage', 'translationNeverSites', 'manualLocationEnabled', 'manualLocationLatitude', 'manualLocationLongitude', 'manualLocationAccuracy', 'manualLocationLabel']);
+    const known = new Set(['searchEngine', 'clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'language', 'theme', 'bookmarkBarMode', 'accentColor', 'pageTranslationEnabled', 'translationTargetLanguage', 'translationNeverSites', 'manualLocationEnabled', 'manualLocationLatitude', 'manualLocationLongitude', 'manualLocationAccuracy', 'manualLocationLabel', 'webauthnEnabled']);
     if (Object.keys(values).some((key) => !known.has(key))) throw new Error('Bilinmeyen ayar alanı.');
     if (values.searchEngine !== undefined && (typeof values.searchEngine !== 'string' || !this.searchEngines().some((engine) => engine.id === values.searchEngine))) throw new Error('Arama motoru seçimi geçersiz.');
-    for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'pageTranslationEnabled', 'manualLocationEnabled'] as const) {
+    for (const key of ['clearDataOnClose', 'adBlockEnabled', 'checkUpdatesOnStartup', 'restoreLastTabs', 'setupComplete', 'pageTranslationEnabled', 'manualLocationEnabled', 'webauthnEnabled'] as const) {
       if (values[key] !== undefined && typeof values[key] !== 'boolean') throw new Error(`${key} ayarı boolean olmalı.`);
     }
     if (values.manualLocationLatitude !== undefined && values.manualLocationLatitude !== null && !isValidLatitude(values.manualLocationLatitude)) {
@@ -245,6 +248,7 @@ export class LocalDatabase {
     if (values.manualLocationLongitude !== undefined) set.run('manual_location_longitude', values.manualLocationLongitude === null ? '' : String(values.manualLocationLongitude));
     if (values.manualLocationAccuracy !== undefined) set.run('manual_location_accuracy', String(values.manualLocationAccuracy));
     if (values.manualLocationLabel !== undefined) set.run('manual_location_label', values.manualLocationLabel.trim().slice(0, MAX_MANUAL_LOCATION_LABEL_LENGTH));
+    if (values.webauthnEnabled !== undefined) set.run('webauthn_enabled', String(values.webauthnEnabled));
     return this.settings();
   }
 
@@ -612,9 +616,9 @@ export class LocalDatabase {
   }
 
   clearAll() {
-    this.db.exec('DELETE FROM bookmarks; DELETE FROM bookmark_folders; DELETE FROM history; DELETE FROM downloads; DELETE FROM login_credentials; DELETE FROM saved_tabs; DELETE FROM launcher_shortcuts; DELETE FROM search_engines WHERE built_in=0; DELETE FROM settings;');
+    this.db.exec('DELETE FROM bookmarks; DELETE FROM bookmark_folders; DELETE FROM history; DELETE FROM downloads; DELETE FROM login_credentials; DELETE FROM saved_tabs; DELETE FROM launcher_shortcuts; DELETE FROM site_permissions; DELETE FROM search_engines WHERE built_in=0; DELETE FROM settings;');
     const set = this.db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');
-    set.run('search_engine', DEFAULT_SEARCH_ENGINE); set.run('clear_data_on_close', String(DEFAULT_CLEAR_DATA_ON_CLOSE)); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('theme', 'system'); set.run('check_updates_on_startup', String(DEFAULT_CHECK_UPDATES_ON_STARTUP)); set.run('restore_last_tabs', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
+    set.run('search_engine', DEFAULT_SEARCH_ENGINE); set.run('clear_data_on_close', String(DEFAULT_CLEAR_DATA_ON_CLOSE)); set.run('ad_block_enabled', 'true'); set.run('language', 'tr'); set.run('theme', 'system'); set.run('check_updates_on_startup', String(DEFAULT_CHECK_UPDATES_ON_STARTUP)); set.run('restore_last_tabs', 'false'); set.run('webauthn_enabled', 'false'); set.run('setup_complete', 'true'); set.run('launcher_shortcuts_seeded', 'true');
     for (const engine of defaultEngines) this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)').run(engine.id, engine.name, engine.template);
     const addShortcut = this.db.prepare('INSERT INTO launcher_shortcuts(title,url) VALUES (?,?)');
     for (const shortcut of defaultShortcuts) addShortcut.run(shortcut.title, shortcut.url);

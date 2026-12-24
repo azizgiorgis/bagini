@@ -16,24 +16,32 @@ function fields(root: ParentNode = document): Fields {
   return { username, password };
 }
 function installMainWorldShims() {
-  if (window !== window.top || !['http:', 'https:'].includes(location.protocol)) return;
-  const initialPermStates = ipcRenderer.sendSync('bagini:permission-prompt-state') as Record<string, 'ask' | 'allow' | 'block'> | null;
-  const initialGeoState = ipcRenderer.sendSync('bagini:geolocation-state') as {
-    active?: boolean;
-    permission?: 'ask' | 'allow' | 'block';
-    hasApiKey?: boolean;
-    latitude?: number;
-    longitude?: number;
-    accuracy?: number;
-  } | null;
+  if (!['http:', 'https:'].includes(location.protocol)) return;
+  const isTopFrame = window === window.top;
+  const initialPermStates = isTopFrame
+    ? ipcRenderer.sendSync('bagini:permission-prompt-state') as Record<string, 'ask' | 'allow' | 'block'> | null
+    : null;
+  const initialGeoState = isTopFrame
+    ? ipcRenderer.sendSync('bagini:geolocation-state') as {
+      active?: boolean;
+      permission?: 'ask' | 'allow' | 'block';
+      hasApiKey?: boolean;
+      latitude?: number;
+      longitude?: number;
+      accuracy?: number;
+    } | null
+    : null;
+  const initialWebAuthnState = ipcRenderer.sendSync('bagini:webauthn-state') as { enabled?: boolean } | null;
   const hasPermStates = Boolean(initialPermStates && typeof initialPermStates === 'object');
   const hasGeoState = Boolean(initialGeoState && typeof initialGeoState === 'object');
-  if (!hasPermStates && !hasGeoState) return;
+  const hasWebAuthnState = Boolean(initialWebAuthnState && typeof initialWebAuthnState === 'object');
+  if (!hasPermStates && !hasGeoState && !hasWebAuthnState) return;
 
   const randomEventName = () => `ev_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
   const permStateEvent = randomEventName();
   const geoStateEvent = randomEventName();
   const geoUnavailableEvent = randomEventName();
+  const webAuthnStateEvent = randomEventName();
 
   const shimSource = `(() => {
     const nativeStrings = new WeakMap();
@@ -289,6 +297,147 @@ function installMainWorldShims() {
         }, true);
       }
     }
+
+    const webAuthnInit = ${JSON.stringify(hasWebAuthnState ? initialWebAuthnState : null)};
+    if (webAuthnInit && typeof webAuthnInit === 'object') {
+      const waChannel = ${JSON.stringify(webAuthnStateEvent)};
+      let webAuthnEnabled = webAuthnInit.enabled === true;
+      const isPublicKeyReq = (options) => Boolean(options && typeof options === 'object' && 'publicKey' in options && options.publicKey != null);
+      const makeNotAllowedError = () => new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError');
+
+      const credProto = typeof CredentialsContainer === 'function' && CredentialsContainer.prototype
+        ? CredentialsContainer.prototype
+        : (navigator.credentials ? Object.getPrototypeOf(navigator.credentials) : null);
+      if (credProto) {
+        const getDesc = Object.getOwnPropertyDescriptor(credProto, 'get');
+        const origCredGet = getDesc && typeof getDesc.value === 'function' ? getDesc.value : null;
+        if (origCredGet && (!getDesc || getDesc.configurable)) {
+          const get = ({
+            get(options) {
+              if (!webAuthnEnabled && isPublicKeyReq(options)) {
+                return Promise.reject(makeNotAllowedError());
+              }
+              return origCredGet.call(this, options);
+            },
+          }).get;
+          nativeStrings.set(get, origFnToString.call(origCredGet));
+          try {
+            Object.defineProperty(credProto, 'get', {
+              value: get,
+              writable: getDesc ? getDesc.writable : true,
+              enumerable: getDesc ? getDesc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
+        }
+
+        const createDesc = Object.getOwnPropertyDescriptor(credProto, 'create');
+        const origCredCreate = createDesc && typeof createDesc.value === 'function' ? createDesc.value : null;
+        if (origCredCreate && (!createDesc || createDesc.configurable)) {
+          const create = ({
+            create(options) {
+              if (!webAuthnEnabled && isPublicKeyReq(options)) {
+                return Promise.reject(makeNotAllowedError());
+              }
+              return origCredCreate.call(this, options);
+            },
+          }).create;
+          nativeStrings.set(create, origFnToString.call(origCredCreate));
+          try {
+            Object.defineProperty(credProto, 'create', {
+              value: create,
+              writable: createDesc ? createDesc.writable : true,
+              enumerable: createDesc ? createDesc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
+        }
+      }
+
+      if (typeof PublicKeyCredential === 'function') {
+        const uvpaDesc = Object.getOwnPropertyDescriptor(PublicKeyCredential, 'isUserVerifyingPlatformAuthenticatorAvailable');
+        const origUvpa = uvpaDesc && typeof uvpaDesc.value === 'function' ? uvpaDesc.value : null;
+        if (origUvpa && (!uvpaDesc || uvpaDesc.configurable)) {
+          const isUserVerifyingPlatformAuthenticatorAvailable = ({
+            isUserVerifyingPlatformAuthenticatorAvailable() {
+              if (!webAuthnEnabled) return Promise.resolve(false);
+              return origUvpa.call(this);
+            },
+          }).isUserVerifyingPlatformAuthenticatorAvailable;
+          nativeStrings.set(isUserVerifyingPlatformAuthenticatorAvailable, origFnToString.call(origUvpa));
+          try {
+            Object.defineProperty(PublicKeyCredential, 'isUserVerifyingPlatformAuthenticatorAvailable', {
+              value: isUserVerifyingPlatformAuthenticatorAvailable,
+              writable: uvpaDesc ? uvpaDesc.writable : true,
+              enumerable: uvpaDesc ? uvpaDesc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
+        }
+
+        const condDesc = Object.getOwnPropertyDescriptor(PublicKeyCredential, 'isConditionalMediationAvailable');
+        const origCond = condDesc && typeof condDesc.value === 'function' ? condDesc.value : null;
+        if (origCond && (!condDesc || condDesc.configurable)) {
+          const isConditionalMediationAvailable = ({
+            isConditionalMediationAvailable() {
+              if (!webAuthnEnabled) return Promise.resolve(false);
+              return origCond.call(this);
+            },
+          }).isConditionalMediationAvailable;
+          nativeStrings.set(isConditionalMediationAvailable, origFnToString.call(origCond));
+          try {
+            Object.defineProperty(PublicKeyCredential, 'isConditionalMediationAvailable', {
+              value: isConditionalMediationAvailable,
+              writable: condDesc ? condDesc.writable : true,
+              enumerable: condDesc ? condDesc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
+        }
+
+        const capDesc = Object.getOwnPropertyDescriptor(PublicKeyCredential, 'getClientCapabilities');
+        const origCap = capDesc && typeof capDesc.value === 'function' ? capDesc.value : null;
+        if (origCap && (!capDesc || capDesc.configurable)) {
+          const disabledFlags = [
+            'conditionalCreate',
+            'conditionalGet',
+            'hybridTransport',
+            'passkeyPlatformAuthenticator',
+            'userVerifyingPlatformAuthenticator',
+            'relatedOrigins',
+            'signalAllAcceptedCredentials',
+            'signalCurrentUserDetails',
+            'signalUnknownCredential',
+          ];
+          const getClientCapabilities = ({
+            getClientCapabilities() {
+              if (webAuthnEnabled) return origCap.call(this);
+              return Promise.resolve().then(() => origCap.call(this)).catch(() => ({})).then((caps) => {
+                const next = Object.assign({}, caps && typeof caps === 'object' ? caps : {});
+                for (const key of disabledFlags) next[key] = false;
+                return next;
+              });
+            },
+          }).getClientCapabilities;
+          nativeStrings.set(getClientCapabilities, origFnToString.call(origCap));
+          try {
+            Object.defineProperty(PublicKeyCredential, 'getClientCapabilities', {
+              value: getClientCapabilities,
+              writable: capDesc ? capDesc.writable : true,
+              enumerable: capDesc ? capDesc.enumerable : true,
+              configurable: true,
+            });
+          } catch {}
+        }
+      }
+
+      window.addEventListener(waChannel, (event) => {
+        event.stopImmediatePropagation();
+        const detail = event && event.detail;
+        if (!detail || typeof detail !== 'object') return;
+        webAuthnEnabled = detail.enabled === true;
+      }, true);
+    }
   })();`;
 
   void webFrame.executeJavaScript(shimSource);
@@ -306,6 +455,12 @@ function installMainWorldShims() {
     ipcRenderer.on('bagini:geolocation-state-changed', (_event, nextState: Record<string, unknown>) => {
       if (!nextState || typeof nextState !== 'object') return;
       void webFrame.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(geoStateEvent)}, { detail: ${JSON.stringify(nextState)} }));`);
+    });
+  }
+  if (hasWebAuthnState) {
+    ipcRenderer.on('bagini:webauthn-state-changed', (_event, nextState: { enabled?: boolean }) => {
+      if (!nextState || typeof nextState !== 'object') return;
+      void webFrame.executeJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(webAuthnStateEvent)}, { detail: ${JSON.stringify({ enabled: nextState.enabled === true })} }));`);
     });
   }
 }

@@ -36,6 +36,7 @@ type Settings = {
   pageTranslationEnabled: boolean;
   translationTargetLanguage: 'tr' | 'en';
   translationNeverSites: string[];
+  webauthnEnabled?: boolean;
 };
 type Bookmark = { id: number; title: string; url: string; folder: string | null; folderId: number | null; sortOrder: number; createdAt: string };
 type BookmarkFolder = { id: number; name: string; parentId: number | null; sortOrder: number; count: number };
@@ -68,6 +69,7 @@ const defaults: Settings = {
   pageTranslationEnabled: true,
   translationTargetLanguage: 'tr',
   translationNeverSites: [],
+  webauthnEnabled: false,
 };
 
 const translations = {
@@ -1216,20 +1218,6 @@ function App() {
     const next = await invoke<Settings>('set_recording_paused', { paused: !settings.recordingPaused });
     setSettings(next);
     if (next.recordingPaused) setNotice(tr(next.language, 'pausedNotice'));
-  });
-
-  const clearAll = () => void run(async () => {
-    await invoke('clear_all_data');
-    setTabs([]);
-    setActiveId(null);
-    setUrl('');
-    setBookmarks([]);
-    setDownloads([]);
-    setDownloadBadge(createDownloadBadgeState());
-    setEngines(await invoke<SearchEngine[]>('list_search_engines'));
-    setSettings(await invoke<Settings>('get_settings'));
-    setPopover(null);
-    setNotice('Yerel veriler temizlendi');
   });
 
   const importBookmarks = (event: ChangeEvent<HTMLInputElement>) => {

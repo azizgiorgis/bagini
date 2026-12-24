@@ -263,6 +263,14 @@ body:has(.settings-fullpage) { min-width: 0; overflow: auto; }
 .settings-location-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .settings-location-actions button { min-height: 34px; }
 .settings-location-actions .settings-status { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+.settings-clear-data-card { align-items: flex-start; flex-direction: column; }
+.settings-clear-data-controls { display: flex; flex-direction: column; width: 100%; gap: 10px; }
+.settings-clear-data-checks { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+.settings-clear-data-checks label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.settings-clear-data-checks input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+.settings-clear-data-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.settings-clear-data-actions button { min-height: 36px; }
+.settings-clear-data-actions .settings-status { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
 @media (max-width: 560px) { .settings-location-fields { grid-template-columns: minmax(0, 1fr); } }
 .settings-never-sites { display: flex; align-items: center; }
 .settings-category-card[hidden], .settings-row-card[hidden], .settings-nav a[hidden], [hidden] { display: none !important; }

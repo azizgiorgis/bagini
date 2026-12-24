@@ -2,7 +2,7 @@ export const SETTINGS_CATEGORIES = [
   { id: 'appearance', title: 'Görünüm', keys: ['theme', 'language', 'pageZoom', 'bookmarkBarMode', 'accentColor'] },
   { id: 'startup', title: 'Başlangıç ve yeni sekme', keys: ['restoreLastTabs'] },
   { id: 'search-settings', title: 'Arama', keys: ['searchEngine', 'addSearchEngine'] },
-  { id: 'privacy', title: 'Gizlilik ve güvenlik', keys: ['siteSettings', 'clearDataOnClose', 'recordingPaused', 'adBlockEnabled', 'block_third_party_cookies', 'clearAll'] },
+  { id: 'privacy', title: 'Gizlilik ve güvenlik', keys: ['siteSettings', 'webauthnEnabled', 'clearDataOnClose', 'recordingPaused', 'adBlockEnabled', 'block_third_party_cookies', 'clearBrowsingData', 'clearAll'] },
   { id: 'passwords', title: 'Parolalar', keys: ['passwordManager'] },
   { id: 'downloads', title: 'İndirmeler', keys: ['downloads'] },
   { id: 'translation', title: 'Diller ve çeviri', keys: ['pageTranslationEnabled', 'translationTargetLanguage', 'translationNeverSites'] },

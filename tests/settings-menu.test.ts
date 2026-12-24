@@ -4,6 +4,8 @@ import { LocalDatabase } from '../electron/database.ts';
 import { filterSettings, menuActionKeepsOpen, menuPageActions, normalizeSettingsSearch, parseSettingsPageUrl, safeSettingsCategory, settingsCategoryForKey } from '../electron/settings-menu.js';
 import { internalPageAction } from '../electron/internal-page-action.js';
 import { SETTINGS_PAGE_COMMANDS } from '../electron/settings-capabilities.js';
+import { cookieMatchesSiteForRemoval, cookieRemovalUrl, isExternalWebTabUrl, normalizeBrowsingDataSelection } from '../electron/browsing-data.ts';
+import { DEFAULT_WEBAUTHN_ENABLED, isPublicKeyCredentialRequest, shouldBlockWebAuthnRequest } from '../electron/webauthn-policy.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -26,7 +28,7 @@ test('internal page routing opens once, activates an existing page, or does noth
 });
 
 test('settings page gets only its documented IPC capabilities', () => {
-  for (const command of ['get_settings', 'list_search_engines', 'list_downloads', 'get_page_zoom', 'settings_hash_changed', 'update_settings', 'open_internal_page', 'close_settings_page']) {
+  for (const command of ['get_settings', 'list_search_engines', 'list_downloads', 'get_page_zoom', 'settings_hash_changed', 'update_settings', 'open_internal_page', 'clear_browsing_data', 'close_settings_page']) {
     assert.ok(SETTINGS_PAGE_COMMANDS.includes(command), `missing settings command ${command}`);
   }
   for (const command of ['create_tab', 'close_tab', 'open_new_window', 'list_login_credentials', 'import_login_credentials']) {
@@ -74,6 +76,8 @@ test('stored settings retain their keys and values in their new categories', () 
     assert.equal(settingsCategoryForKey('defaultBrowser'), 'default-browser');
     assert.equal(settingsCategoryForKey('checkUpdatesOnStartup'), 'system-performance');
     assert.equal(settingsCategoryForKey('clearAll'), 'privacy');
+    assert.equal(settingsCategoryForKey('clearBrowsingData'), 'privacy');
+    assert.equal(settingsCategoryForKey('webauthnEnabled'), 'privacy');
     assert.equal(saved.searchEngine, 'google');
     assert.equal(saved.clearDataOnClose, true);
     assert.equal(saved.adBlockEnabled, false);
@@ -108,4 +112,40 @@ test('settings page preference values survive read-update-read', () => {
     db.close();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('selective browsing data helpers protect internal tabs and match parent-domain cookies safely', () => {
+  assert.deepEqual(normalizeBrowsingDataSelection({ cookies: true, cache: false, history: true }), {
+    cookies: true,
+    cache: false,
+    history: true,
+  });
+  assert.throws(() => normalizeBrowsingDataSelection({ cookies: false, cache: false, history: false }));
+
+  assert.equal(isExternalWebTabUrl('https://accounts.google.com/'), true);
+  assert.equal(isExternalWebTabUrl('http://example.org/'), true);
+  assert.equal(isExternalWebTabUrl('bagini://settings'), false);
+  assert.equal(isExternalWebTabUrl('bagini://settings#privacy'), false);
+  assert.equal(isExternalWebTabUrl('bagini://newtab'), false);
+  assert.equal(isExternalWebTabUrl('file:///tmp/index.html'), false);
+  assert.equal(isExternalWebTabUrl('about:blank'), false);
+
+  assert.equal(cookieMatchesSiteForRemoval('.google.com', 'mail.google.com'), true);
+  assert.equal(cookieMatchesSiteForRemoval('accounts.google.com', 'mail.google.com'), true);
+  assert.equal(cookieMatchesSiteForRemoval('mail.google.com', 'mail.google.com'), true);
+  assert.equal(cookieMatchesSiteForRemoval('evil.github.io', 'good.github.io'), false);
+  assert.equal(cookieMatchesSiteForRemoval('other.example.com', 'mail.google.com'), false);
+
+  assert.equal(cookieRemovalUrl({ domain: '.google.com', path: '/signin', secure: true }), 'https://google.com/signin');
+  assert.equal(cookieRemovalUrl({ domain: 'example.org', path: '', secure: false }), 'http://example.org/');
+});
+
+test('webauthn policy defaults off and blocks only publicKey credential requests when disabled', () => {
+  assert.equal(DEFAULT_WEBAUTHN_ENABLED, false);
+  assert.equal(isPublicKeyCredentialRequest({ publicKey: { challenge: new Uint8Array([1]) } }), true);
+  assert.equal(isPublicKeyCredentialRequest({ password: true }), false);
+  assert.equal(isPublicKeyCredentialRequest({ identity: { providers: [] } }), false);
+  assert.equal(shouldBlockWebAuthnRequest(false, { publicKey: {} }), true);
+  assert.equal(shouldBlockWebAuthnRequest(true, { publicKey: {} }), false);
+  assert.equal(shouldBlockWebAuthnRequest(false, { password: true }), false);
 });

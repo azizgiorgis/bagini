@@ -51,6 +51,17 @@ export function serializeLowEntropyClientHints(metadata: ReturnType<typeof build
   };
 }
 
+export function buildNativeLowEntropyClientHints(input: { chromeVersion: string; platform: NodeJS.Platform }) {
+  const chromeMajor = (input.chromeVersion || '0').split('.')[0] || '0';
+  const platform = input.platform === 'win32' ? 'Windows' : input.platform === 'darwin' ? 'macOS' : 'Linux';
+  const quote = (value: string) => `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+  return {
+    'Sec-CH-UA': `${quote('Not:A-Brand')};v=${quote('8')}, ${quote('Chromium')};v=${quote(chromeMajor)}`,
+    'Sec-CH-UA-Mobile': '?0',
+    'Sec-CH-UA-Platform': quote(platform),
+  };
+}
+
 export function acceptLanguagesForLocale(localeInput: string) {
   let locale = 'en-US';
   try { locale = Intl.getCanonicalLocales(localeInput)[0] || locale; } catch { /* use a stable system-language fallback */ }

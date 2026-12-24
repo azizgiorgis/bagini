@@ -73,3 +73,34 @@ export function requestHeadersForUrl(
   headers['User-Agent'] = userAgent;
   return headers;
 }
+
+export function applyNativeRequestHeaders(
+  value: string,
+  input: Record<string, string>,
+  clientHints: Record<string, string>,
+  acceptLanguage: string,
+): Record<string, string> {
+  if (clientIdentityForUrl(value) !== 'native') return { ...input };
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return { ...input };
+  }
+  const headers = { ...input };
+  if (acceptLanguage) {
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'accept-language') delete headers[key];
+    }
+    headers['Accept-Language'] = acceptLanguage;
+  }
+  if (url.protocol === 'https:') {
+    const existingLower = new Set(Object.keys(headers).map((key) => key.toLowerCase()));
+    for (const [name, headerValue] of Object.entries(clientHints)) {
+      if (!existingLower.has(name.toLowerCase())) {
+        headers[name] = headerValue;
+      }
+    }
+  }
+  return headers;
+}

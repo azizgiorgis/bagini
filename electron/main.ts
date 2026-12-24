@@ -11,9 +11,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
 import { DownloadProgressThrottle } from './download-progress.js';
 import { assertDownloadCanBeRemoved, downloadEntryForUi, requireDownloadEntry } from './download-operations.js';
-import { acceptLanguageHeaderForLocale } from './user-agent-metadata.js';
-import { clientIdentityForUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from './google-user-agent.js';
+import { acceptLanguageHeaderForLocale, buildNativeLowEntropyClientHints } from './user-agent-metadata.js';
+import { applyNativeRequestHeaders, clientIdentityForUrl, metadataForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, transitionClientIdentity } from './google-user-agent.js';
 import { authPopupAllowed, classifyWindowOpenForAuthPopup, normalizeAuthHost, parseAuthPopupFeatures, sanitizeUrlForDiagnostic, type AuthPopupDimensions } from './auth-popup.js';
+import { BROWSING_COOKIE_STORAGES, cookieMatchesSiteForRemoval, cookieRemovalUrl, isExternalWebTabUrl, normalizeBrowsingDataSelection, type BrowsingDataSelection } from './browsing-data.js';
 import { ElectronSecretStorage } from './safe-storage.js';
 import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, PROMPT_QUERY_PERMISSIONS, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
@@ -178,14 +179,74 @@ function armUpdateForceQuitSafetyTimer(delayMs = UPDATE_FORCE_QUIT_TIMEOUT_MS) {
   }, delayMs);
 }
 
+function activeSessionsForClearing(): Electron.Session[] {
+  const unique = new Set<Electron.Session>();
+  if (browserSession) unique.add(browserSession);
+  if (session.defaultSession) unique.add(session.defaultSession);
+  return [...unique];
+}
+
+async function clearSessionCookiesAndStorage(targetSession: Electron.Session): Promise<void> {
+  await targetSession.clearStorageData({ storages: [...BROWSING_COOKIE_STORAGES] }).catch(() => undefined);
+  await targetSession.clearAuthCache().catch(() => undefined);
+  await targetSession.cookies.flushStore().catch(() => undefined);
+  targetSession.flushStorageData();
+}
+
+async function clearSessionCaches(targetSession: Electron.Session): Promise<void> {
+  await targetSession.clearCache().catch(() => undefined);
+  await targetSession.clearCodeCaches({}).catch(() => undefined);
+  await targetSession.clearHostResolverCache().catch(() => undefined);
+}
+
+function reloadExternalWebTabsAcrossWindows(): number {
+  saveActiveWindowContext();
+  let reloaded = 0;
+  for (const context of browserWindowContexts.values()) {
+    for (const tab of context.state.tabs.values()) {
+      if (!isExternalWebTabUrl(tab.info.url) || context.state.networkErrorPageTabs.has(tab.info.id)) continue;
+      const contents = liveTabWebContents(tab);
+      if (!contents) continue;
+      contents.reloadIgnoringCache();
+      reloaded += 1;
+    }
+    for (const aux of context.state.auxiliaryBrowsers.values()) {
+      if (!isExternalWebTabUrl(aux.url) || aux.view.webContents.isDestroyed()) continue;
+      aux.view.webContents.reloadIgnoringCache();
+      reloaded += 1;
+    }
+  }
+  return reloaded;
+}
+
+async function clearSelectedBrowsingData(selection: BrowsingDataSelection) {
+  const sessions = activeSessionsForClearing();
+  if (selection.cookies) {
+    for (const targetSession of sessions) await clearSessionCookiesAndStorage(targetSession);
+  }
+  if (selection.cache) {
+    for (const targetSession of sessions) await clearSessionCaches(targetSession);
+  }
+  if (selection.history) {
+    database.clearHistory();
+    emit('history-changed', null);
+  }
+  const reloadedWebTabs = selection.cookies ? reloadExternalWebTabsAcrossWindows() : 0;
+  return { cleared: selection, reloadedWebTabs };
+}
+
 async function clearSessionDataWithTimeout(
   activeSession: Electron.Session,
   timeoutMs = CLEAR_DATA_ON_CLOSE_TIMEOUT_MS,
 ): Promise<void> {
   let timer: NodeJS.Timeout | null = null;
   try {
+    const sessions = [...new Set([activeSession, session.defaultSession])];
     await Promise.race([
-      activeSession.clearStorageData().then(() => activeSession.clearCache()).catch(() => undefined),
+      Promise.all(sessions.map(async (target) => {
+        await clearSessionCookiesAndStorage(target);
+        await clearSessionCaches(target);
+      })).catch(() => undefined),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, timeoutMs);
       }),
@@ -1059,12 +1120,15 @@ function installAdBlocker() {
       const acceptLanguage = acceptLanguageHeaderForLocale(app.getLocale());
       for (const key of Object.keys(headers)) if (key.toLowerCase() === 'accept-language') delete headers[key];
       headers['Accept-Language'] = acceptLanguage;
-      if (details.url.startsWith('https://')) {
-        const metadata = metadataForIdentity(clientRuntime(), identity).userAgentMetadata;
-        headers = requestHeadersForUrl(details.url, headers, chromeCompatibleUserAgent, metadata);
-      } else {
-        headers = requestHeadersForUrl(details.url, headers, chromeCompatibleUserAgent, metadataForIdentity(clientRuntime(), identity).userAgentMetadata);
-      }
+      const metadata = metadataForIdentity(clientRuntime(), identity).userAgentMetadata;
+      headers = requestHeadersForUrl(details.url, headers, chromeCompatibleUserAgent, metadata);
+    } else if (identity === 'native' && !fromLocalFile) {
+      headers = applyNativeRequestHeaders(
+        details.url,
+        headers,
+        buildNativeLowEntropyClientHints({ chromeVersion: process.versions.chrome, platform: process.platform }),
+        acceptLanguageHeaderForLocale(app.getLocale()),
+      );
     }
     if (thirdPartyCookiesBlockedEnabled && details.initiatorOrigin) {
       const initiator = cookieSiteKey(details.initiatorOrigin);
@@ -1824,6 +1888,23 @@ function notifyGeolocationStateChanged(targetOrigin?: string) {
     const origin = normalizePermissionOrigin(tab.info.url);
     if (targetOrigin && origin !== targetOrigin) continue;
     contents.send('bagini:geolocation-state-changed', geolocationFallbackStateForOrigin(origin));
+  }
+}
+
+function notifyWebAuthnStateChanged() {
+  const payload = { enabled: Boolean(database?.settings().webauthnEnabled) };
+  for (const tab of allBrowserTabs()) {
+    const contents = liveTabWebContents(tab);
+    if (!contents) continue;
+    contents.send('bagini:webauthn-state-changed', payload);
+  }
+  saveActiveWindowContext();
+  for (const context of browserWindowContexts.values()) {
+    for (const aux of context.state.auxiliaryBrowsers.values()) {
+      if (!aux.view.webContents.isDestroyed()) {
+        aux.view.webContents.send('bagini:webauthn-state-changed', payload);
+      }
+    }
   }
 }
 
@@ -2858,10 +2939,17 @@ async function clearAllLocalData(): Promise<boolean> {
   if (confirmation.response !== 1) return false;
   database.clearAll();
   adBlockEnabled = database.settings().adBlockEnabled;
+  thirdPartyCookiesBlockedEnabled = database.thirdPartyCookiesBlocked();
   notifyGeolocationStateChanged();
-  await getBrowserSession().clearStorageData();
-  await getBrowserSession().clearCache();
+  notifyWebAuthnStateChanged();
+  for (const targetSession of activeSessionsForClearing()) {
+    await clearSessionCookiesAndStorage(targetSession);
+    await clearSessionCaches(targetSession);
+  }
+  reloadExternalWebTabsAcrossWindows();
   emit('downloads-changed', []);
+  emit('history-changed', null);
+  emit('settings-changed', { ...database.settings(), recordingPaused });
   return true;
 }
 
@@ -3599,7 +3687,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'list_search_engines', 'add_search_engine', 'remove_search_engine', 'list_bookmarks', 'suggest_addresses', 'search_suggestions', 'cancel_search_suggestions', 'list_bookmark_folders',
       'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'open_download', 'reveal_download', 'download_action', 'retry_download', 'remove_download', 'trash_download', 'check_download_files',
       'move_bookmark', 'update_bookmark', 'add_active_bookmark', 'navigate_active', 'add_bookmark', 'remove_bookmark',
-      'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'check_updates', 'open_update_window', 'download_update', 'install_update', 'clear_all_data', 'close_session',
+      'import_bookmarks', 'export_bookmarks', 'list_downloads', 'clear_finished_downloads', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'check_updates', 'open_update_window', 'download_update', 'install_update', 'clear_browsing_data', 'clear_all_data', 'close_session',
     ]),
     history: new Set(['get_settings', 'list_history', 'open_tab_url', 'delete_history_entry', 'clear_history']),
     selection: new Set(['scroll_area_capture', 'finish_area_capture', 'cancel_area_capture']),
@@ -3613,7 +3701,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
       'set_recording_paused',
       'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
-      'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_all_data', 'close_panel', 'open_find_bar', 'find_next_active', 'resize_bar_panel',
+      'open_panel', 'check_updates', 'download_update', 'install_update', 'clear_browsing_data', 'clear_all_data', 'close_panel', 'open_find_bar', 'find_next_active', 'resize_bar_panel',
     ]),
     settings: new Set(SETTINGS_PAGE_COMMANDS),
     findBar: new Set(['find_in_page', 'close_find_bar']),
@@ -3716,7 +3804,24 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'clear_site_data': {
       const origin = activeSiteOrigin();
-      await browserSession?.clearStorageData({ origin, storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage', 'filesystem'] });
+      const activeSession = browserSession;
+      if (activeSession) {
+        await activeSession.clearStorageData({ origin, storages: [...BROWSING_COOKIE_STORAGES] });
+        const siteHost = new URL(origin).hostname;
+        const cookies = await activeSession.cookies.get({});
+        for (const cookie of cookies) {
+          if (!cookieMatchesSiteForRemoval(cookie.domain ?? '', siteHost)) continue;
+          const targetUrl = cookieRemovalUrl(cookie);
+          await activeSession.cookies.remove(targetUrl, cookie.name).catch(() => undefined);
+        }
+        await activeSession.cookies.flushStore().catch(() => undefined);
+        activeSession.flushStorageData();
+      }
+      const tab = activeTabId ? tabs.get(activeTabId) : null;
+      const liveContents = tab ? liveTabWebContents(tab) : null;
+      if (tab && liveContents && isExternalWebTabUrl(tab.info.url)) {
+        liveContents.reloadIgnoringCache();
+      }
       return siteInfoSnapshot();
     }
     case 'reset_site_permissions': {
@@ -4148,6 +4253,9 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       }
       if (['manualLocationEnabled', 'manualLocationLatitude', 'manualLocationLongitude', 'manualLocationAccuracy', 'manualLocationLabel'].some((key) => key in args)) {
         notifyGeolocationStateChanged();
+      }
+      if ('webauthnEnabled' in args) {
+        notifyWebAuthnStateChanged();
       }
       const settings = { ...updated, recordingPaused };
       emit('settings-changed', settings);
@@ -4673,6 +4781,9 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       app.quit();
       return;
     }
+    case 'clear_browsing_data': {
+      return clearSelectedBrowsingData(normalizeBrowsingDataSelection(args));
+    }
     case 'clear_all_data': {
       return clearAllLocalData();
     }
@@ -4680,8 +4791,10 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       for (const id of [...tabs.keys()]) closeTab(id);
       database.clearSavedTabs();
       if (database.settings().clearDataOnClose) {
-        await getBrowserSession().clearStorageData();
-        await getBrowserSession().clearCache();
+        for (const targetSession of activeSessionsForClearing()) {
+          await clearSessionCookiesAndStorage(targetSession);
+          await clearSessionCaches(targetSession);
+        }
       }
       return;
     }
@@ -5144,6 +5257,30 @@ app.whenReady().then(async () => {
       event.returnValue = geolocationFallbackStateForOrigin(origin);
     } catch {
       event.returnValue = { active: false, permission: 'block', hasApiKey: Boolean(process.env.GOOGLE_API_KEY?.trim()) };
+    }
+  });
+  ipcMain.on('bagini:webauthn-state', (event) => {
+    try {
+      if (event.sender.isDestroyed() || !event.senderFrame) {
+        event.returnValue = null;
+        return;
+      }
+      const frameUrl = event.senderFrame.url || '';
+      if (!isExternalWebTabUrl(frameUrl)) {
+        event.returnValue = null;
+        return;
+      }
+      const isKnownTab = allBrowserTabs().some((tab) => liveTabWebContents(tab) === event.sender);
+      const isKnownAux = [...browserWindowContexts.values()].some((context) =>
+        [...context.state.auxiliaryBrowsers.values()].some((aux) => !aux.view.webContents.isDestroyed() && aux.view.webContents === event.sender),
+      );
+      if (!isKnownTab && !isKnownAux) {
+        event.returnValue = null;
+        return;
+      }
+      event.returnValue = { enabled: Boolean(database?.settings().webauthnEnabled) };
+    } catch {
+      event.returnValue = { enabled: false };
     }
   });
   ipcMain.on('bagini:geolocation-provider-unavailable', (event) => {

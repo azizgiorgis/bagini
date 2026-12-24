@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acceptLanguageHeaderForLocale, acceptLanguagesForLocale, buildUserAgentMetadata, serializeLowEntropyClientHints } from '../electron/user-agent-metadata.ts';
+import { acceptLanguageHeaderForLocale, acceptLanguagesForLocale, buildNativeLowEntropyClientHints, buildUserAgentMetadata, serializeLowEntropyClientHints } from '../electron/user-agent-metadata.ts';
 
 test('client hints use the runtime Chromium version and Bagin app major without claiming Google Chrome', () => {
   const result = buildUserAgentMetadata({ chromeVersion: '156.0.8123.7', appVersion: '0.1.46', platform: 'linux', arch: 'x64' });
@@ -33,4 +33,14 @@ test('serializes honest low entropy headers consistent with navigator metadata',
 test('builds a weighted Accept-Language list from the system locale', () => {
   assert.equal(acceptLanguagesForLocale('tr-TR'), 'tr-TR,tr,en-US,en');
   assert.equal(acceptLanguageHeaderForLocale('tr-TR'), 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7');
+});
+
+test('native low-entropy client hints match Chromium navigator.userAgentData without claiming Bagin or Google Chrome', () => {
+  assert.deepEqual(buildNativeLowEntropyClientHints({ chromeVersion: '156.0.8078.129', platform: 'linux' }), {
+    'Sec-CH-UA': '"Not:A-Brand";v="8", "Chromium";v="156"',
+    'Sec-CH-UA-Mobile': '?0',
+    'Sec-CH-UA-Platform': '"Linux"',
+  });
+  assert.equal(buildNativeLowEntropyClientHints({ chromeVersion: '156.0.8078.129', platform: 'win32' })['Sec-CH-UA-Platform'], '"Windows"');
+  assert.equal(buildNativeLowEntropyClientHints({ chromeVersion: '156.0.8078.129', platform: 'darwin' })['Sec-CH-UA-Platform'], '"macOS"');
 });
