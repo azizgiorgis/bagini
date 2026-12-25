@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Geçmiş — Bagin</title>
+    <title>Geçmiş — Bagin Tarayıcı</title>
     <style>
       :root {
         --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
@@ -373,7 +373,7 @@
         function applyLanguage(language) {
           tr = language !== 'en';
           document.documentElement.lang = tr ? 'tr' : 'en';
-          document.title = tr ? 'Geçmiş — Bagin' : 'History — Bagin';
+          document.title = tr ? 'Geçmiş — Bagin Tarayıcı' : 'History — Bagin Browser';
           headingEl.textContent = tr ? 'Geçmiş' : 'History';
           viewDateBtn.textContent = tr ? 'Tarihe göre' : 'By date';
           viewGroupBtn.textContent = tr ? 'Gruba göre' : 'By group';

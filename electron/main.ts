@@ -21,6 +21,7 @@ import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, PROMPT_QUERY_PERMISSIONS, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { applyWebAuthnPermissionsPolicy, shouldApplyGoogleAuthWebAuthnPolicy } from './webauthn-policy.js';
+import { brandDisplayName, canExportPageUrl, exportBlockedNotice, normalizePrintPdfOptions, saveTypeForPath, suggestedExportFilename } from './page-export.js';
 import { contentTopOffset, tabViewBounds } from './tab-bounds.js';
 import { barMenuSize, panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
 import { canOfferSelectedTextTranslation, debugTranslationLog, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, setTranslationDebugLogPath, translateText, translationPairForLanguages, TRANSLATION_STALL_TIMEOUT_MS, unloadTranslationModel, type TranslationPair } from './page-translation.js';
@@ -73,7 +74,7 @@ const googleAuthFirefoxUserAgent = firefoxUserAgentForPlatform(process.platform,
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
-  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html', 'update-window.html', 'network-error.html', 'network-error.js', 'network-error.css', 'network-error-theme.js']
+  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html', 'update-window.html', 'print.html', 'network-error.html', 'network-error.js', 'network-error.css', 'network-error-theme.js']
     .map((file) => path.resolve(here, `../electron/${file}`)),
 ]);
 const networkErrorPagePath = path.resolve(here, '../electron/network-error.html');
@@ -133,6 +134,7 @@ let addressSuggestionsWindow: BrowserWindow | null = null;
 let certificateWindow: BrowserWindow | null = null;
 const devUpdateFeedUrl = resolveDevUpdateFeedUrl(app.isPackaged, process.env.BAGIN_UPDATE_FEED_URL);
 let updateWindow: BrowserWindow | null = null;
+let printWindow: BrowserWindow | null = null;
 type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion'; visitCount?: number; lastVisitAt?: number };
 const MAX_ADDRESS_SUGGESTION_ROWS = 8;
 let activeSearchSuggestionRequest: { id: number; controller: AbortController } | null = null;
@@ -261,8 +263,16 @@ async function clearSessionDataWithTimeout(
   }
 }
 
+function closePrintWindow() {
+  if (printWindow && !printWindow.isDestroyed()) {
+    try { printWindow.close(); } catch { /* best-effort close */ }
+  }
+  printWindow = null;
+}
+
 function closeGlobalAuxiliaryWindows() {
   closeUpdateWindow();
+  closePrintWindow();
   if (loginPromptWindow && !loginPromptWindow.isDestroyed()) {
     try { loginPromptWindow.close(); } catch { /* best-effort close */ }
   }
@@ -2459,7 +2469,7 @@ function createAuxiliaryWindow(value: string): BrowserWindow | null {
   const child = new BrowserWindow({
     width: 1100,
     height: 760,
-    title: `${initialTitle} — Bagin`,
+    title: `${initialTitle} — ${brandDisplayName(browserLanguage())}`,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
@@ -2787,12 +2797,151 @@ async function saveImageAs(contents: Electron.WebContents, imageUrl: string) {
   }
 }
 
+function emitNotice(message: string) {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('bagini:event:browser-notice', { message });
+  }
+}
+
+function openPrintDialog(tabId?: string): boolean {
+  const language = browserLanguage();
+  const resolvedId = tabId ?? activeTabId ?? undefined;
+  const tab = resolvedId ? tabs.get(resolvedId) : undefined;
+  const contents = tab ? liveTabWebContents(tab) : null;
+  if (!tab || !contents || !canExportPageUrl(tab.info.url)) {
+    emitNotice(exportBlockedNotice('print', language));
+    return false;
+  }
+  closePrintWindow();
+  const windowTitle = language === 'tr' ? 'Yazdır — Bagin Tarayıcı' : 'Print — Bagin Browser';
+  printWindow = new BrowserWindow({
+    width: 460,
+    height: 410,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    autoHideMenuBar: true,
+    parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+    title: windowTitle,
+    icon: nativeImage.createFromPath(path.join(here, `../src/assets/bagin-logo-${resolvedColorTheme() === 'light' ? 'black' : 'white'}.png`)),
+    backgroundColor: resolvedColorTheme() === 'light' ? '#f3f5f8' : '#17191f',
+    webPreferences: {
+      preload: path.join(here, 'preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+  const opened = printWindow;
+  opened.on('closed', () => {
+    if (printWindow === opened) printWindow = null;
+  });
+  opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  opened.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  opened.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  void opened.loadFile(path.join(here, '../electron/print.html'), {
+    query: {
+      tabId: tab.info.id,
+      title: tab.info.title || tab.info.url,
+      url: tab.info.url,
+      language,
+      theme: database.settings().theme,
+    },
+  }).catch(() => {
+    if (!opened.isDestroyed()) opened.close();
+  });
+  return true;
+}
+
+async function saveTabAsPdf(tabId: string, rawOptions: unknown): Promise<{ saved: boolean; cancelled?: boolean; path?: string }> {
+  const language = browserLanguage();
+  const tab = tabs.get(tabId) ?? (activeTabId ? tabs.get(activeTabId) : undefined);
+  const contents = tab ? liveTabWebContents(tab) : null;
+  if (!tab || !contents || !canExportPageUrl(tab.info.url)) {
+    emitNotice(exportBlockedNotice('print', language));
+    throw new Error(exportBlockedNotice('print', language));
+  }
+  const options = normalizePrintPdfOptions(rawOptions);
+  const defaultPath = path.join(app.getPath('downloads'), suggestedExportFilename(tab.info.title, tab.info.url, '.pdf'));
+  const dialogParent = printWindow && !printWindow.isDestroyed() ? printWindow : (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined);
+  const saveDialogOptions: Electron.SaveDialogOptions = {
+    title: language === 'tr' ? 'PDF Olarak Kaydet' : 'Save as PDF',
+    defaultPath,
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  };
+  const selection = dialogParent
+    ? await dialog.showSaveDialog(dialogParent, saveDialogOptions)
+    : await dialog.showSaveDialog(saveDialogOptions);
+  if (selection.canceled || !selection.filePath) {
+    return { saved: false, cancelled: true };
+  }
+  const targetPath = selection.filePath.toLowerCase().endsWith('.pdf') ? selection.filePath : `${selection.filePath}.pdf`;
+  const pdfBuffer = await contents.printToPDF({
+    landscape: options.landscape,
+    printBackground: options.printBackground,
+    pageSize: options.pageSize,
+  });
+  writeFileSync(targetPath, pdfBuffer);
+  emitNotice(language === 'tr' ? 'PDF kaydedildi.' : 'PDF saved.');
+  return { saved: true, path: targetPath };
+}
+
+function printTabToSystem(tabId: string, rawOptions: unknown): boolean {
+  const language = browserLanguage();
+  const tab = tabs.get(tabId) ?? (activeTabId ? tabs.get(activeTabId) : undefined);
+  const contents = tab ? liveTabWebContents(tab) : null;
+  if (!tab || !contents || !canExportPageUrl(tab.info.url)) {
+    emitNotice(exportBlockedNotice('print', language));
+    return false;
+  }
+  const options = normalizePrintPdfOptions(rawOptions);
+  closePrintWindow();
+  contents.print({
+    silent: false,
+    landscape: options.landscape,
+    printBackground: options.printBackground,
+  });
+  return true;
+}
+
+async function savePageForTab(tabId?: string): Promise<{ saved: boolean; cancelled?: boolean; reason?: string; path?: string }> {
+  const language = browserLanguage();
+  const resolvedId = tabId ?? activeTabId ?? undefined;
+  const tab = resolvedId ? tabs.get(resolvedId) : undefined;
+  const contents = tab ? liveTabWebContents(tab) : null;
+  if (!tab || !contents || !canExportPageUrl(tab.info.url)) {
+    emitNotice(exportBlockedNotice('save', language));
+    return { saved: false, reason: 'internal-page' };
+  }
+  const defaultPath = path.join(app.getPath('downloads'), suggestedExportFilename(tab.info.title, tab.info.url, '.html'));
+  const dialogOptions: Electron.SaveDialogOptions = {
+    title: language === 'tr' ? 'Sayfayı Farklı Kaydet' : 'Save Page As',
+    defaultPath,
+    filters: [
+      { name: language === 'tr' ? 'Web Sayfası, Tam (*.html)' : 'Webpage, Complete (*.html)', extensions: ['html', 'htm'] },
+      { name: language === 'tr' ? 'Web Sayfası, Tek Dosya (*.mhtml)' : 'Webpage, Single File (*.mhtml)', extensions: ['mhtml', 'mht'] },
+      { name: language === 'tr' ? 'Web Sayfası, Yalnızca HTML (*.html)' : 'Webpage, HTML Only (*.html)', extensions: ['html', 'htm'] },
+    ],
+  };
+  const selection = mainWindow && !mainWindow.isDestroyed()
+    ? await dialog.showSaveDialog(mainWindow, dialogOptions)
+    : await dialog.showSaveDialog(dialogOptions);
+  if (selection.canceled || !selection.filePath) {
+    return { saved: false, cancelled: true };
+  }
+  const saveType = saveTypeForPath(selection.filePath);
+  await contents.savePage(selection.filePath, saveType);
+  emitNotice(language === 'tr' ? 'Sayfa kaydedildi.' : 'Page saved.');
+  return { saved: true, path: selection.filePath };
+}
+
 function showPageContextMenu(contents: Electron.WebContents, tabId: string, initialUrl: string, params: Electron.ContextMenuParams) {
   if (contents.isDestroyed()) return;
   const language = browserLanguage();
   const labels = language === 'tr'
-    ? { openTab: 'Bağlantıyı Yeni Sekmede Aç', openWindow: 'Bağlantıyı Yeni Pencerede Aç', copyLink: 'Bağlantı Adresini Kopyala', openImageTab: 'Görseli Yeni Sekmede Aç', saveImage: 'Görseli Farklı Kaydet…', copyImage: 'Görsel Adresini Kopyala', cut: 'Kes', copy: 'Kopyala', paste: 'Yapıştır', selectAll: 'Tümünü Seç', back: 'Geri', forward: 'İleri', reload: 'Yenile', find: 'Bul…   Ctrl+F', print: 'Sayfayı Yazdır', source: 'Sayfa Kaynağını Görüntüle', inspect: 'İncele', translateSelection: 'Seçili metni çevir' }
-    : { openTab: 'Open Link in New Tab', openWindow: 'Open Link in New Window', copyLink: 'Copy Link Address', openImageTab: 'Open Image in New Tab', saveImage: 'Save Image As…', copyImage: 'Copy Image Address', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select All', back: 'Back', forward: 'Forward', reload: 'Reload', find: 'Find…   Ctrl+F', print: 'Print Page', source: 'View Page Source', inspect: 'Inspect', translateSelection: 'Translate selected text' };
+    ? { openTab: 'Bağlantıyı Yeni Sekmede Aç', openWindow: 'Bağlantıyı Yeni Pencerede Aç', copyLink: 'Bağlantı Adresini Kopyala', openImageTab: 'Görseli Yeni Sekmede Aç', saveImage: 'Görseli Farklı Kaydet…', copyImage: 'Görsel Adresini Kopyala', cut: 'Kes', copy: 'Kopyala', paste: 'Yapıştır', selectAll: 'Tümünü Seç', back: 'Geri', forward: 'İleri', reload: 'Yenile', find: 'Bul…   Ctrl+F', savePage: 'Sayfayı Farklı Kaydet…   Ctrl+S', print: 'Sayfayı Yazdır…   Ctrl+P', source: 'Sayfa Kaynağını Görüntüle', inspect: 'İncele', translateSelection: 'Seçili metni çevir' }
+    : { openTab: 'Open Link in New Tab', openWindow: 'Open Link in New Window', copyLink: 'Copy Link Address', openImageTab: 'Open Image in New Tab', saveImage: 'Save Image As…', copyImage: 'Copy Image Address', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select All', back: 'Back', forward: 'Forward', reload: 'Reload', find: 'Find…   Ctrl+F', savePage: 'Save Page As…   Ctrl+S', print: 'Print Page…   Ctrl+P', source: 'View Page Source', inspect: 'Inspect', translateSelection: 'Translate selected text' };
   const linkUrl = isWebUrl(params.linkURL)?.toString() ?? null;
   const imageUrl = params.mediaType === 'image' ? isWebUrl(params.srcURL)?.toString() ?? null : null;
   const selectedText = canOfferSelectedTextTranslation(params.isEditable, params.formControlType, params.selectionText);
@@ -2839,7 +2988,8 @@ function showPageContextMenu(contents: Electron.WebContents, tabId: string, init
     { label: labels.reload, click: () => contents.reload() },
     { label: labels.find, click: () => { if (activeTabId === tabId) void openFindBar(); } },
     { type: 'separator' },
-    { label: labels.print, click: () => contents.print() },
+    { label: labels.savePage, click: () => { void savePageForTab(tabId); } },
+    { label: labels.print, click: () => { openPrintDialog(tabId); } },
     { label: labels.source, click: () => createSourceTab(location, tabId) },
     { label: labels.inspect, click: () => { contents.openDevTools({ mode: 'detach' }); contents.inspectElement(params.x, params.y); } },
   );
@@ -3024,9 +3174,12 @@ function handleBrowserShortcut(
   } else if (modified && key === 'j') {
     event.preventDefault();
     openOrActivateInternalPage('downloads');
-  } else if (modified && key === 'p') {
+  } else if (modified && !input.shift && key === 's') {
     event.preventDefault();
-    contents?.print();
+    void savePageForTab(id);
+  } else if (modified && !input.shift && key === 'p') {
+    event.preventDefault();
+    openPrintDialog(id);
   } else if (input.key === 'F12') {
     event.preventDefault();
     contents?.openDevTools({ mode: 'detach' });
@@ -3511,7 +3664,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     ? contents.loadFile(path.join(here, '../electron/support.html'), { query: { theme: database.settings().theme } })
     : isAboutPage
       ? contents.loadFile(path.join(here, '../electron/about.html'), { query: {
-        name: packageInfo.productName ?? 'Bagin',
+        name: brandDisplayName(browserLanguage()),
         version: packageInfo.version ?? app.getVersion(),
         electron: process.versions.electron,
         chromium: process.versions.chrome,
@@ -3747,7 +3900,7 @@ async function showCertificateWindow(value: string) {
   if (certificateWindow && !certificateWindow.isDestroyed()) certificateWindow.close();
   certificateWindow = new BrowserWindow({
     width: 700, height: 650, minWidth: 560, minHeight: 480,
-    title: browserLanguage() === 'tr' ? 'Bağlantı sertifikası — Bagin' : 'Connection certificate — Bagin',
+    title: browserLanguage() === 'tr' ? 'Bağlantı sertifikası — Bagin Tarayıcı' : 'Connection certificate — Bagin Browser',
     parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
     modal: Boolean(mainWindow && !mainWindow.isDestroyed()), autoHideMenuBar: true,
     backgroundColor: database.settings().theme === 'light' || (database.settings().theme === 'system' && !nativeTheme.shouldUseDarkColors) ? '#f3f5f8' : '#191b20',
@@ -3784,6 +3937,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       : windowHasSender(selectionWindow) ? 'selection'
         : windowHasSender(panelWindow) ? 'panel'
           : windowHasSender(updateWindow) ? 'updateWindow'
+            : windowHasSender(printWindow) ? 'printDialog'
             : auxiliary ? 'auxiliary'
           : settingsTab ? 'settings'
             : downloadsTab ? 'panel'
@@ -3819,7 +3973,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     main: new Set([
       'window:minimize', 'window:toggle-maximize', 'window:toggle-fullscreen', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab', 'open_settings_tab', 'open_internal_page', 'open_bookmarks_tab', 'settings_hash_changed', 'open_find_bar', 'find_next_active', 'open_active_bookmark_editor',
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'delete_history_entries', 'clear_history', 'open_downloads_tab', 'reopen_closed_tab',
-      'print_tab', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
+      'print_tab', 'save_page', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation', 'continue_insecure_http', 'network_online',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_toolbar_height', 'set_browser_content_visible', 'set_capture_preview',
@@ -3838,7 +3992,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
       'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked',
       'list_bookmark_folders', 'add_bookmark_folder', 'rename_bookmark_folder', 'remove_bookmark_folder', 'delete_bookmark_folder', 'move_bookmark', 'update_bookmark',
       'add_active_bookmark', 'add_bookmark', 'remove_bookmark', 'import_bookmarks', 'export_bookmarks', 'select_import_file', 'list_login_credentials', 'import_login_credentials', 'delete_login_credential', 'list_downloads', 'open_download', 'reveal_download', 'download_action', 'retry_download', 'remove_download', 'trash_download', 'check_download_files', 'open_downloads_tab',
-      'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'open_history', 'open_internal_page', 'open_bookmarks_tab', 'open_new_window', 'open_about', 'open_support', 'window:toggle-fullscreen',
+      'clear_finished_downloads', 'capture_screenshot', 'print_tab', 'save_page', 'open_history', 'open_internal_page', 'open_bookmarks_tab', 'open_new_window', 'open_about', 'open_support', 'window:toggle-fullscreen',
       'is_default_browser', 'set_default_browser', 'open_default_browser_settings',
       'set_recording_paused',
       'get_page_zoom', 'adjust_page_zoom', 'reset_page_zoom',
@@ -3852,6 +4006,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     launcher: new Set(['get_settings', 'list_launcher_shortcuts', 'add_launcher_shortcut', 'remove_launcher_shortcut']),
     networkErrorPage: new Set(['dismiss_security_warning', 'retry_failed_navigation', 'continue_insecure_http']),
     updateWindow: new Set(UPDATE_WINDOW_COMMANDS),
+    printDialog: new Set(['get_settings', 'print_to_pdf', 'print_system', 'close_print_dialog']),
   };
   if (!canSenderInvokeCommand(senderKind, command, capabilities)) return reject('command-not-allowed', 'Bu pencere bu uygulama komutuna yetkili değil.');
 }
@@ -4174,10 +4329,20 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'clear_history': database.clearHistory(); closedTabStack.clear(); emit('history-changed', null); return;
     case 'print_tab': {
-      const tab = tabs.get(String(args.id ?? activeTabId));
-      if (!tab) return false;
-      tab.view.webContents.print();
+      return openPrintDialog(args.id ? String(args.id) : undefined);
+    }
+    case 'print_to_pdf': {
+      return saveTabAsPdf(String(args.tabId ?? activeTabId ?? ''), args);
+    }
+    case 'print_system': {
+      return printTabToSystem(String(args.tabId ?? activeTabId ?? ''), args);
+    }
+    case 'close_print_dialog': {
+      closePrintWindow();
       return true;
+    }
+    case 'save_page': {
+      return savePageForTab(args.id ? String(args.id) : undefined);
     }
     case 'open_new_window': {
       const input = String(args.input ?? 'bagini://newtab');
@@ -4409,6 +4574,12 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       }
       if ('webauthnEnabled' in args) {
         notifyWebAuthnStateChanged();
+      }
+      if ('language' in args) {
+        const displayTitle = brandDisplayName(browserLanguage());
+        for (const context of browserWindowContexts.values()) {
+          if (!context.window.isDestroyed()) context.window.setTitle(displayTitle);
+        }
       }
       const settings = { ...updated, recordingPaused };
       emit('settings-changed', settings);
@@ -4972,7 +5143,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
     ...bounds,
     minWidth: 760,
     minHeight: 520,
-    title: 'Bagin',
+    title: brandDisplayName(browserLanguage()),
     icon: nativeImage.createFromPath(path.join(here, `../src/assets/bagin-logo-${resolvedColorTheme() === 'light' ? 'black' : 'white'}.png`)),
     frame: false,
     autoHideMenuBar: true,
@@ -5303,7 +5474,7 @@ app.whenReady().then(async () => {
     if (!profileIsolated) { app.exit(1); return; }
   }
   if (process.platform === 'win32') {
-    app.setUserTasks([{ program: process.execPath, arguments: '--new-window', iconPath: process.execPath, iconIndex: 0, title: 'Yeni pencere', description: 'Yeni Bagin penceresi aç' }]);
+    app.setUserTasks([{ program: process.execPath, arguments: '--new-window', iconPath: process.execPath, iconIndex: 0, title: 'Yeni pencere', description: 'Yeni Bagin Tarayıcı penceresi aç' }]);
   }
   if (process.platform === 'darwin' && app.dock) {
     app.dock.setMenu(Menu.buildFromTemplate([{ label: 'Yeni pencere', click: () => { openNewBrowserWindow(); } }]));

@@ -451,6 +451,14 @@ function App() {
   }, []);
 
   useEffect(() => {
+    let stop: UnlistenFn | undefined;
+    void listen<{ message: string }>('browser-notice', (event) => {
+      setNotice(event.payload.message);
+    }).then((unlisten) => { stop = unlisten; }).catch(() => undefined);
+    return () => stop?.();
+  }, []);
+
+  useEffect(() => {
     const handleOnline = () => { void invoke('network_online').catch(() => undefined); };
     window.addEventListener('online', handleOnline);
     return () => window.removeEventListener('online', handleOnline);
@@ -601,6 +609,12 @@ function App() {
       } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 't') {
         event.preventDefault();
         void invoke('reopen_closed_tab').catch((error) => setNotice(String(error)));
+      } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void invoke('save_page').catch((error) => setNotice(String(error)));
+      } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'p') {
+        event.preventDefault();
+        void invoke('print_tab').catch((error) => setNotice(String(error)));
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
         event.preventDefault();
         void invoke('open_new_window').catch((error) => setNotice(String(error)));
