@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { connect as tlsConnect } from 'node:tls';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalDatabase, type DownloadEntry, type HistoryEntry, type SitePermissionName, type TabInfo } from './database.js';
@@ -21,7 +21,7 @@ import { LoginVault } from './login-vault.js';
 import { defaultSitePermission, isSecurePermissionOrigin, normalizePermissionOrigin, PROMPT_QUERY_PERMISSIONS, resolveSitePermission, SITE_PERMISSION_NAMES } from './site-permissions.js';
 import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { applyWebAuthnPermissionsPolicy, shouldApplyGoogleAuthWebAuthnPolicy } from './webauthn-policy.js';
-import { brandDisplayName, canExportPageUrl, exportBlockedNotice, normalizePrintPdfOptions, saveTypeForPath, suggestedExportFilename } from './page-export.js';
+import { brandDisplayName, canExportPageUrl, exportBlockedNotice, formatSystemPrintError, normalizePrintPdfOptions, PRINT_DIALOG_WINDOW_BOUNDS, saveTypeForPath, suggestedExportFilename } from './page-export.js';
 import { contentTopOffset, tabViewBounds } from './tab-bounds.js';
 import { barMenuSize, panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
 import { canOfferSelectedTextTranslation, debugTranslationLog, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, setTranslationDebugLogPath, translateText, translationPairForLanguages, TRANSLATION_STALL_TIMEOUT_MS, unloadTranslationModel, type TranslationPair } from './page-translation.js';
@@ -34,14 +34,21 @@ import { internalPageAction } from './internal-page-action.js';
 import { SETTINGS_PAGE_COMMANDS } from './settings-capabilities.js';
 import {
   CLEAR_DATA_ON_CLOSE_TIMEOUT_MS,
+  LINUX_TERMINAL_CANDIDATES,
   MANUAL_RELEASES_URL,
   UPDATE_FORCE_QUIT_TIMEOUT_MS,
   UPDATE_WINDOW_COMMANDS,
+  buildLinuxTerminalInstallCommand,
+  buildManualDebInstallCommand,
+  buildSystemdRunPkexecCommand,
   canSenderInvokeCommand,
+  isPkexecSetuidBlockedError,
+  parseNoNewPrivsFromProcStatus,
   resolveDevUpdateFeedUrl,
   resolveLinuxInstallMode,
   shouldBypassBeforeUnload,
   shouldDelayBeforeQuitForClear,
+  shouldFallbackToLinuxTerminal,
   shouldPreventMainWindowCloseForClear,
   createInstallUpdateGuard,
   formatLinuxInstallErrorMessage,
@@ -134,6 +141,34 @@ let addressSuggestionsWindow: BrowserWindow | null = null;
 let certificateWindow: BrowserWindow | null = null;
 const devUpdateFeedUrl = resolveDevUpdateFeedUrl(app.isPackaged, process.env.BAGIN_UPDATE_FEED_URL);
 let updateWindow: BrowserWindow | null = null;
+let verifiedManualDebInstallCommand: string | null = null;
+
+function readProcessNoNewPrivs(): boolean {
+  if (process.platform !== 'linux') return false;
+  try {
+    return parseNoNewPrivsFromProcStatus(readFileSync('/proc/self/status', 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+function spawnDetachedTerminal(command: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+    child.once('error', (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+    child.once('spawn', () => {
+      if (settled) return;
+      settled = true;
+      child.unref();
+      resolve();
+    });
+  });
+}
 let printWindow: BrowserWindow | null = null;
 type AddressSuggestion = { title: string; url: string; source: 'bookmark' | 'history' | 'direct' | 'search' | 'search-suggestion'; visitCount?: number; lastVisitAt?: number };
 const MAX_ADDRESS_SUGGESTION_ROWS = 8;
@@ -2815,9 +2850,12 @@ function openPrintDialog(tabId?: string): boolean {
   closePrintWindow();
   const windowTitle = language === 'tr' ? 'Yazdır — Bagin Tarayıcı' : 'Print — Bagin Browser';
   printWindow = new BrowserWindow({
-    width: 460,
-    height: 410,
-    resizable: false,
+    width: PRINT_DIALOG_WINDOW_BOUNDS.width,
+    height: PRINT_DIALOG_WINDOW_BOUNDS.height,
+    minWidth: PRINT_DIALOG_WINDOW_BOUNDS.minWidth,
+    minHeight: PRINT_DIALOG_WINDOW_BOUNDS.minHeight,
+    useContentSize: PRINT_DIALOG_WINDOW_BOUNDS.useContentSize,
+    resizable: true,
     minimizable: false,
     maximizable: false,
     autoHideMenuBar: true,
@@ -2887,22 +2925,69 @@ async function saveTabAsPdf(tabId: string, rawOptions: unknown): Promise<{ saved
   return { saved: true, path: targetPath };
 }
 
-function printTabToSystem(tabId: string, rawOptions: unknown): boolean {
+async function printTabToSystem(
+  tabId: string,
+  rawOptions: unknown,
+): Promise<{ printed: boolean; cancelled?: boolean; reason?: string; message?: string }> {
   const language = browserLanguage();
   const tab = tabs.get(tabId) ?? (activeTabId ? tabs.get(activeTabId) : undefined);
   const contents = tab ? liveTabWebContents(tab) : null;
   if (!tab || !contents || !canExportPageUrl(tab.info.url)) {
-    emitNotice(exportBlockedNotice('print', language));
-    return false;
+    const message = exportBlockedNotice('print', language);
+    emitNotice(message);
+    return { printed: false, reason: 'blocked-url', message };
   }
   const options = normalizePrintPdfOptions(rawOptions);
-  closePrintWindow();
-  contents.print({
-    silent: false,
-    landscape: options.landscape,
-    printBackground: options.printBackground,
+  const dialogWindow = printWindow && !printWindow.isDestroyed() ? printWindow : null;
+  if (dialogWindow) {
+    try { dialogWindow.hide(); } catch { /* best-effort hide before native dialog */ }
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.focus(); } catch { /* best-effort focus */ }
+  }
+  try { contents.focus(); } catch { /* best-effort focus */ }
+  await new Promise<void>((resolve) => setTimeout(resolve, 30));
+  if (contents.isDestroyed()) {
+    const formatted = formatSystemPrintError('tab-closed', language);
+    emitNotice(formatted.message);
+    if (dialogWindow && !dialogWindow.isDestroyed()) {
+      dialogWindow.show();
+      dialogWindow.focus();
+    }
+    return { printed: false, cancelled: false, reason: 'tab-closed', message: formatted.message };
+  }
+  const printResult = await new Promise<{ success: boolean; failureReason: string }>((resolve) => {
+    try {
+      contents.print(
+        {
+          silent: false,
+          landscape: options.landscape,
+          printBackground: options.printBackground,
+        },
+        (success, failureReason) => {
+          resolve({ success, failureReason: failureReason ?? '' });
+        },
+      );
+    } catch (error) {
+      resolve({ success: false, failureReason: error instanceof Error ? error.message : String(error) });
+    }
   });
-  return true;
+  if (printResult.success) {
+    closePrintWindow();
+    emitNotice(language === 'en' ? 'Sent to printer.' : 'Yazıcıya gönderildi.');
+    return { printed: true };
+  }
+  const formatted = formatSystemPrintError(printResult.failureReason, language);
+  emitNotice(formatted.message);
+  if (formatted.cancelled) {
+    closePrintWindow();
+    return { printed: false, cancelled: true, reason: printResult.failureReason, message: formatted.message };
+  }
+  if (dialogWindow && !dialogWindow.isDestroyed()) {
+    dialogWindow.show();
+    dialogWindow.focus();
+  }
+  return { printed: false, cancelled: false, reason: printResult.failureReason, message: formatted.message };
 }
 
 async function savePageForTab(tabId?: string): Promise<{ saved: boolean; cancelled?: boolean; reason?: string; path?: string }> {
@@ -4947,6 +5032,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     }
     case 'check_updates': {
+      verifiedManualDebInstallCommand = null;
       if (!app.isPackaged && !devUpdateFeedUrl) { sendUpdateWindowState('error', { message: 'Geliştirme sürümünde güncelleme denetlenemez.' }); return; }
       openUpdateWindow();
       sendUpdateWindowState('checking', { currentVersion: app.getVersion() });
@@ -4961,7 +5047,13 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       void shell.openExternal(MANUAL_RELEASES_URL);
       return;
     }
+    case 'copy_manual_install_command': {
+      if (!verifiedManualDebInstallCommand) return { ok: false };
+      clipboard.writeText(verifiedManualDebInstallCommand);
+      return { ok: true };
+    }
     case 'download_update': {
+      verifiedManualDebInstallCommand = null;
       if (process.platform === 'darwin') {
         sendUpdateWindowState('error', { message: `macOS otomatik kurulum için Apple Developer imzalı sürüm gerekir. Güncellemeyi indirme sayfasından alın: ${PAGES_URL}#indir` });
         return;
@@ -4971,6 +5063,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
     }
     case 'install_update': {
       if (installUpdateGuard.isActive()) return;
+      verifiedManualDebInstallCommand = null;
       const helper = (autoUpdater as unknown as { downloadedUpdateHelper?: { file?: string; downloadedFileInfo?: { sha512?: string }; fileInfo?: { info?: { size?: number; version?: string } } } }).downloadedUpdateHelper;
       const file = helper?.file;
       const installMode = resolveLinuxInstallMode({
@@ -5014,21 +5107,24 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
         }
         return;
       }
-      const failInstall = async (message: string) => {
+      const failInstall = async (message: string, options?: { canCopyManualCommand?: boolean }) => {
         if (updateWindow && !updateWindow.isDestroyed()) {
-          sendUpdateWindowState('error', { message });
+          sendUpdateWindowState('error', {
+            message,
+            canCopyManualCommand: Boolean(options?.canCopyManualCommand && verifiedManualDebInstallCommand),
+          });
           return 0;
         }
-        const options: Electron.MessageBoxOptions = { type: 'error', title: 'Güncelleme kurulamadı', message, buttons: ['Tamam'] };
+        const optionsBox: Electron.MessageBoxOptions = { type: 'error', title: 'Güncelleme kurulamadı', message, buttons: ['Tamam'] };
         const result = mainWindow && !mainWindow.isDestroyed()
-          ? await dialog.showMessageBox(mainWindow, options)
-          : await dialog.showMessageBox(options);
+          ? await dialog.showMessageBox(mainWindow, optionsBox)
+          : await dialog.showMessageBox(optionsBox);
         return result.response;
       };
-      if (!file || !path.isAbsolute(file) || !helper?.downloadedFileInfo) {
+      const manualInstallCommand = file ? buildManualDebInstallCommand(file) : '';
+      if (!file || !path.isAbsolute(file) || !manualInstallCommand || !helper?.downloadedFileInfo) {
         await failInstall('İndirilen .deb paketi bulunamadı veya yolu geçersiz. Lütfen güncellemeyi yeniden indirin.'); return;
       }
-      const manualInstallCommand = `sudo dpkg -i '${file.replace(/'/g, "'\\''")}'`;
       try {
         const details = await stat(file);
         if (!details.isFile() || details.size <= 0) throw new Error('empty');
@@ -5048,6 +5144,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       } catch {
         await failInstall(`İndirilen .deb paketi eksik veya doğrulanamadı. Kurulum başlamadı. Elle kurmak için: ${manualInstallCommand}`); return;
       }
+      verifiedManualDebInstallCommand = manualInstallCommand;
       const findExecutable = async (name: string) => {
         for (const directory of (process.env.PATH ?? '').split(path.delimiter).filter(path.isAbsolute)) {
           const candidate = path.join(directory, name);
@@ -5059,8 +5156,15 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       const dpkg = await findExecutable('dpkg');
       const apt = await findExecutable('apt');
       const aptGet = await findExecutable('apt-get');
-      if (!pkexec) { await failInstall(`Kurulum için yetki aracı bulunamadı; şu komutla elle kurabilirsiniz: ${manualInstallCommand}`); return; }
-      if (!dpkg && !apt) { await failInstall(`Paket yöneticisi bulunamadı; şu komutla elle kurabilirsiniz: ${manualInstallCommand}`); return; }
+      const systemdRun = await findExecutable('systemd-run');
+      if (!dpkg && !apt) {
+        await failInstall(`Paket yöneticisi bulunamadı; şu komutla elle kurabilirsiniz: ${manualInstallCommand}`, { canCopyManualCommand: true });
+        return;
+      }
+      if (!pkexec && !dpkg) {
+        await failInstall(`Kurulum için yetki aracı bulunamadı; şu komutla elle kurabilirsiniz: ${manualInstallCommand}`, { canCopyManualCommand: true });
+        return;
+      }
       if (args.confirmed !== true) {
         openUpdateWindow();
         sendUpdateWindowState('confirm_install', { version: helper?.fileInfo?.info?.version ?? '', currentVersion: app.getVersion() });
@@ -5068,32 +5172,147 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       }
       if (!installUpdateGuard.tryAcquire()) return;
       sendUpdateWindowState('installing', { version: helper?.fileInfo?.info?.version ?? '', currentVersion: app.getVersion() });
+      const noNewPrivs = readProcessNoNewPrivs();
+      const execOptions = { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 };
       let failedTool = 'pkexec/dpkg';
-      try {
-        const execOptions = { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 };
+      let lastError: unknown = null;
+      let installed = false;
+
+      const runPkexecDebInstall = async (useSystemdRun: boolean) => {
+        if (!pkexec) throw Object.assign(new Error('pkexec bulunamadı.'), { code: 'ENOENT' });
+        const prefix = useSystemdRun ? 'systemd-run/' : '';
+        const invokePrivileged = async (toolPath: string, toolArgs: string[]) => {
+          if (useSystemdRun && systemdRun) {
+            const wrapped = buildSystemdRunPkexecCommand({ systemdRunPath: systemdRun, pkexecPath: pkexec, toolPath, toolArgs });
+            await execFileAsync(wrapped.command, wrapped.args, execOptions);
+            return;
+          }
+          await execFileAsync(pkexec, ['--disable-internal-agent', toolPath, ...toolArgs], execOptions);
+        };
+
         if (dpkg) {
+          failedTool = `${prefix}pkexec/dpkg`;
           try {
-            await execFileAsync(pkexec, ['--disable-internal-agent', dpkg, '-i', file], execOptions);
+            await invokePrivileged(dpkg, ['-i', file]);
           } catch (error) {
             if (!aptGet || !shouldRetryWithAptFix(error)) throw error;
-            failedTool = 'pkexec/apt-get';
-            await execFileAsync(pkexec, ['--disable-internal-agent', aptGet, 'install', '-f', '-y'], execOptions);
+            failedTool = `${prefix}pkexec/apt-get`;
+            await invokePrivileged(aptGet, ['install', '-f', '-y']);
           }
         } else if (apt) {
-          failedTool = 'pkexec/apt';
-          await execFileAsync(pkexec, ['--disable-internal-agent', apt, 'install', '-y', '--allow-unauthenticated', '--allow-downgrades', '--allow-change-held-packages', file], execOptions);
+          failedTool = `${prefix}pkexec/apt`;
+          await invokePrivileged(apt, ['install', '-y', '--allow-unauthenticated', '--allow-downgrades', '--allow-change-held-packages', file]);
         }
-      } catch (error) {
-        const summary = summarizeLinuxInstallError(error, failedTool);
+      };
+
+      if (pkexec) {
+        if (noNewPrivs) {
+          if (systemdRun) {
+            try {
+              await runPkexecDebInstall(true);
+              installed = true;
+            } catch (error) {
+              lastError = error;
+            }
+          } else {
+            lastError = Object.assign(new Error('NoNewPrivs=1 prevents pkexec setuid root'), {
+              code: 127,
+              stderr: 'NoNewPrivs=1 prevents pkexec setuid root',
+            });
+          }
+        } else {
+          try {
+            await runPkexecDebInstall(false);
+            installed = true;
+          } catch (error) {
+            lastError = error;
+            if (isPkexecSetuidBlockedError(error) && systemdRun) {
+              try {
+                await runPkexecDebInstall(true);
+                lastError = null;
+                installed = true;
+              } catch (retryError) {
+                lastError = retryError;
+              }
+            }
+          }
+        }
+      }
+
+      if (!installed && shouldFallbackToLinuxTerminal(lastError, { noNewPrivs, pkexecMissing: !pkexec }) && dpkg) {
+        let triedTerminal = false;
+        for (const terminalName of LINUX_TERMINAL_CANDIDATES) {
+          const terminalPath = await findExecutable(terminalName);
+          if (!terminalPath) continue;
+          const plan = buildLinuxTerminalInstallCommand({
+            terminalName,
+            terminalPath,
+            file,
+            noNewPrivs,
+            systemdRunPath: systemdRun,
+            env: process.env,
+          });
+          if (!plan) continue;
+          triedTerminal = true;
+          failedTool = plan.viaSystemdRun ? `systemd-run/${terminalName}` : terminalName;
+          if (plan.waitsForExit) {
+            const startedAt = Date.now();
+            try {
+              await execFileAsync(plan.command, plan.args, { timeout: 600_000, maxBuffer: 4 * 1024 * 1024 });
+              lastError = null;
+              installed = true;
+              break;
+            } catch (error) {
+              lastError = error;
+              const elapsedMs = Date.now() - startedAt;
+              const errCode = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
+              if (errCode === 'ENOENT' || elapsedMs < 300) continue;
+              break;
+            }
+          } else {
+            try {
+              if (plan.viaSystemdRun) {
+                await execFileAsync(plan.command, plan.args, { timeout: 15_000, maxBuffer: 1024 * 1024 });
+              } else {
+                await spawnDetachedTerminal(plan.command, plan.args);
+              }
+              installUpdateGuard.release();
+              openUpdateWindow();
+              sendUpdateWindowState('terminal_installing', {
+                version: helper?.fileInfo?.info?.version ?? '',
+                currentVersion: app.getVersion(),
+                canCopyManualCommand: Boolean(verifiedManualDebInstallCommand),
+              });
+              return;
+            } catch (error) {
+              lastError = error;
+              continue;
+            }
+          }
+        }
+        if (!installed && !lastError && !triedTerminal) {
+          lastError = Object.assign(new Error('Kurulum için yetki aracı (pkexec) veya desteklenen terminal bulunamadı.'), {
+            code: 'ENOENT',
+          });
+        }
+      }
+
+      if (!installed) {
+        const errorToReport = lastError ?? Object.assign(new Error('Kurulum tamamlanamadı.'), { code: 'INSTALL_FAILED' });
+        const summary = summarizeLinuxInstallError(errorToReport, failedTool, { noNewPrivs });
         console.error('[Updater] Linux .deb install failed', {
           tool: summary.toolName,
           code: summary.code,
+          noNewPrivs,
           stderr: summary.stderrSummary,
           stdout: summary.stdoutSummary,
         });
         writeCrashDiagnostic('Update', 'linux-install-failed', summary.code);
         installUpdateGuard.release();
-        await failInstall(formatLinuxInstallErrorMessage(error, manualInstallCommand, failedTool));
+        await failInstall(
+          formatLinuxInstallErrorMessage(errorToReport, manualInstallCommand, failedTool, { noNewPrivs }),
+          { canCopyManualCommand: true },
+        );
         return;
       }
       quittingForUpdate = true;

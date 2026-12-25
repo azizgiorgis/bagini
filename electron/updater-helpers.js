@@ -8,7 +8,170 @@ export const UPDATE_WINDOW_COMMANDS = Object.freeze([
   'install_update',
   'set_auto_install_on_quit',
   'open_manual_download',
+  'copy_manual_install_command',
 ]);
+
+export const LINUX_TERMINAL_CANDIDATES = Object.freeze([
+  'gnome-terminal',
+  'x-terminal-emulator',
+  'xfce4-terminal',
+  'konsole',
+  'mate-terminal',
+  'xterm',
+]);
+
+const SYSTEMD_GUI_ENV_KEYS = Object.freeze([
+  'DISPLAY',
+  'WAYLAND_DISPLAY',
+  'XAUTHORITY',
+  'XDG_RUNTIME_DIR',
+  'DBUS_SESSION_BUS_ADDRESS',
+]);
+
+export function buildManualDebInstallCommand(file) {
+  if (typeof file !== 'string' || !file.startsWith('/') || /[\u0000\r\n]/.test(file)) {
+    return '';
+  }
+  return `sudo dpkg -i '${file.replace(/'/g, "'\\''")}'`;
+}
+
+export function parseNoNewPrivsFromProcStatus(procStatusText) {
+  if (typeof procStatusText !== 'string') return false;
+  const match = procStatusText.match(/^NoNewPrivs:\s*(\d+)/m);
+  return match?.[1] === '1';
+}
+
+function combinedInstallErrorText(error) {
+  if (!error || typeof error !== 'object') return '';
+  return [
+    sanitizeOutputSummary(error.stderr, 2000),
+    sanitizeOutputSummary(error.stdout, 2000),
+    sanitizeOutputSummary(error.message, 2000),
+  ].filter(Boolean).join('\n');
+}
+
+export function isPkexecSetuidBlockedError(error) {
+  if (!error || typeof error !== 'object') return false;
+  if (String(error.code) !== '127') return false;
+  return /pkexec must be setuid root|no new privileges/i.test(combinedInstallErrorText(error));
+}
+
+export function shouldFallbackToLinuxTerminal(error, options = {}) {
+  if (options?.pkexecMissing) return true;
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error && error.code != null ? String(error.code) : '';
+  if (code === '126') return false;
+  if (isPkexecSetuidBlockedError(error)) return true;
+  if (code === '127') {
+    if (options?.noNewPrivs === true) return true;
+    return /Not authorized|No authentication agent|pkexec must be setuid root|no new privileges/i.test(combinedInstallErrorText(error));
+  }
+  return false;
+}
+
+export function buildSystemdRunPkexecCommand({ systemdRunPath, pkexecPath, toolPath, toolArgs }) {
+  return {
+    command: systemdRunPath,
+    args: [
+      '--user',
+      '--quiet',
+      '--wait',
+      '--pipe',
+      pkexecPath,
+      '--disable-internal-agent',
+      toolPath,
+      ...(Array.isArray(toolArgs) ? toolArgs : []),
+    ],
+  };
+}
+
+export function buildLinuxTerminalInstallCommand({
+  terminalName,
+  terminalPath,
+  file,
+  noNewPrivs = false,
+  systemdRunPath = null,
+  env = {},
+}) {
+  if (typeof terminalPath !== 'string' || !terminalPath.startsWith('/') || /[\u0000\r\n]/.test(terminalPath)) {
+    return null;
+  }
+  if (typeof file !== 'string' || !file.startsWith('/') || /[\u0000\r\n]/.test(file)) {
+    return null;
+  }
+  if (noNewPrivs && !systemdRunPath && terminalName !== 'gnome-terminal') {
+    return null;
+  }
+
+  const waitsForExit = terminalName === 'gnome-terminal';
+  const script = waitsForExit
+    ? [
+      'printf \'Bagin guncellemesi kuruluyor: %s\\n\\n\' "$1"',
+      'if sudo dpkg -i "$1"; then',
+      '  printf \'\\nKurulum tamamlandi.\\n\'',
+      '  exit 0',
+      'fi',
+      'status=$?',
+      'printf \'\\nKurulum basarisiz oldu (kod: %s). Kapatmak icin Enter tusuna basin... \' "$status"',
+      'read -r _',
+      'exit "$status"',
+    ].join('\n')
+    : [
+      'printf \'Bagin guncellemesi kuruluyor: %s\\n\\n\' "$1"',
+      'if sudo dpkg -i "$1"; then',
+      '  printf \'\\nKurulum tamamlandi. Bagin\'\\\'\'i yeniden baslatabilirsiniz. Kapatmak icin Enter tusuna basin... \'',
+      '  read -r _',
+      '  exit 0',
+      'fi',
+      'status=$?',
+      'printf \'\\nKurulum basarisiz oldu (kod: %s). Kapatmak icin Enter tusuna basin... \' "$status"',
+      'read -r _',
+      'exit "$status"',
+    ].join('\n');
+
+  let termArgs;
+  if (terminalName === 'gnome-terminal') {
+    termArgs = ['--wait', '--', '/bin/sh', '-c', script, 'bagin-update', file];
+  } else if (terminalName === 'xfce4-terminal' || terminalName === 'mate-terminal') {
+    termArgs = ['-x', '/bin/sh', '-c', script, 'bagin-update', file];
+  } else if (terminalName === 'konsole' || terminalName === 'x-terminal-emulator' || terminalName === 'xterm') {
+    termArgs = ['-e', '/bin/sh', '-c', script, 'bagin-update', file];
+  } else {
+    return null;
+  }
+
+  if (noNewPrivs && systemdRunPath) {
+    const setenvArgs = [];
+    for (const key of SYSTEMD_GUI_ENV_KEYS) {
+      const value = env && typeof env === 'object' ? env[key] : undefined;
+      if (typeof value === 'string' && value.length > 0 && !/[\u0000\r\n]/.test(value)) {
+        setenvArgs.push(`--setenv=${key}=${value}`);
+      }
+    }
+    return {
+      command: systemdRunPath,
+      args: [
+        '--user',
+        '--quiet',
+        '--collect',
+        ...(waitsForExit ? ['--wait'] : []),
+        ...setenvArgs,
+        '--',
+        terminalPath,
+        ...termArgs,
+      ],
+      waitsForExit,
+      viaSystemdRun: true,
+    };
+  }
+
+  return {
+    command: terminalPath,
+    args: termArgs,
+    waitsForExit,
+    viaSystemdRun: false,
+  };
+}
 
 export function shouldPreventMainWindowCloseForClear({
   quitting,
@@ -64,23 +227,25 @@ export function shouldRetryWithAptFix(error) {
   return /dependency problems|unmet dependencies|bağımlılık sorunları/i.test(combined);
 }
 
-export function summarizeLinuxInstallError(error, toolName = 'pkexec/dpkg') {
+export function summarizeLinuxInstallError(error, toolName = 'pkexec/dpkg', options = {}) {
   const obj = error && typeof error === 'object' ? error : null;
   const code = obj && 'code' in obj && obj.code != null ? String(obj.code) : 'INSTALL_FAILED';
   const stderrSummary = obj ? sanitizeOutputSummary(obj.stderr) : '';
   const stdoutSummary = obj ? sanitizeOutputSummary(obj.stdout) : '';
   const fallbackMessage = obj && 'message' in obj && obj.message != null ? sanitizeOutputSummary(obj.message) : '';
-  const hint = code === '126'
-    ? 'Yönetici doğrulaması iptal edildi.'
-    : code === '127'
-      ? 'Polkit yetkilendirme aracı veya yönetici izni alınamadı (pkexec çıkış 127).'
-      : '';
+  const hint = isPkexecSetuidBlockedError(error) || (code === '127' && options?.noNewPrivs === true)
+    ? 'Kısıtlı yetki ortamı (NoNewPrivs) nedeniyle Polkit/pkexec engellendi (çıkış 127).'
+    : code === '126'
+      ? 'Yönetici doğrulaması iptal edildi.'
+      : code === '127'
+        ? 'Polkit yetkilendirme aracı veya yönetici izni alınamadı (pkexec çıkış 127).'
+        : '';
   const detail = stderrSummary || stdoutSummary || fallbackMessage;
   return { toolName, code, hint, stderrSummary, stdoutSummary, detail };
 }
 
-export function formatLinuxInstallErrorMessage(error, manualInstallCommand, toolName = 'pkexec/dpkg') {
-  const summary = summarizeLinuxInstallError(error, toolName);
+export function formatLinuxInstallErrorMessage(error, manualInstallCommand, toolName = 'pkexec/dpkg', options = {}) {
+  const summary = summarizeLinuxInstallError(error, toolName, options);
   const parts = [`Linux paket kurulumu başarısız oldu (${summary.toolName}, kod: ${summary.code}).`];
   if (summary.hint) parts.push(summary.hint);
   if (summary.detail) parts.push(`Ayrıntı: ${summary.detail}`);
@@ -224,10 +389,22 @@ export function buildUpdateWindowView(state, data = {}, tr = true) {
     view.descriptionText = tr
       ? 'Kurulum için yönetici parolası istenecek'
       : 'Administrator password will be requested for installation';
+  } else if (state === 'terminal_installing') {
+    view.titleText = tr ? 'Kurulum terminalde başlatıldı' : 'Installation started in terminal';
+    view.descriptionText = tr
+      ? 'Açılan terminal penceresinde yönetici parolanızı girip kurulumu tamamlayın. Kurulum bittiğinde Bagin’i yeniden başlatın.'
+      : 'Enter your administrator password in the opened terminal to complete installation, then restart Bagin.';
+    view.primaryAction = { label: tr ? 'Kapat' : 'Close', command: 'close' };
+    view.secondaryAction = data.canCopyManualCommand === true
+      ? { label: tr ? 'Komutu kopyala' : 'Copy command', command: 'copy_manual_install_command' }
+      : null;
   } else if (state === 'error') {
     view.titleText = tr ? 'Güncelleme hatası' : 'Update error';
     view.showError = true;
     view.errorMessage = data.message || (tr ? 'Ağ bağlantısı yok veya sunucuya ulaşılamıyor.' : 'No network connection or server unreachable.');
+    if (data.canCopyManualCommand === true) {
+      view.primaryAction = { label: tr ? 'Komutu kopyala' : 'Copy command', command: 'copy_manual_install_command' };
+    }
     view.secondaryAction = { label: tr ? 'Elle indir' : 'Download manually', command: 'open_manual_download' };
   } else if (state === 'current') {
     view.titleText = tr ? 'Bagin güncel' : 'Bagin is up to date';

@@ -3,8 +3,40 @@ import { buildUpdateWindowView } from './updater-helpers.js';
 const $ = (id) => document.getElementById(id);
 const tr = document.documentElement.lang === 'tr';
 let currentState = null;
+let copyFeedbackTimer = null;
+
+function clearCopyFeedbackTimer() {
+  if (copyFeedbackTimer !== null) {
+    clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = null;
+  }
+}
+
+async function runActionButton(button, action) {
+  if (action.command === 'close') {
+    window.close();
+    return;
+  }
+  if (action.command === 'copy_manual_install_command') {
+    const result = await window.electronAPI.invoke('copy_manual_install_command');
+    if (result && result.ok !== false) {
+      clearCopyFeedbackTimer();
+      button.textContent = tr ? 'Kopyalandı' : 'Copied';
+      copyFeedbackTimer = setTimeout(() => {
+        copyFeedbackTimer = null;
+        button.textContent = action.label;
+      }, 2000);
+    }
+    return;
+  }
+  window.electronAPI.invoke(action.command, action.args);
+  if (action.command === 'set_auto_install_on_quit') {
+    window.close();
+  }
+}
 
 function setState(state, data = {}) {
+  clearCopyFeedbackTimer();
   currentState = state;
   const view = buildUpdateWindowView(state, data, tr);
   $('title').textContent = view.titleText;
@@ -36,13 +68,7 @@ function setState(state, data = {}) {
   if (view.primaryAction) {
     primaryBtn.textContent = view.primaryAction.label;
     primaryBtn.hidden = false;
-    primaryBtn.onclick = () => {
-      if (view.primaryAction.command === 'close') {
-        window.close();
-        return;
-      }
-      window.electronAPI.invoke(view.primaryAction.command, view.primaryAction.args);
-    };
+    primaryBtn.onclick = () => { void runActionButton(primaryBtn, view.primaryAction); };
   } else {
     primaryBtn.hidden = true;
     primaryBtn.onclick = null;
@@ -52,12 +78,7 @@ function setState(state, data = {}) {
   if (view.secondaryAction) {
     secondaryBtn.textContent = view.secondaryAction.label;
     secondaryBtn.hidden = false;
-    secondaryBtn.onclick = () => {
-      window.electronAPI.invoke(view.secondaryAction.command, view.secondaryAction.args);
-      if (view.secondaryAction.command === 'set_auto_install_on_quit') {
-        window.close();
-      }
-    };
+    secondaryBtn.onclick = () => { void runActionButton(secondaryBtn, view.secondaryAction); };
   } else {
     secondaryBtn.hidden = true;
     secondaryBtn.onclick = null;

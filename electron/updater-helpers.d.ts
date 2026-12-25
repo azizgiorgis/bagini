@@ -2,6 +2,29 @@ export const MANUAL_RELEASES_URL: string;
 export const CLEAR_DATA_ON_CLOSE_TIMEOUT_MS: number;
 export const UPDATE_FORCE_QUIT_TIMEOUT_MS: number;
 export const UPDATE_WINDOW_COMMANDS: readonly string[];
+export const LINUX_TERMINAL_CANDIDATES: readonly string[];
+
+export function buildManualDebInstallCommand(file: string): string;
+export function parseNoNewPrivsFromProcStatus(procStatusText: string): boolean;
+export function isPkexecSetuidBlockedError(error: unknown): boolean;
+export function shouldFallbackToLinuxTerminal(
+  error: unknown,
+  options?: { noNewPrivs?: boolean; pkexecMissing?: boolean },
+): boolean;
+export function buildSystemdRunPkexecCommand(options: {
+  systemdRunPath: string;
+  pkexecPath: string;
+  toolPath: string;
+  toolArgs?: string[];
+}): { command: string; args: string[] };
+export function buildLinuxTerminalInstallCommand(options: {
+  terminalName: string;
+  terminalPath: string;
+  file: string;
+  noNewPrivs?: boolean;
+  systemdRunPath?: string | null;
+  env?: Record<string, string | undefined>;
+}): { command: string; args: string[]; waitsForExit: boolean; viaSystemdRun: boolean } | null;
 
 export function shouldPreventMainWindowCloseForClear(options: {
   quitting: boolean;
@@ -29,7 +52,11 @@ export interface InstallUpdateGuard {
 
 export function createInstallUpdateGuard(): InstallUpdateGuard;
 export function shouldRetryWithAptFix(error: unknown): boolean;
-export function summarizeLinuxInstallError(error: unknown, toolName?: string): {
+export function summarizeLinuxInstallError(
+  error: unknown,
+  toolName?: string,
+  options?: { noNewPrivs?: boolean },
+): {
   toolName: string;
   code: string;
   hint: string;
@@ -37,7 +64,12 @@ export function summarizeLinuxInstallError(error: unknown, toolName?: string): {
   stdoutSummary: string;
   detail: string;
 };
-export function formatLinuxInstallErrorMessage(error: unknown, manualInstallCommand: string, toolName?: string): string;
+export function formatLinuxInstallErrorMessage(
+  error: unknown,
+  manualInstallCommand: string,
+  toolName?: string,
+  options?: { noNewPrivs?: boolean },
+): string;
 
 export function resolveLinuxInstallMode(options: {
   platform: string;
@@ -91,6 +123,7 @@ export function buildUpdateWindowView(
     total?: number;
     bytesPerSecond?: number;
     message?: string;
+    canCopyManualCommand?: boolean;
   },
   tr?: boolean,
 ): UpdateWindowView;

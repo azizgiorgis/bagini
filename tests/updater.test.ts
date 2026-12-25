@@ -2,18 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   CLEAR_DATA_ON_CLOSE_TIMEOUT_MS,
+  LINUX_TERMINAL_CANDIDATES,
   MANUAL_RELEASES_URL,
   UPDATE_FORCE_QUIT_TIMEOUT_MS,
   UPDATE_WINDOW_COMMANDS,
+  buildLinuxTerminalInstallCommand,
+  buildManualDebInstallCommand,
+  buildSystemdRunPkexecCommand,
   buildUpdateWindowView,
   canSenderInvokeCommand,
   extractReleaseNoteItems,
   formatBytes,
   formatSpeed,
+  isPkexecSetuidBlockedError,
+  parseNoNewPrivsFromProcStatus,
   resolveDevUpdateFeedUrl,
   resolveLinuxInstallMode,
   shouldBypassBeforeUnload,
   shouldDelayBeforeQuitForClear,
+  shouldFallbackToLinuxTerminal,
   shouldPreventMainWindowCloseForClear,
   createInstallUpdateGuard,
   formatLinuxInstallErrorMessage,
@@ -247,4 +254,195 @@ test('Linux install error formatter includes tool, code, Polkit/cancel hint, std
   assert.match(msg126, /iptal edildi/i);
   assert.match(msg126, /Dialog dismissed/);
   assert.ok(msg126.includes(manual));
+});
+
+test('parseNoNewPrivsFromProcStatus detects NoNewPrivs flag accurately', () => {
+  assert.equal(parseNoNewPrivsFromProcStatus('Name:\tbagin\nNoNewPrivs:\t1\nSeccomp:\t0\n'), true);
+  assert.equal(parseNoNewPrivsFromProcStatus('Name:\tbagin\nNoNewPrivs:\t0\nSeccomp:\t0\n'), false);
+  assert.equal(parseNoNewPrivsFromProcStatus('Name:\tbagin\nNoNewPrivs: 1\n'), true);
+  assert.equal(parseNoNewPrivsFromProcStatus('Name:\tbagin\nSeccomp:\t0\n'), false);
+  assert.equal(parseNoNewPrivsFromProcStatus(''), false);
+});
+
+test('isPkexecSetuidBlockedError and shouldFallbackToLinuxTerminal classify errors safely', () => {
+  const setuidErr = { code: 127, stderr: 'pkexec must be setuid root\n' };
+  const nnpErr = { code: '127', message: 'The no new privileges flag is set' };
+  const cancelErr = { code: 126, stderr: 'Request dismissed' };
+  const lockErr = { code: 2, stderr: 'dpkg frontend lock was locked' };
+  const other127 = { code: 127, stderr: 'Error accessing /tmp/x.deb: No such file or directory' };
+
+  assert.equal(isPkexecSetuidBlockedError(setuidErr), true);
+  assert.equal(isPkexecSetuidBlockedError(nnpErr), true);
+  assert.equal(isPkexecSetuidBlockedError(cancelErr), false);
+  assert.equal(isPkexecSetuidBlockedError(other127), false);
+
+  assert.equal(shouldFallbackToLinuxTerminal(setuidErr), true);
+  assert.equal(shouldFallbackToLinuxTerminal(nnpErr), true);
+  assert.equal(shouldFallbackToLinuxTerminal(other127, { noNewPrivs: true }), true);
+  assert.equal(shouldFallbackToLinuxTerminal(other127, { noNewPrivs: false }), false);
+  assert.equal(shouldFallbackToLinuxTerminal(null, { pkexecMissing: true }), true);
+  assert.equal(shouldFallbackToLinuxTerminal(cancelErr, { noNewPrivs: true }), false);
+  assert.equal(shouldFallbackToLinuxTerminal(lockErr, { noNewPrivs: true }), false);
+});
+
+test('buildSystemdRunPkexecCommand and buildManualDebInstallCommand produce safe args', () => {
+  assert.deepEqual(
+    buildSystemdRunPkexecCommand({
+      systemdRunPath: '/usr/bin/systemd-run',
+      pkexecPath: '/usr/bin/pkexec',
+      toolPath: '/usr/bin/dpkg',
+      toolArgs: ['-i', "/tmp/Bagin's update.deb"],
+    }),
+    {
+      command: '/usr/bin/systemd-run',
+      args: [
+        '--user',
+        '--quiet',
+        '--wait',
+        '--pipe',
+        '/usr/bin/pkexec',
+        '--disable-internal-agent',
+        '/usr/bin/dpkg',
+        '-i',
+        "/tmp/Bagin's update.deb",
+      ],
+    },
+  );
+
+  assert.equal(buildManualDebInstallCommand('/tmp/Bagin-linux-x64.deb'), "sudo dpkg -i '/tmp/Bagin-linux-x64.deb'");
+  assert.equal(buildManualDebInstallCommand("/tmp/Bagin's.deb"), "sudo dpkg -i '/tmp/Bagin'\\''s.deb'");
+  assert.equal(buildManualDebInstallCommand('relative/bagin.deb'), '');
+  assert.equal(buildManualDebInstallCommand('/tmp/bad\nname.deb'), '');
+});
+
+test('buildLinuxTerminalInstallCommand handles wait/detach modes, NoNewPrivs, and path safety', () => {
+  assert.equal(LINUX_TERMINAL_CANDIDATES[0], 'gnome-terminal');
+  const weirdPath = "/tmp/Bagin's $(id).deb";
+
+  const gnome = buildLinuxTerminalInstallCommand({
+    terminalName: 'gnome-terminal',
+    terminalPath: '/usr/bin/gnome-terminal',
+    file: weirdPath,
+    noNewPrivs: false,
+  });
+  assert.ok(gnome);
+  assert.equal(gnome.waitsForExit, true);
+  assert.equal(gnome.viaSystemdRun, false);
+  assert.equal(gnome.command, '/usr/bin/gnome-terminal');
+  assert.equal(gnome.args[0], '--wait');
+  assert.equal(gnome.args[gnome.args.length - 1], weirdPath);
+  assert.equal(gnome.args.some((a) => a.includes('$(id)') && a !== weirdPath), false);
+
+  const detached = buildLinuxTerminalInstallCommand({
+    terminalName: 'x-terminal-emulator',
+    terminalPath: '/usr/bin/x-terminal-emulator',
+    file: '/tmp/bagin.deb',
+    noNewPrivs: false,
+  });
+  assert.ok(detached);
+  assert.equal(detached.waitsForExit, false);
+  assert.equal(detached.viaSystemdRun, false);
+  assert.equal(detached.args[0], '-e');
+
+  const wrappedDetached = buildLinuxTerminalInstallCommand({
+    terminalName: 'x-terminal-emulator',
+    terminalPath: '/usr/bin/x-terminal-emulator',
+    file: '/tmp/bagin.deb',
+    noNewPrivs: true,
+    systemdRunPath: '/usr/bin/systemd-run',
+    env: { DISPLAY: ':0', WAYLAND_DISPLAY: '', XDG_RUNTIME_DIR: '/run/user/1000', UNSAFE: 'ignored\nline' },
+  });
+  assert.ok(wrappedDetached);
+  assert.equal(wrappedDetached.waitsForExit, false);
+  assert.equal(wrappedDetached.viaSystemdRun, true);
+  assert.equal(wrappedDetached.command, '/usr/bin/systemd-run');
+  assert.ok(wrappedDetached.args.includes('--collect'));
+  assert.equal(wrappedDetached.args.includes('--wait'), false);
+  assert.ok(wrappedDetached.args.includes('--setenv=DISPLAY=:0'));
+  assert.ok(wrappedDetached.args.includes('--setenv=XDG_RUNTIME_DIR=/run/user/1000'));
+  assert.equal(wrappedDetached.args.some((a) => a.includes('WAYLAND_DISPLAY')), false);
+  assert.equal(wrappedDetached.args.some((a) => a.includes('UNSAFE')), false);
+
+  const wrappedWait = buildLinuxTerminalInstallCommand({
+    terminalName: 'gnome-terminal',
+    terminalPath: '/usr/bin/gnome-terminal',
+    file: '/tmp/bagin.deb',
+    noNewPrivs: true,
+    systemdRunPath: '/usr/bin/systemd-run',
+    env: { DISPLAY: ':0' },
+  });
+  assert.ok(wrappedWait);
+  assert.equal(wrappedWait.waitsForExit, true);
+  assert.equal(wrappedWait.viaSystemdRun, true);
+  assert.ok(wrappedWait.args.includes('--wait'));
+
+  assert.equal(buildLinuxTerminalInstallCommand({
+    terminalName: 'xterm',
+    terminalPath: '/usr/bin/xterm',
+    file: '/tmp/bagin.deb',
+    noNewPrivs: true,
+    systemdRunPath: null,
+  }), null);
+  assert.equal(buildLinuxTerminalInstallCommand({
+    terminalName: 'x-terminal-emulator',
+    terminalPath: '/usr/bin/x-terminal-emulator',
+    file: '/tmp/bagin.deb',
+    noNewPrivs: true,
+    systemdRunPath: null,
+  }), null);
+  assert.ok(buildLinuxTerminalInstallCommand({
+    terminalName: 'gnome-terminal',
+    terminalPath: '/usr/bin/gnome-terminal',
+    file: '/tmp/bagin.deb',
+    noNewPrivs: true,
+    systemdRunPath: null,
+  }));
+  assert.equal(buildLinuxTerminalInstallCommand({
+    terminalName: 'gnome-terminal',
+    terminalPath: '/usr/bin/gnome-terminal',
+    file: 'relative.deb',
+  }), null);
+});
+
+test('terminal_installing state, copy command allowlist, and NoNewPrivs hint work cleanly', () => {
+  assert.deepEqual([...UPDATE_WINDOW_COMMANDS], [
+    'check_updates',
+    'download_update',
+    'install_update',
+    'set_auto_install_on_quit',
+    'open_manual_download',
+    'copy_manual_install_command',
+  ]);
+
+  const termTr = buildUpdateWindowView('terminal_installing', { canCopyManualCommand: true }, true);
+  assert.equal(termTr.titleText, 'Kurulum terminalde başlatıldı');
+  assert.match(termTr.descriptionText, /terminal penceresinde/i);
+  assert.deepEqual(termTr.primaryAction, { label: 'Kapat', command: 'close' });
+  assert.deepEqual(termTr.secondaryAction, { label: 'Komutu kopyala', command: 'copy_manual_install_command' });
+
+  const termEn = buildUpdateWindowView('terminal_installing', { canCopyManualCommand: false }, false);
+  assert.equal(termEn.titleText, 'Installation started in terminal');
+  assert.deepEqual(termEn.primaryAction, { label: 'Close', command: 'close' });
+  assert.equal(termEn.secondaryAction, null);
+
+  const errWithCopy = buildUpdateWindowView('error', { message: 'Hata', canCopyManualCommand: true }, true);
+  assert.deepEqual(errWithCopy.primaryAction, { label: 'Komutu kopyala', command: 'copy_manual_install_command' });
+  assert.deepEqual(errWithCopy.secondaryAction, { label: 'Elle indir', command: 'open_manual_download' });
+
+  const errWithoutCopy = buildUpdateWindowView('error', { message: 'Hata' }, true);
+  assert.equal(errWithoutCopy.primaryAction, null);
+
+  const sumNnp = summarizeLinuxInstallError({ code: 127, stderr: 'pkexec must be setuid root' }, 'pkexec/dpkg', { noNewPrivs: true });
+  assert.match(sumNnp.hint, /NoNewPrivs/i);
+  assert.match(sumNnp.hint, /Polkit/i);
+  const msgNnp = formatLinuxInstallErrorMessage(
+    { code: 127, stderr: 'pkexec must be setuid root' },
+    "sudo dpkg -i '/tmp/bagin.deb'",
+    'systemd-run/pkexec/dpkg',
+    { noNewPrivs: true },
+  );
+  assert.match(msgNnp, /NoNewPrivs/);
+  assert.match(msgNnp, /Polkit/);
+  assert.match(msgNnp, /127/);
+  assert.ok(msgNnp.includes("sudo dpkg -i '/tmp/bagin.deb'"));
 });

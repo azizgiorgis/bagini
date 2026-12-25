@@ -8,6 +8,45 @@ export type PrintPdfOptions = {
   pageSize: PrintPageSize;
 };
 
+export const PRINT_DIALOG_WINDOW_BOUNDS = Object.freeze({
+  width: 480,
+  height: 460,
+  minWidth: 420,
+  minHeight: 420,
+  useContentSize: true,
+});
+
+export function formatSystemPrintError(
+  failureReason: string | undefined | null,
+  language: ExportLanguage,
+): { cancelled: boolean; message: string } {
+  const reason = String(failureReason ?? '').trim();
+  if (/cancel/i.test(reason)) {
+    return {
+      cancelled: true,
+      message: language === 'en' ? 'Printing was cancelled.' : 'Yazdırma iptal edildi.',
+    };
+  }
+  if (/enumerate printers|no printers|default printer|invalid.?printer/i.test(reason)) {
+    return {
+      cancelled: false,
+      message: language === 'en'
+        ? 'No system printers were found. You can use "Save as PDF" instead.'
+        : 'Sistemde tanımlı yazıcı bulunamadı. Bunun yerine "PDF Olarak Kaydet" seçeneğini kullanabilirsiniz.',
+    };
+  }
+  return {
+    cancelled: false,
+    message: language === 'en'
+      ? (reason
+        ? `Could not open system printer (${reason}). You can try "Save as PDF" instead.`
+        : 'Could not open system printer. You can try "Save as PDF" instead.')
+      : (reason
+        ? `Sistem yazıcısı açılamadı (${reason}). "PDF Olarak Kaydet" seçeneğini deneyebilirsiniz.`
+        : 'Sistem yazıcısı açılamadı. "PDF Olarak Kaydet" seçeneğini deneyebilirsiniz.'),
+  };
+}
+
 export function brandDisplayName(language: ExportLanguage): string {
   return language === 'en' ? 'Bagin Browser' : 'Bagin Tarayıcı';
 }

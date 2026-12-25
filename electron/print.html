@@ -31,16 +31,29 @@
         color-scheme: light;
       }
       * { box-sizing: border-box; }
+      html, body {
+        height: 100%;
+        overflow: hidden;
+      }
       body {
         margin: 0;
-        min-height: 100vh;
-        padding: 22px;
+        height: 100vh;
+        padding: 0;
         background: var(--bg);
         color: var(--text);
         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        overflow: hidden;
+      }
+      .dialog-content {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 20px 22px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
       }
       header h1 {
         margin: 0;
@@ -106,13 +119,17 @@
         color: var(--danger);
       }
       .actions {
-        margin-top: auto;
+        flex: 0 0 auto;
+        padding: 12px 22px 18px;
+        border-top: 1px solid var(--border);
+        background: var(--bg);
         display: flex;
         flex-direction: column;
         gap: 8px;
       }
       .action-row {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
       }
       button {
@@ -138,39 +155,41 @@
     </style>
   </head>
   <body>
-    <header>
-      <h1 id="heading">Yazdır</h1>
-      <p id="page-title" class="page-meta"></p>
-      <p id="page-url" class="page-meta"></p>
-    </header>
-    <section class="card" aria-labelledby="heading">
-      <div class="field">
-        <label id="orientation-label" for="orientation">Sayfa yönü</label>
-        <select id="orientation">
-          <option id="opt-portrait" value="portrait">Dikey</option>
-          <option id="opt-landscape" value="landscape">Yatay</option>
-        </select>
-      </div>
-      <div class="field">
-        <label id="size-label" for="page-size">Sayfa boyutu</label>
-        <select id="page-size">
-          <option value="A4">A4</option>
-          <option value="Letter">Letter</option>
-        </select>
-      </div>
-      <label class="check-row" for="print-bg">
-        <input id="print-bg" type="checkbox" checked />
-        <span id="bg-label">Arka plan grafiklerini dahil et</span>
-      </label>
-    </section>
-    <p id="status" class="status" role="status" aria-live="polite"></p>
-    <div class="actions">
+    <main class="dialog-content">
+      <header>
+        <h1 id="heading">Yazdır</h1>
+        <p id="page-title" class="page-meta"></p>
+        <p id="page-url" class="page-meta"></p>
+      </header>
+      <section class="card" aria-labelledby="heading">
+        <div class="field">
+          <label id="orientation-label" for="orientation">Sayfa yönü</label>
+          <select id="orientation">
+            <option id="opt-portrait" value="portrait">Dikey</option>
+            <option id="opt-landscape" value="landscape">Yatay</option>
+          </select>
+        </div>
+        <div class="field">
+          <label id="size-label" for="page-size">Sayfa boyutu</label>
+          <select id="page-size">
+            <option value="A4">A4</option>
+            <option value="Letter">Letter</option>
+          </select>
+        </div>
+        <label class="check-row" for="print-bg">
+          <input id="print-bg" type="checkbox" checked />
+          <span id="bg-label">Arka plan grafiklerini dahil et</span>
+        </label>
+      </section>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </main>
+    <footer class="actions">
       <button id="save-pdf" class="primary" type="button">PDF Olarak Kaydet</button>
       <div class="action-row">
         <button id="system-print" type="button">Sistem Yazıcısıyla Yazdır</button>
         <button id="cancel" type="button">İptal</button>
       </div>
-    </div>
+    </footer>
     <script>
       (function () {
         const params = new URLSearchParams(window.location.search);
@@ -265,9 +284,22 @@
 
         systemPrintBtn.addEventListener('click', async () => {
           setBusy(true);
-          showStatus('', false);
+          showStatus(tr ? 'Sistem yazıcısı açılıyor…' : 'Opening system printer…', false);
           try {
-            await window.bagini.invoke('print_system', currentOptions());
+            const result = await window.bagini.invoke('print_system', currentOptions());
+            if (result && result.printed) {
+              return;
+            }
+            if (result && result.cancelled) {
+              showStatus(result.message || '', false);
+              setBusy(false);
+              return;
+            }
+            showStatus(
+              (result && result.message) || (tr ? 'Sistem yazıcısı açılamadı.' : 'Could not open system printer.'),
+              true,
+            );
+            setBusy(false);
           } catch (error) {
             showStatus(String(error), true);
             setBusy(false);
