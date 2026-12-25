@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Yazdır — Bagin Tarayıcı</title>
+    <style>
+      :root {
+        --bg: #17191f;
+        --card: #20232b;
+        --border: #323642;
+        --text: #e8ebf1;
+        --muted: #9da4b2;
+        --accent: #65d6d0;
+        --accent-text: #0f1718;
+        --danger: #f87171;
+        --danger-bg: rgba(248, 113, 113, 0.14);
+        color-scheme: dark;
+      }
+      :root[data-theme="light"] {
+        --bg: #f3f5f8;
+        --card: #ffffff;
+        --border: #d5dce6;
+        --text: #1c222d;
+        --muted: #5a6474;
+        --accent: #0f766e;
+        --accent-text: #ffffff;
+        --danger: #b91c1c;
+        --danger-bg: rgba(185, 28, 28, 0.08);
+        color-scheme: light;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        padding: 22px;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      header h1 {
+        margin: 0;
+        font-size: 1.2rem;
+        font-weight: 650;
+      }
+      .page-meta {
+        margin: 6px 0 0;
+        color: var(--muted);
+        font-size: 12.5px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .card {
+        padding: 16px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--card);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .field {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+      }
+      .field label {
+        font-weight: 500;
+      }
+      select {
+        min-width: 150px;
+        padding: 7px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--bg);
+        color: var(--text);
+        font: inherit;
+      }
+      .check-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        cursor: pointer;
+      }
+      .check-row input {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--accent);
+      }
+      .status {
+        min-height: 20px;
+        margin: 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .status.is-error {
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--danger-bg);
+        color: var(--danger);
+      }
+      .actions {
+        margin-top: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .action-row {
+        display: flex;
+        gap: 8px;
+      }
+      button {
+        flex: 1;
+        min-height: 38px;
+        padding: 0 14px;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--card);
+        color: var(--text);
+        font: inherit;
+        font-weight: 550;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) { filter: brightness(1.08); }
+      button:disabled { opacity: 0.55; cursor: default; }
+      button.primary {
+        border-color: transparent;
+        background: var(--accent);
+        color: var(--accent-text);
+        font-weight: 650;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1 id="heading">Yazdır</h1>
+      <p id="page-title" class="page-meta"></p>
+      <p id="page-url" class="page-meta"></p>
+    </header>
+    <section class="card" aria-labelledby="heading">
+      <div class="field">
+        <label id="orientation-label" for="orientation">Sayfa yönü</label>
+        <select id="orientation">
+          <option id="opt-portrait" value="portrait">Dikey</option>
+          <option id="opt-landscape" value="landscape">Yatay</option>
+        </select>
+      </div>
+      <div class="field">
+        <label id="size-label" for="page-size">Sayfa boyutu</label>
+        <select id="page-size">
+          <option value="A4">A4</option>
+          <option value="Letter">Letter</option>
+        </select>
+      </div>
+      <label class="check-row" for="print-bg">
+        <input id="print-bg" type="checkbox" checked />
+        <span id="bg-label">Arka plan grafiklerini dahil et</span>
+      </label>
+    </section>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <div class="actions">
+      <button id="save-pdf" class="primary" type="button">PDF Olarak Kaydet</button>
+      <div class="action-row">
+        <button id="system-print" type="button">Sistem Yazıcısıyla Yazdır</button>
+        <button id="cancel" type="button">İptal</button>
+      </div>
+    </div>
+    <script>
+      (function () {
+        const params = new URLSearchParams(window.location.search);
+        const tabId = params.get('tabId') || '';
+        let tr = (params.get('language') || window.navigator.language || 'tr').toLowerCase() !== 'en';
+
+        const heading = document.getElementById('heading');
+        const pageTitle = document.getElementById('page-title');
+        const pageUrl = document.getElementById('page-url');
+        const orientationLabel = document.getElementById('orientation-label');
+        const orientation = document.getElementById('orientation');
+        const optPortrait = document.getElementById('opt-portrait');
+        const optLandscape = document.getElementById('opt-landscape');
+        const sizeLabel = document.getElementById('size-label');
+        const pageSize = document.getElementById('page-size');
+        const bgLabel = document.getElementById('bg-label');
+        const printBg = document.getElementById('print-bg');
+        const statusEl = document.getElementById('status');
+        const savePdfBtn = document.getElementById('save-pdf');
+        const systemPrintBtn = document.getElementById('system-print');
+        const cancelBtn = document.getElementById('cancel');
+
+        pageTitle.textContent = params.get('title') || '';
+        try {
+          const parsed = new URL(params.get('url') || '');
+          pageUrl.textContent = parsed.hostname + parsed.pathname;
+        } catch {
+          pageUrl.textContent = params.get('url') || '';
+        }
+
+        function applyTheme(theme) {
+          const resolved = theme === 'light' || theme === 'dark'
+            ? theme
+            : (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+          document.documentElement.dataset.theme = resolved;
+        }
+
+        function applyLanguage(language) {
+          tr = language !== 'en';
+          document.documentElement.lang = tr ? 'tr' : 'en';
+          document.title = tr ? 'Yazdır — Bagin Tarayıcı' : 'Print — Bagin Browser';
+          heading.textContent = tr ? 'Yazdır' : 'Print';
+          orientationLabel.textContent = tr ? 'Sayfa yönü' : 'Orientation';
+          optPortrait.textContent = tr ? 'Dikey' : 'Portrait';
+          optLandscape.textContent = tr ? 'Yatay' : 'Landscape';
+          sizeLabel.textContent = tr ? 'Sayfa boyutu' : 'Paper size';
+          bgLabel.textContent = tr ? 'Arka plan grafiklerini dahil et' : 'Include background graphics';
+          savePdfBtn.textContent = tr ? 'PDF Olarak Kaydet' : 'Save as PDF';
+          systemPrintBtn.textContent = tr ? 'Sistem Yazıcısıyla Yazdır' : 'Print with System Printer';
+          cancelBtn.textContent = tr ? 'İptal' : 'Cancel';
+        }
+
+        function setBusy(busy) {
+          savePdfBtn.disabled = busy;
+          systemPrintBtn.disabled = busy;
+          cancelBtn.disabled = busy;
+        }
+
+        function showStatus(message, isError) {
+          statusEl.textContent = message || '';
+          statusEl.classList.toggle('is-error', Boolean(isError));
+        }
+
+        function currentOptions() {
+          return {
+            tabId,
+            landscape: orientation.value === 'landscape',
+            printBackground: printBg.checked,
+            pageSize: pageSize.value === 'Letter' ? 'Letter' : 'A4',
+          };
+        }
+
+        applyTheme(params.get('theme') || 'system');
+        applyLanguage(params.get('language') || window.navigator.language || 'tr');
+
+        savePdfBtn.addEventListener('click', async () => {
+          setBusy(true);
+          showStatus(tr ? 'PDF hazırlanıyor…' : 'Preparing PDF…', false);
+          try {
+            const result = await window.bagini.invoke('print_to_pdf', currentOptions());
+            if (result && result.saved) {
+              await window.bagini.invoke('close_print_dialog');
+              return;
+            }
+            showStatus(result && result.cancelled ? '' : (tr ? 'PDF oluşturulamadı.' : 'Could not create PDF.'), false);
+          } catch (error) {
+            showStatus(String(error), true);
+          } finally {
+            setBusy(false);
+          }
+        });
+
+        systemPrintBtn.addEventListener('click', async () => {
+          setBusy(true);
+          showStatus('', false);
+          try {
+            await window.bagini.invoke('print_system', currentOptions());
+          } catch (error) {
+            showStatus(String(error), true);
+            setBusy(false);
+          }
+        });
+
+        cancelBtn.addEventListener('click', () => {
+          void window.bagini.invoke('close_print_dialog');
+        });
+
+        document.addEventListener('keydown', (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            void window.bagini.invoke('close_print_dialog');
+          }
+        });
+
+        window.bagini.invoke('get_settings').then((settings) => {
+          if (settings && settings.theme) applyTheme(settings.theme);
+          if (settings && settings.language) applyLanguage(settings.language);
+        }).catch(() => {});
+      })();
+    </script>
+  </body>
+</html>

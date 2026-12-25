@@ -11,6 +11,7 @@ const MENU_ICON_PATHS = {
   key: '<circle cx="8" cy="15" r="5"/><path d="m11.5 11.5 8-8L22 6l-2 2 2 2-3 3-2-2-3 3"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 5v5m4-5v5"/>',
   print: '<path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/>',
+  save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
   translate: '<path d="M4 5h10M9 3v2m4 0c-.5 4-3.5 7-7 9m1-5c1 2 3 3.5 5 4.5M14 20l3.5-9 3.5 9m-5.7-3h4.4"/>',
   camera: '<path d="M14 4h-4L8.5 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.5L14 4Z"/><circle cx="12" cy="13" r="3.5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
@@ -34,10 +35,10 @@ export async function renderMenu({ call, tr, esc, shell, close, platform }) {
     ${group(row('new-tab','plus',tr('Yeni sekme','New tab'),platform==='darwin'?'⌘T':'Ctrl+T')+row('new-window','windowPlus',tr('Yeni pencere','New window'),platform==='darwin'?'⌘N':'Ctrl+N'))}
     ${group(zoomRow)}
     ${group(row('bookmarks','bookmark',tr('Yer imleri','Bookmarks'),platform==='darwin'?'⌘⇧O':'Ctrl+Shift+O')+row('history','history',tr('Geçmiş','History'),platform==='darwin'?'⌘Y':'Ctrl+H')+row('downloads','download',tr('İndirilenler','Downloads'),platform==='darwin'?'⌘J':'Ctrl+J')+row('passwords','key',tr('Parolalar','Passwords')))}
-    ${group(row('clear-data','trash',tr('Göz atma verilerini sil','Clear browsing data'),platform==='darwin'?'⌘⇧⌫':'Ctrl+Shift+Del')+row('print','print',tr('Yazdır','Print'),platform==='darwin'?'⌘P':'Ctrl+P',!state.pageActionsEnabled)+row('translate','translate',tr('Çevir','Translate'),'',!state.pageActionsEnabled || !['available','failed'].includes(tab?.translationStatus))+row('screenshot','camera',tr('Ekran görüntüsü','Screenshot'))+row('find','search',tr('Sayfada bul','Find'),platform==='darwin'?'⌘F':'Ctrl+F',!state.pageActionsEnabled))}
+    ${group(row('clear-data','trash',tr('Göz atma verilerini sil','Clear browsing data'),platform==='darwin'?'⌘⇧⌫':'Ctrl+Shift+Del')+row('save-page','save',tr('Sayfayı farklı kaydet','Save page as'),platform==='darwin'?'⌘S':'Ctrl+S',!state.pageActionsEnabled)+row('print','print',tr('Yazdır','Print'),platform==='darwin'?'⌘P':'Ctrl+P',!state.pageActionsEnabled)+row('translate','translate',tr('Çevir','Translate'),'',!state.pageActionsEnabled || !['available','failed'].includes(tab?.translationStatus))+row('screenshot','camera',tr('Ekran görüntüsü','Screenshot'))+row('find','search',tr('Sayfada bul','Find'),platform==='darwin'?'⌘F':'Ctrl+F',!state.pageActionsEnabled))}
     ${group(row('settings','settings',tr('Ayarlar','Settings'))+row('about','info',tr('Hakkında','About')))}
   </div><p class="menu-error" role="status" aria-live="polite"></p>`;
-  shell(tr('Menü','Menu'),tr('Bagin tarayıcı menüsü','Bagin browser menu'),content,'',false,false);
+  shell(tr('Menü','Menu'),tr('Bagin Tarayıcı menüsü','Bagin Browser menu'),content,'',false,false);
   const menu = document.querySelector('.app-menu');
   const items = [...menu.querySelectorAll('.menuitem:not(:disabled)')];
   let index = -1;
@@ -59,6 +60,7 @@ export async function renderMenu({ call, tr, esc, shell, close, platform }) {
       else if (action === 'downloads') await call('open_internal_page', { page: 'downloads' });
       else if (action === 'passwords') await call('open_internal_page', { page: 'passwords' });
       else if (action === 'clear-data') { if (await call('clear_all_data')) close(); }
+      else if (action === 'save-page') await call('save_page');
       else if (action === 'print') await call('print_tab');
       else if (action === 'translate') await call('start_page_translation');
       else if (action === 'screenshot') await call('open_panel', { mode: 'screenshots', anchor: { left: 0, bottom: 0, width: 0 } });

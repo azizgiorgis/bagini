@@ -125,6 +125,7 @@
       "electron/network-error-theme.js",
       "electron/capture-area.html",
       "electron/history.html",
+      "electron/print.html",
       "electron/newtab.html",
       "electron/MPL-2.0.txt",
       "electron/THIRD_PARTY_NOTICES.md",
@@ -180,6 +181,12 @@
       "category": "Network;WebBrowser;",
       "desktop": {
         "entry": {
+          "Name": "Bagin Browser",
+          "Name[tr]": "Bagin Tarayıcı",
+          "GenericName": "Web Browser",
+          "GenericName[tr]": "Web Tarayıcı",
+          "Comment": "Local, privacy-focused desktop web browser",
+          "Comment[tr]": "Yerel ve gizlilik odaklı masaüstü internet tarayıcısı",
           "Actions": "NewWindow;"
         },
         "desktopActions": {
@@ -212,6 +219,7 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
+      "shortcutName": "Bagin Browser",
       "include": "build/installer.nsh"
     },
     "mac": {

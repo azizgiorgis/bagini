@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Bagin — Hakkında</title>
+    <title>Bagin Tarayıcı — Hakkında</title>
     <style>
       :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background: #111318; color: #f3f4f6; --page: #111318; --card: #181a20; --border: #2d3038; --line: #30333b; --text: #f3f4f6; --muted: #b8bbc4; --subtle: #aeb3bd; --quiet: #9499a4; --button: #242730; --button-border: #41454f; --button-text: #e7e9ee; }
       :root[data-color-mode="light"] { color-scheme: light; background: #f3f5f8; color: #20232a; --page: #f3f5f8; --card: #ffffff; --border: #d7dce5; --line: #e0e4eb; --text: #20232a; --muted: #4d5562; --subtle: #566170; --quiet: #606a78; --button: #f4f6f9; --button-border: #cbd2dc; --button-text: #20232a; }
@@ -68,8 +68,8 @@
         : { title: 'Hakkında', version: 'Sürüm', developer: 'Geliştirici', summary: 'Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları sunar.', pages: 'GitHub Pages', support: 'Destek Ol', openSource: 'Bagin, Chromium açık kaynak projesi ve Electron framework\'ü kullanılarak geliştirilmiştir. Bu projeler kendi lisansları kapsamında sunulmaktadır.', licenses: 'Üçüncü taraf lisansları', translationLicense: 'Bergamot Translator ve İngilizce→Türkçe çeviri modeli MPL-2.0 lisanslıdır. Uygulamayla gelen THIRD_PARTY_NOTICES.md ve MPL-2.0.txt dosyalarına bakın.' };
       const display = (value) => value?.trim() || '—';
       document.documentElement.lang = language;
-      document.title = `${query.get('name') || 'Bagin'} — ${labels.title}`;
-      document.getElementById('app-name').textContent = query.get('name') || 'Bagin';
+      document.title = `${query.get('name') || (language === 'en' ? 'Bagin Browser' : 'Bagin Tarayıcı')} — ${labels.title}`;
+      document.getElementById('app-name').textContent = query.get('name') || (language === 'en' ? 'Bagin Browser' : 'Bagin Tarayıcı');
       document.getElementById('version-label').textContent = labels.version;
       document.getElementById('version').textContent = display(query.get('version'));
       document.getElementById('electron-label').textContent = 'Electron';
