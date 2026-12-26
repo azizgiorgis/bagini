@@ -1,0 +1,64 @@
+name: PoC Bergamot en-tr Conversion
+
+on:
+  workflow_dispatch:
+    inputs:
+      parallel_sentences:
+        description: "Number of parallel en-tr sentences for fast_align shortlist"
+        required: false
+        default: "200000"
+      gemm_mode:
+        description: "Quantization mode: both | int8shiftAlphaAll | int8shiftAll"
+        required: false
+        default: "both"
+        type: choice
+        options:
+          - both
+          - int8shiftAlphaAll
+          - int8shiftAll
+
+permissions:
+  contents: read
+
+jobs:
+  convert-en-tr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ make git curl unzip gzip \
+            libopenblas-dev libprotobuf-dev protobuf-compiler \
+            libpcre2-dev libboost-all-dev \
+            python3-numpy python3-sentencepiece
+
+      - name: Cache compiled Marian / alignment binaries
+        uses: actions/cache@v4
+        with:
+          path: tools-bin
+          key: bergamot-conv-tools-ubuntu-${{ hashFiles('scripts/convert-opus-en-tr.sh') }}
+
+      - name: Run conversion script
+        env:
+          WORK_DIR: work-en-tr
+          OUT_DIR: out-en-tr
+          TOOLS_DIR: tools-bin
+          PARALLEL_SENTENCES: ${{ inputs.parallel_sentences }}
+          GEMM_MODE: ${{ inputs.gemm_mode }}
+        run: |
+          bash scripts/convert-opus-en-tr.sh
+
+      - name: Upload PoC artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opus-mt-tiny-en-tr-bergamot-poc
+          path: |
+            out-en-tr/*.gz
+            out-en-tr/manifest.json
+          retention-days: 14
+          if-no-files-found: error
