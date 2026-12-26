@@ -49,6 +49,7 @@
       <div class="actions">
         <a id="pages-link" href="bagini://open-pages" target="_blank" rel="noopener noreferrer">GitHub Pages</a>
         <a id="support-link" href="bagini://open-support" target="_blank" rel="noopener noreferrer">Destek Ol</a>
+        <a id="sponsors-link" href="https://github.com/sponsors/azizgiorgis" target="_blank" rel="noopener noreferrer">GitHub Sponsors</a>
       </div>
     </main>
     <script>
@@ -64,8 +65,8 @@
       if (theme === 'system') media.addEventListener('change', applyTheme);
       const language = query.get('language') === 'en' ? 'en' : 'tr';
       const labels = language === 'en'
-        ? { title: 'About', version: 'Version', developer: 'Developer', summary: 'Bagin is a Chromium-based desktop web browser. It includes tabs, bookmarks, downloads and screenshot tools.', pages: 'GitHub Pages', support: 'Support Bagin', openSource: 'Bagin is built using the open-source Chromium project and Electron framework. These projects are provided under their respective licenses.', licenses: 'Third-party licenses', translationLicense: 'Bergamot Translator and the English-to-Turkish translation model are licensed under MPL-2.0. See THIRD_PARTY_NOTICES.md and MPL-2.0.txt included with the application.' }
-        : { title: 'Hakkında', version: 'Sürüm', developer: 'Geliştirici', summary: 'Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları sunar.', pages: 'GitHub Pages', support: 'Destek Ol', openSource: 'Bagin, Chromium açık kaynak projesi ve Electron framework\'ü kullanılarak geliştirilmiştir. Bu projeler kendi lisansları kapsamında sunulmaktadır.', licenses: 'Üçüncü taraf lisansları', translationLicense: 'Bergamot Translator ve İngilizce→Türkçe çeviri modeli MPL-2.0 lisanslıdır. Uygulamayla gelen THIRD_PARTY_NOTICES.md ve MPL-2.0.txt dosyalarına bakın.' };
+        ? { title: 'About', version: 'Version', developer: 'Developer', summary: 'Bagin is a Chromium-based desktop web browser. It includes tabs, bookmarks, downloads and screenshot tools.', pages: 'GitHub Pages', support: 'Support Bagin', sponsors: 'GitHub Sponsors', openSource: 'Bagin is built using the open-source Chromium project and Electron framework. These projects are provided under their respective licenses.', licenses: 'Third-party licenses', translationLicense: 'Bergamot Translator and the English-to-Turkish translation model are licensed under MPL-2.0. See THIRD_PARTY_NOTICES.md and MPL-2.0.txt included with the application.' }
+        : { title: 'Hakkında', version: 'Sürüm', developer: 'Geliştirici', summary: 'Bagin, Chromium tabanlı bir masaüstü internet tarayıcısıdır. Sekmeler, yer imleri, indirmeler ve ekran görüntüsü araçları sunar.', pages: 'GitHub Pages', support: 'Destek Ol', sponsors: 'GitHub Sponsors', openSource: 'Bagin, Chromium açık kaynak projesi ve Electron framework\'ü kullanılarak geliştirilmiştir. Bu projeler kendi lisansları kapsamında sunulmaktadır.', licenses: 'Üçüncü taraf lisansları', translationLicense: 'Bergamot Translator ve İngilizce→Türkçe çeviri modeli MPL-2.0 lisanslıdır. Uygulamayla gelen THIRD_PARTY_NOTICES.md ve MPL-2.0.txt dosyalarına bakın.' };
       const display = (value) => value?.trim() || '—';
       document.documentElement.lang = language;
       document.title = `${query.get('name') || (language === 'en' ? 'Bagin Browser' : 'Bagin Tarayıcı')} — ${labels.title}`;
@@ -83,6 +84,7 @@
       document.getElementById('translation-license').textContent = labels.translationLicense;
       document.getElementById('pages-link').textContent = labels.pages;
       document.getElementById('support-link').textContent = labels.support;
+      document.getElementById('sponsors-link').textContent = labels.sponsors;
     </script>
   </body>
 </html>

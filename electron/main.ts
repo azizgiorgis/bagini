@@ -108,6 +108,7 @@ let tabsBeforeRecordingPause: { url: string; active: boolean }[] | null = null;
 const pendingDownloadPaths = new Map<number, string>();
 const activeDownloadItems = new Map<number, Electron.DownloadItem>();
 const DONATE_URL = 'https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&src=pl';
+const SPONSORS_URL = 'https://github.com/sponsors/azizgiorgis';
 const PAGES_URL = 'https://azizgiorgis.github.io/bagini/';
 const blockedAdDomains = [
   'doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adnxs.com', 'taboola.com',
@@ -3480,6 +3481,10 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     }
     if (tabs.get(id)?.info.url === 'bagini://about' && details.url === 'bagini://open-support') {
       createTab('bagini://support', relatedTabOptions(id));
+      return { action: 'deny' };
+    }
+    if ((tabs.get(id)?.info.url === 'bagini://support' || tabs.get(id)?.info.url === 'bagini://about') && details.url === SPONSORS_URL) {
+      createTab(SPONSORS_URL, relatedTabOptions(id));
       return { action: 'deny' };
     }
     let currentHost = new URL(url).hostname;

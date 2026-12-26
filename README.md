@@ -49,3 +49,10 @@ Açık kaynak Bagin paketlerinde gömülü bir Google API anahtarı bulunmaz. Bu
 ## Kod imzalama
 
 Windows paketlerinin kaynağı, onay akışı ve mevcut SignPath durumu için [CODE_SIGNING.md](CODE_SIGNING.md) dosyasına bakın.
+
+## Destek
+
+Bagin bağımsız olarak geliştirilen açık kaynaklı bir projedir. Geliştirilmesine destek olmak isterseniz:
+
+- **GitHub Sponsors:** [github.com/sponsors/azizgiorgis](https://github.com/sponsors/azizgiorgis)
+- **Payoneer:** [Bağış sayfasını aç](https://link.payoneer.com/Token?t=3FE8AF04E7C74BA09E1E66F561B0E849&src=pl)
