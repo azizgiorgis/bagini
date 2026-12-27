@@ -246,19 +246,89 @@ if [[ "${GEMM_MODE}" == "int8shiftAlphaAll" || "${GEMM_MODE}" == "both" ]]; then
   DECODE_RC=$?
   set -e
   if [[ "${DECODE_RC}" -eq 0 && -s "${WORK_DIR}/data/quantmults" ]]; then
+    ALPHAS_RAW_NPZ="${WORK_DIR}/model/model.alphas.raw.npz"
+    ALPHAS_NPZ="${WORK_DIR}/model/model.alphas.npz"
+    ALPHAS_BIN="${OUT_DIR}/model.entr.intgemm.alphas.bin"
+    rm -f "${ALPHAS_RAW_NPZ}" "${ALPHAS_NPZ}" "${ALPHAS_BIN}"
+
+    set +e
     python3 "${WORK_DIR}/extract_stats.py" \
       "${WORK_DIR}/data/quantmults" \
       "${MODEL_NPZ}" \
-      "${WORK_DIR}/model/model.alphas.npz"
-    marian-conv \
-      --from "${WORK_DIR}/model/model.alphas.npz" \
-      --to "${OUT_DIR}/model.entr.intgemm.alphas.bin" \
-      --gemm-type intgemm8
-    ALPHA_STATUS="ok"
+      "${ALPHAS_RAW_NPZ}"
+    EXTRACT_RC=$?
+    set -e
+
+    if [[ "${EXTRACT_RC}" -ne 0 || ! -s "${ALPHAS_RAW_NPZ}" ]]; then
+      echo "WARN: extract_stats.py failed (rc=${EXTRACT_RC}); keeping int8shiftAll output if available." >&2
+      ALPHA_STATUS="failed-extract-rc-${EXTRACT_RC}"
+    else
+      set +e
+      python3 - "${ALPHAS_RAW_NPZ}" "${ALPHAS_NPZ}" <<'PY'
+import struct, sys, zipfile
+src_path, dst_path = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(src_path, "r") as zsrc, \
+     zipfile.ZipFile(dst_path, "w", compression=zipfile.ZIP_STORED, allowZip64=False) as zdst:
+    names = zsrc.namelist()
+    if "special:model.yml.npy" not in names:
+        raise RuntimeError("missing special:model.yml.npy in model.alphas.npz")
+    for info in zsrc.infolist():
+        if info.filename.endswith("/"):
+            continue
+        zdst.writestr(info.filename, zsrc.read(info.filename))
+
+# Verify plain 32-bit ZIP_STORED local headers expected by cnpy::npz_load
+with open(dst_path, "rb") as f:
+    count = 0
+    while True:
+        hdr = f.read(30)
+        if len(hdr) < 4:
+            raise RuntimeError("truncated zip archive")
+        sig = struct.unpack("<I", hdr[:4])[0]
+        if sig == 0x02014B50:
+            break
+        if sig != 0x04034B50 or len(hdr) < 30:
+            raise RuntimeError(f"unexpected zip local header sig={hex(sig)}")
+        _, _, flags, comp, _, _, _, csize, usize, nlen, elen = struct.unpack("<IHHHHHIIIHH", hdr)
+        if flags != 0 or comp != 0 or elen != 0 or csize == 0 or csize != usize:
+            raise RuntimeError(f"non-cnpy header: flags={hex(flags)} comp={comp} elen={elen} csize={csize} usize={usize}")
+        f.seek(nlen + csize, 1)
+        count += 1
+print(f"Repacked and verified {count} entries in {dst_path} (ZIP_STORED, no ZIP64/data descriptors).")
+PY
+      REPACK_RC=$?
+      set -e
+
+      if [[ "${REPACK_RC}" -ne 0 || ! -s "${ALPHAS_NPZ}" ]]; then
+        rm -f "${ALPHAS_NPZ}"
+        echo "WARN: model.alphas.npz repack/verification failed (rc=${REPACK_RC}); keeping int8shiftAll output if available." >&2
+        ALPHA_STATUS="failed-repack-rc-${REPACK_RC}"
+      else
+        set +e
+        marian-conv \
+          --from "${ALPHAS_NPZ}" \
+          --to "${ALPHAS_BIN}" \
+          --gemm-type intgemm8
+        CONV_RC=$?
+        set -e
+        if [[ "${CONV_RC}" -eq 0 && -s "${ALPHAS_BIN}" ]]; then
+          ALPHA_STATUS="ok"
+        else
+          rm -f "${ALPHAS_BIN}"
+          echo "WARN: marian-conv for model.alphas.npz failed (rc=${CONV_RC}); keeping int8shiftAll output if available." >&2
+          ALPHA_STATUS="failed-conv-rc-${CONV_RC}"
+        fi
+      fi
+    fi
   else
-    echo "WARN: int8shiftAlphaAll calibration failed (rc=${DECODE_RC}); keeping int8shiftAll output." >&2
-    ALPHA_STATUS="failed-rc-${DECODE_RC}"
+    echo "WARN: int8shiftAlphaAll calibration failed (rc=${DECODE_RC}); keeping int8shiftAll output if available." >&2
+    ALPHA_STATUS="failed-decode-rc-${DECODE_RC}"
   fi
+fi
+
+if [[ ! -s "${OUT_DIR}/model.entr.intgemm.alphas.bin" && ! -s "${OUT_DIR}/model.entr.intgemm.bin" ]]; then
+  echo "ERROR: No quantized model binary was produced (alphaCalibrationStatus=${ALPHA_STATUS})." >&2
+  exit 1
 fi
 
 echo "=== [6/6] Gzip bundle and write manifest.json ==="
