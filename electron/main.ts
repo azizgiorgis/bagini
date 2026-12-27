@@ -463,7 +463,7 @@ function allBrowserTabs() {
 
 function detectTranslationOfferForTab(tab: BrowserTab) {
   const contents = liveTabWebContents(tab);
-  if (!canOfferTranslation(tab) || !contents) { translationPairsByTab.delete(tab.info.id); delete tab.info.translationStatus; return; }
+  if (tab.deferredUrl || !canOfferTranslation(tab) || !contents) { translationPairsByTab.delete(tab.info.id); delete tab.info.translationStatus; return; }
   const tabId = tab.info.id;
   void contents.executeJavaScript(`(() => ({ lang: document.documentElement.lang || '', text: (document.body?.innerText || '').slice(0, 6000) }))()`, true)
     .then((result: { lang?: unknown; text?: unknown }) => {

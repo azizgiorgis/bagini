@@ -499,9 +499,7 @@ function installPasswordHooks() {
   let hasPasswordNode = false;
   let needsPresenceCheck = true;
   let scanTimer: ReturnType<typeof setTimeout> | null = null;
-  let observingVisibility = false;
   const structuralOptions: MutationObserverInit = { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] };
-  const visibilityOptions: MutationObserverInit = { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'hidden', 'disabled', 'style', 'class'] };
   const nodeListMayContainInput = (nodes: NodeList): boolean => {
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
@@ -510,20 +508,11 @@ function installPasswordHooks() {
     }
     return false;
   };
-  let observer: MutationObserver;
-  const syncObserverMode = () => {
-    const wantVisibility = hasPasswordNode && !lastSignature;
-    if (wantVisibility === observingVisibility) return;
-    observingVisibility = wantVisibility;
-    observer.disconnect();
-    observer.observe(document, wantVisibility ? visibilityOptions : structuralOptions);
-  };
   const runScan = () => {
     hasPasswordNode = document.querySelectorAll('input[type="password"]').length > 0;
     needsPresenceCheck = false;
     if (!hasPasswordNode) {
       lastSignature = '';
-      syncObserverMode();
       return;
     }
     const found = fields();
@@ -532,7 +521,6 @@ function installPasswordHooks() {
       lastSignature = signature;
       ipcRenderer.send('bagini:login-form-ready');
     }
-    syncObserverMode();
   };
   const scheduleScan = () => {
     if (scanTimer !== null) return;
@@ -541,7 +529,10 @@ function installPasswordHooks() {
       runScan();
     }, 120);
   };
-  observer = new MutationObserver((records) => {
+  const onFocusIn = (event: FocusEvent) => {
+    if (hasPasswordNode && !lastSignature && event.target instanceof HTMLInputElement) scheduleScan();
+  };
+  const observer = new MutationObserver((records) => {
     let relevant = false;
     for (let i = 0; i < records.length; i++) {
       const record = records[i];
@@ -551,24 +542,20 @@ function installPasswordHooks() {
           relevant = true;
           break;
         }
-      } else if (record.type === 'attributes') {
-        if (record.attributeName === 'type') {
-          needsPresenceCheck = true;
-          relevant = true;
-          break;
-        }
-        if (hasPasswordNode && !lastSignature) {
-          relevant = true;
-          break;
-        }
+      } else if (record.type === 'attributes' && record.attributeName === 'type') {
+        needsPresenceCheck = true;
+        relevant = true;
+        break;
       }
     }
     if (relevant || needsPresenceCheck) scheduleScan();
   });
   observer.observe(document, structuralOptions);
+  document.addEventListener('focusin', onFocusIn, true);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', runScan, { once: true }); else runScan();
   window.addEventListener('pagehide', () => {
     observer.disconnect();
+    document.removeEventListener('focusin', onFocusIn, true);
     if (scanTimer !== null) { clearTimeout(scanTimer); scanTimer = null; }
   }, { once: true });
 }
