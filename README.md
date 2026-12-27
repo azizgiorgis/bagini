@@ -51,6 +51,10 @@ Sayfa ve seçili metin çevirisi **Bergamot Translator WASM** çalışma zamanı
 - **`tr→en`:** Mozilla `tiny` modeli (`MPL-2.0`).
 - Tüm model dosyaları kullanım öncesinde sabit SHA-256 özetleriyle doğrulanır. Ayrıntılı lisans ve dönüşüm bilgileri için [electron/THIRD_PARTY_NOTICES.md](electron/THIRD_PARTY_NOTICES.md) dosyasına bakın.
 
+### Performans ve kaynak kullanımı
+
+Boşta CPU ve fan yükünü azaltmak için `0.1.96` ile birlikte preload DOM gözlemcileri (`MutationObserver`) kısıtlanır/toplu işlenir, arka plana alınan veya küçültülen sekmelerde `setVisible(false)` + `setBackgroundThrottling(true)` uygulanır ve X11 başlatıcı ekranında katmanlı `backdrop-filter: blur()` geçişleri kaldırılmıştır.
+
 ### Kaynak koddan derleme
 
 Node.js 22.12 veya üzeri gerekir. Depoyu klonladıktan sonra proje dizininde çalıştırın:
@@ -137,6 +141,10 @@ Page and selected-text translation run fully offline on your device using the **
 - **`en→tr`:** Bundled `int8shiftAlphaAll` quantized model and lexical shortlist derived from [`Helsinki-NLP/opus-mt_tiny_eng-tur`](https://huggingface.co/Helsinki-NLP/opus-mt_tiny_eng-tur) (`Apache-2.0`).
 - **`tr→en`:** Mozilla `tiny` model (`MPL-2.0`).
 - Every bundled model file is verified against pinned SHA-256 hashes before use. See [electron/THIRD_PARTY_NOTICES.md](electron/THIRD_PARTY_NOTICES.md) for license and modification details.
+
+### Performance & idle resource usage
+
+Starting in `0.1.96`, preload `MutationObserver` scans are throttled and batched, background or minimized tabs explicitly apply `setVisible(false)` + `setBackgroundThrottling(true)`, and redundant stacked `backdrop-filter: blur()` passes on the X11 launcher page are removed to reduce idle CPU and fan usage.
 
 ### Build from source
 
