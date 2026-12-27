@@ -496,10 +496,50 @@ function installPasswordHooks() {
   document.addEventListener('keydown', (event) => { if (event.key === 'Enter') { const target = event.target; trySubmit(target instanceof HTMLInputElement ? target.form : null); } }, true);
   document.addEventListener('click', (event) => { const target = event.target instanceof Element ? event.target.closest('button,input[type=submit]') : null; if (!target) return; const form = (target as HTMLButtonElement).form ?? target.closest('form'); if (form) trySubmit(form); }, true);
   let lastSignature = '';
-  const scan = () => { const found = fields(); const signature = `${Boolean(found.username)}:${Boolean(found.password)}`; if (found.password && signature !== lastSignature) { lastSignature = signature; ipcRenderer.send('bagini:login-form-ready'); } };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scan, { once: true }); else scan();
-  const observer = new MutationObserver(scan); observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'hidden', 'disabled', 'style', 'class'] });
-  window.addEventListener('pagehide', () => observer.disconnect(), { once: true });
+  let hasPasswordNode = false;
+  let needsPresenceCheck = true;
+  let scanTimer: ReturnType<typeof setTimeout> | null = null;
+  const runScan = () => {
+    hasPasswordNode = document.querySelectorAll('input[type="password"]').length > 0;
+    needsPresenceCheck = false;
+    if (!hasPasswordNode) return;
+    const found = fields();
+    const signature = `${Boolean(found.username)}:${Boolean(found.password)}`;
+    if (found.password && signature !== lastSignature) {
+      lastSignature = signature;
+      ipcRenderer.send('bagini:login-form-ready');
+    }
+  };
+  const scheduleScan = () => {
+    if (scanTimer !== null) return;
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      runScan();
+    }, 120);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', runScan, { once: true }); else runScan();
+  const observer = new MutationObserver((records) => {
+    let structuralOrType = false;
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i];
+      if ((record.type === 'childList' && (record.addedNodes.length > 0 || record.removedNodes.length > 0))
+        || (record.type === 'attributes' && record.attributeName === 'type')) {
+        structuralOrType = true;
+        break;
+      }
+    }
+    if (structuralOrType) {
+      needsPresenceCheck = true;
+      scheduleScan();
+      return;
+    }
+    if (hasPasswordNode || needsPresenceCheck) scheduleScan();
+  });
+  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'hidden', 'disabled', 'style', 'class'] });
+  window.addEventListener('pagehide', () => {
+    observer.disconnect();
+    if (scanTimer !== null) { clearTimeout(scanTimer); scanTimer = null; }
+  }, { once: true });
 }
 
 function installCtrlWheelZoomHook() {
@@ -521,7 +561,33 @@ function installPageTranslationHooks() {
   let records = new Map<string, TextRecord>();
   const originals = new Map<string, Original>();
   let observer: MutationObserver | null = null;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  const pendingRoots = new Set<Node>();
   let debugEnabled = false;
+  const flushPending = () => {
+    flushTimer = null;
+    if (!requestId || document.hidden || pendingRoots.size === 0) return;
+    const roots = [...pendingRoots];
+    pendingRoots.clear();
+    const added: Text[] = [];
+    for (const root of roots) {
+      if (!root.isConnected) continue;
+      if (root instanceof Text) added.push(root);
+      else if (root instanceof Element) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let current: Node | null;
+        while ((current = walker.nextNode())) if (current instanceof Text) added.push(current);
+      }
+    }
+    if (added.length > 0) sendNodes(added, requestId);
+  };
+  const scheduleFlush = () => {
+    if (!requestId || document.hidden || flushTimer !== null) return;
+    flushTimer = setTimeout(flushPending, 150);
+  };
+  const onTranslationVisibilityChange = () => {
+    if (!document.hidden && requestId && pendingRoots.size > 0) scheduleFlush();
+  };
   const dbg = (stage: string, detail?: string) => {
     if (!debugEnabled) return;
     try { ipcRenderer.send('bagini:translation:debug', { stage, detail }); } catch { /* ignore */ }
@@ -549,18 +615,19 @@ function installPageTranslationHooks() {
     while ((current = walker.nextNode())) if (current instanceof Text) nodes.push(current);
     sendNodes(nodes, id, true);
     observer?.disconnect();
+    pendingRoots.clear();
+    if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
     observer = new MutationObserver((recordsList) => {
-      const added: Text[] = [];
-      for (const record of recordsList) for (const root of record.addedNodes) {
-        if (root instanceof Text) added.push(root);
-        else if (root instanceof Element) {
-          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-          let current: Node | null; while ((current = walker.nextNode())) if (current instanceof Text) added.push(current);
+      if (!requestId) return;
+      for (const record of recordsList) {
+        for (const root of record.addedNodes) {
+          if (root instanceof Text || root instanceof Element) pendingRoots.add(root);
         }
       }
-      if (requestId) sendNodes(added, requestId);
+      if (pendingRoots.size > 0) scheduleFlush();
     });
     observer.observe(document.body ?? document.documentElement, { childList: true, subtree: true });
+    document.addEventListener('visibilitychange', onTranslationVisibilityChange);
   };
   ipcRenderer.on('bagini:translation:start', (_event, payload: { requestId?: unknown; debug?: unknown }) => {
     if (typeof payload?.requestId !== 'string') return;
@@ -581,7 +648,15 @@ function installPageTranslationHooks() {
       record.node.data = item.text;
     }
   });
-  const stop = () => { observer?.disconnect(); observer = null; requestId = null; };
+  const stop = () => {
+    observer?.disconnect();
+    observer = null;
+    requestId = null;
+    pendingRoots.clear();
+    if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
+    document.removeEventListener('visibilitychange', onTranslationVisibilityChange);
+  };
+  window.addEventListener('pagehide', stop);
   ipcRenderer.on('bagini:translation:cancel', stop);
   ipcRenderer.on('bagini:translation:restore', () => {
     stop();

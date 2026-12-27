@@ -1783,7 +1783,11 @@ function activateTab(id: string) {
   if (previous && previous.info.id !== id) { closeAddressSuggestions(); closeSelectedTranslation(previous.info.id); }
   if (previous && previous.info.id !== id && findBarTabId === previous.info.id) closeFindBar();
   if (previous && previous.info.id !== id) cancelPermissionPromptForTab(previous.info.id);
-  if (previous && previous !== next && liveTabWebContents(previous)) mainWindow.contentView.removeChildView(previous.view);
+  if (previous && previous !== next && liveTabWebContents(previous)) {
+    previous.view.setVisible(false);
+    previous.view.webContents.setBackgroundThrottling(true);
+    mainWindow.contentView.removeChildView(previous.view);
+  }
   if (previous !== next) mainWindow.contentView.addChildView(next.view);
   if (previous && previous.info.id !== id) {
     certificateApprovals.delete(previous.info.id);
@@ -3342,6 +3346,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
+      backgroundThrottling: true,
       webviewTag: false,
       disableHtmlFullscreenWindowResize: false,
     },
@@ -3356,6 +3361,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   const createdTab = tabs.get(id)!;
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
+  contents.setBackgroundThrottling(true);
   if (!options.localFile) {
     watchNativeFrameIdentityReset(contents);
     configureClientHints(contents, loadUrl);
@@ -3746,7 +3752,11 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   });
 
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
-  if (previous && liveTabWebContents(previous)) mainWindow.contentView.removeChildView(previous.view);
+  if (previous && liveTabWebContents(previous)) {
+    previous.view.setVisible(false);
+    previous.view.webContents.setBackgroundThrottling(true);
+    mainWindow.contentView.removeChildView(previous.view);
+  }
   mainWindow.contentView.addChildView(view);
   activeTabId = id;
   layoutTabs();
@@ -5400,7 +5410,33 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
   const repositionSuggestions = () => repositionAddressSuggestions();
   screen.on('display-metrics-changed', repositionSuggestions);
   openedMainWindow.on('move', repositionSuggestions);
-  openedMainWindow.on('restore', repositionSuggestions);
+  const getContextActiveTab = () => {
+    const id = activeWindowContext === context ? activeTabId : context.state.activeTabId;
+    const map = activeWindowContext === context ? tabs : context.state.tabs;
+    return id ? map.get(id) : undefined;
+  };
+  const hideContextActiveTab = () => {
+    const active = getContextActiveTab();
+    if (active && liveTabWebContents(active)) {
+      active.view.setVisible(false);
+      active.view.webContents.setBackgroundThrottling(true);
+    }
+  };
+  const restoreContextActiveTab = () => {
+    if (activeWindowContext === context) {
+      layoutTabs();
+    } else {
+      const active = getContextActiveTab();
+      if (active && liveTabWebContents(active)) {
+        active.view.setVisible(!context.state.capturePreviewVisible && !context.state.rendererContentOverlayVisible);
+      }
+    }
+    repositionSuggestions();
+  };
+  openedMainWindow.on('minimize', hideContextActiveTab);
+  openedMainWindow.on('hide', hideContextActiveTab);
+  openedMainWindow.on('restore', restoreContextActiveTab);
+  openedMainWindow.on('show', restoreContextActiveTab);
   openedMainWindow.on('enter-full-screen', repositionSuggestions);
   openedMainWindow.on('leave-full-screen', repositionSuggestions);
   openedMainWindow.on('system-context-menu', (event) => event.preventDefault());
