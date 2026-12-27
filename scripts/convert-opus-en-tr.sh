@@ -32,7 +32,9 @@ PIN_SPM_SHA256="fe55e84b94d17b424eafba19d1e4815a90b23cd52138b9cdb1072d1b65c9795c
 MARIAN_REPO="https://github.com/browsermt/marian-dev.git"
 MARIAN_REF="master"
 FAST_ALIGN_REPO="https://github.com/clab/fast_align.git"
-EXTRACT_LEX_REPO="https://github.com/browsermt/extract-lex.git"
+EXTRACT_LEX_REPO="${EXTRACT_LEX_REPO:-https://github.com/marian-nmt/extract-lex.git}"
+EXTRACT_LEX_REF="${EXTRACT_LEX_REF:-42fa605b53f32eaf6c6e0b5677255c21c91b3d49}"
+EXTRACT_LEX_TARBALL_URL="${EXTRACT_LEX_TARBALL_URL:-https://github.com/marian-nmt/extract-lex/archive/${EXTRACT_LEX_REF}.tar.gz}"
 MOZ_EXTRACT_STATS_URL="https://raw.githubusercontent.com/mozilla/translations/main/pipeline/quantize/extract_stats.py"
 MOZ_PRUNE_SHORTLIST_URL="https://raw.githubusercontent.com/mozilla/translations/main/pipeline/alignments/prune_shortlist.py"
 
@@ -41,6 +43,7 @@ TOOLS_DIR="$(cd "${TOOLS_DIR}" && pwd)"
 WORK_DIR="$(cd "${WORK_DIR}" && pwd)"
 OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
 export PATH="${TOOLS_DIR}:${PATH}"
+export GIT_TERMINAL_PROMPT=0
 
 verify_sha256() {
   local file="$1"
@@ -103,14 +106,29 @@ if ! command -v fast_align >/dev/null 2>&1 || ! command -v atools >/dev/null 2>&
 fi
 
 if ! command -v extract_lex >/dev/null 2>&1; then
-  if [[ ! -d "${WORK_DIR}/src/extract-lex/.git" ]]; then
-    git clone --depth 1 "${EXTRACT_LEX_REPO}" "${WORK_DIR}/src/extract-lex"
+  EXTRACT_LEX_SRC="${WORK_DIR}/src/extract-lex"
+  if [[ ! -f "${EXTRACT_LEX_SRC}/CMakeLists.txt" ]]; then
+    rm -rf "${EXTRACT_LEX_SRC}"
+    if ! GIT_TERMINAL_PROMPT=0 git clone --depth 1 "${EXTRACT_LEX_REPO}" "${EXTRACT_LEX_SRC}"; then
+      echo "WARN: git clone failed for ${EXTRACT_LEX_REPO}; trying tarball fallback ${EXTRACT_LEX_TARBALL_URL}" >&2
+      rm -rf "${EXTRACT_LEX_SRC}"
+      mkdir -p "${EXTRACT_LEX_SRC}"
+      EXTRACT_LEX_TGZ="${WORK_DIR}/src/extract-lex.tar.gz"
+      if ! curl -fL --retry 3 -o "${EXTRACT_LEX_TGZ}" "${EXTRACT_LEX_TARBALL_URL}" \
+        || ! tar -xzf "${EXTRACT_LEX_TGZ}" -C "${EXTRACT_LEX_SRC}" --strip-components=1 \
+        || [[ ! -f "${EXTRACT_LEX_SRC}/CMakeLists.txt" ]]; then
+        rm -rf "${EXTRACT_LEX_SRC}" "${EXTRACT_LEX_TGZ}"
+        echo "ERROR: Could not fetch extract-lex from ${EXTRACT_LEX_REPO} or tarball ${EXTRACT_LEX_TARBALL_URL}." >&2
+        exit 1
+      fi
+      rm -f "${EXTRACT_LEX_TGZ}"
+    fi
   fi
-  cmake -S "${WORK_DIR}/src/extract-lex" -B "${WORK_DIR}/src/extract-lex/build" -G Ninja \
+  cmake -S "${EXTRACT_LEX_SRC}" -B "${EXTRACT_LEX_SRC}/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-  cmake --build "${WORK_DIR}/src/extract-lex/build" -j"$(nproc)"
-  cp "${WORK_DIR}/src/extract-lex/build/extract_lex" "${TOOLS_DIR}/"
+  cmake --build "${EXTRACT_LEX_SRC}/build" -j"$(nproc)"
+  cp "${EXTRACT_LEX_SRC}/build/extract_lex" "${TOOLS_DIR}/"
 fi
 
 curl -fL --retry 3 -o "${WORK_DIR}/extract_stats.py" "${MOZ_EXTRACT_STATS_URL}"
