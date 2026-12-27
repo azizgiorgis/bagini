@@ -4,13 +4,13 @@ import path from 'node:path';
 
 export type TranslationPair = 'en-tr' | 'tr-en';
 export type TranslationLanguage = 'en' | 'tr';
-export const TRANSLATION_MODELS: Record<TranslationPair, { from: TranslationLanguage; to: TranslationLanguage; files: readonly { key: string; file: string; bytes: number; sha256: string; uncompressedSha256: string }[] }> = {
-  'en-tr': { from: 'en', to: 'tr', files: [
-    { key: 'shortlist', file: 'lex.50.50.entr.s2t.bin.gz', bytes: 1_546_258, sha256: 'cf74d4edec0b51affd30a43e6bd2c2274bf4ce7fd54c24fd293db2c5c4bf043d', uncompressedSha256: '' },
-    { key: 'model', file: 'model.entr.intgemm.alphas.bin.gz', bytes: 13_159_314, sha256: '52d10136b1a4804879989aa9ee146e83ced75aa0ce2d371b4e582473ed6b9020', uncompressedSha256: 'ea3cd4ee09de190df265c78d84260e277a9a8a3ddff05eb55d72afe7fc0fdbf4' },
-    { key: 'vocab', file: 'vocab.entr.spm.gz', bytes: 395_473, sha256: '01e55973e65a34c5efbdce3968857d4e53998b4bef131c5125a19f8e44d8f87c', uncompressedSha256: '' },
+export const TRANSLATION_MODELS: Record<TranslationPair, { from: TranslationLanguage; to: TranslationLanguage; gemmPrecision: 'int8shiftAlphaAll' | 'int8shiftAll'; files: readonly { key: string; file: string; bytes: number; sha256: string; uncompressedSha256: string }[] }> = {
+  'en-tr': { from: 'en', to: 'tr', gemmPrecision: 'int8shiftAlphaAll', files: [
+    { key: 'shortlist', file: 'lex.50.50.entr.s2t.bin.gz', bytes: 332_407, sha256: 'a456b214a28349fe17e858fd35fa957f9966930423f74032d52e94dd22b0aeaf', uncompressedSha256: '' },
+    { key: 'model', file: 'model.entr.intgemm.alphas.bin.gz', bytes: 14_129_267, sha256: 'f7172f35b77adc04f4a07f1e04564587864a22bc36f59127c07e907515dc9608', uncompressedSha256: 'f372e6504405ba324242e0711dd0d9fa5270e5a1b34f903d4f40291104efbe3a' },
+    { key: 'vocab', file: 'vocab.entr.spm.gz', bytes: 415_653, sha256: 'dd362bccb2d124d60e6450c020d48bde4ffe9a0447d4e62ef142b37b2519e532', uncompressedSha256: '' },
   ] },
-  'tr-en': { from: 'tr', to: 'en', files: [
+  'tr-en': { from: 'tr', to: 'en', gemmPrecision: 'int8shiftAlphaAll', files: [
     { key: 'shortlist', file: 'lex.50.50.tren.s2t.bin.gz', bytes: 2_470_683, sha256: 'e06304247fc4dfd55fcab21bfc9656a28f81fcf8efb2ccb0a5796b296bfeac1b', uncompressedSha256: '' },
     { key: 'model', file: 'model.tren.intgemm.alphas.bin.gz', bytes: 12_362_908, sha256: '0939c2d12325a2f80a92d3c3ddaf718510837d03ee59303aa963b179368ec68a', uncompressedSha256: 'bd18594ac5a7f1d9997e7ea5bd80272082219cf8b1ce604766e4f207eb86abbf' },
     { key: 'vocab', file: 'vocab.tren.spm.gz', bytes: 409_060, sha256: 'dfa22c3d15a6bdfb7765edc9e42c77daff8597a9ebe088fe886094ff0baeaef1', uncompressedSha256: '' },

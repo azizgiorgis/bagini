@@ -90,7 +90,7 @@ class LocalBacking extends TranslatorBacking {
       debugTranslationLog('backing-read-ok', `key=${key} compressed=${compressed.length} expanded=${expanded.length}`);
       return bytes(expanded);
     };
-    const loaded = { model: read('model'), shortlist: read('shortlist'), vocabs: [read('vocab')], config: { 'gemm-precision': 'int8shiftAlphaAll' } };
+    const loaded = { model: read('model'), shortlist: read('shortlist'), vocabs: [read('vocab')], config: { 'gemm-precision': TRANSLATION_MODELS[this.pair].gemmPrecision } };
     debugTranslationLog('backing-loadModel-done', `pair=${this.pair} durationMs=${Date.now() - startedAt}`);
     return loaded;
   }

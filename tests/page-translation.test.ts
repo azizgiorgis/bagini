@@ -33,7 +33,7 @@ test('model roots resolve to app resources in development and process resources 
 });
 
 test('both compressed model pairs are present, pinned, and the primary model payload is bundled', () => {
-  assert.equal(EMBEDDED_MODEL_TOTAL_BYTES, 30_343_696);
+  assert.equal(EMBEDDED_MODEL_TOTAL_BYTES, 30_119_978);
   for (const [pair, model] of Object.entries(TRANSLATION_MODELS)) {
     assert.equal(model.files.length, 3);
     for (const file of model.files) {
