@@ -77,7 +77,8 @@ if ! command -v marian-conv >/dev/null 2>&1 || ! command -v marian-decoder >/dev
   if [[ ! -d "${WORK_DIR}/src/marian-dev/.git" ]]; then
     git clone --depth 1 --branch "${MARIAN_REF}" "${MARIAN_REPO}" "${WORK_DIR}/src/marian-dev"
   fi
-  cmake -S "${WORK_DIR}/src/marian-dev" -B "${WORK_DIR}/src/marian-dev/build" -G Ninja \
+  python3 -c 'from pathlib import Path; f = Path("'${WORK_DIR}/src/marian-dev/src/microsoft/quicksand.h'"); t = f.read_text(); f.write_text("#include <cstdint>\n" + t) if "#include <cstdint>" not in t else None'
+  cmake -S "${WORK_DIR}/src/marian-dev" -B "${WORK_DIR}/src/marian-dev/build" -G Ninja -DCMAKE_CXX_FLAGS="-Wno-error" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCOMPILE_CUDA=off \
