@@ -73,6 +73,7 @@ const defaultShortcuts: Omit<LauncherShortcut, 'id'>[] = [
 
 export class LocalDatabase {
   private readonly db: DatabaseSync;
+  private cachedSettings: Settings | null = null;
 
   constructor(directory: string) {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -163,10 +164,13 @@ export class LocalDatabase {
   }
 
   settings(): Settings {
+    if (this.cachedSettings) {
+      return { ...this.cachedSettings, translationNeverSites: [...this.cachedSettings.translationNeverSites] };
+    }
     const rows = this.db.prepare('SELECT key,value FROM settings').all() as { key: string; value: string }[];
     const values = new Map(rows.map((row) => [row.key, row.value]));
     const language = values.get('language') === 'en' ? 'en' : 'tr';
-    return {
+    const parsed: Settings = {
       searchEngine: values.get('search_engine') ?? DEFAULT_SEARCH_ENGINE,
       clearDataOnClose: (values.get('clear_data_on_close') ?? String(DEFAULT_CLEAR_DATA_ON_CLOSE)) === 'true',
       adBlockEnabled: values.get('ad_block_enabled') !== 'false',
@@ -202,6 +206,8 @@ export class LocalDatabase {
       manualLocationLabel: (values.get('manual_location_label') ?? '').slice(0, MAX_MANUAL_LOCATION_LABEL_LENGTH),
       webauthnEnabled: values.get('webauthn_enabled') === 'true',
     };
+    this.cachedSettings = parsed;
+    return { ...parsed, translationNeverSites: [...parsed.translationNeverSites] };
   }
 
   updateSettings(values: Partial<Settings>): Settings {
@@ -249,6 +255,7 @@ export class LocalDatabase {
     if (values.manualLocationAccuracy !== undefined) set.run('manual_location_accuracy', String(values.manualLocationAccuracy));
     if (values.manualLocationLabel !== undefined) set.run('manual_location_label', values.manualLocationLabel.trim().slice(0, MAX_MANUAL_LOCATION_LABEL_LENGTH));
     if (values.webauthnEnabled !== undefined) set.run('webauthn_enabled', String(values.webauthnEnabled));
+    this.cachedSettings = null;
     return this.settings();
   }
 
@@ -640,6 +647,7 @@ export class LocalDatabase {
     for (const engine of defaultEngines) this.db.prepare('INSERT OR IGNORE INTO search_engines(id,name,template,built_in) VALUES (?,?,?,1)').run(engine.id, engine.name, engine.template);
     const addShortcut = this.db.prepare('INSERT INTO launcher_shortcuts(title,url) VALUES (?,?)');
     for (const shortcut of defaultShortcuts) addShortcut.run(shortcut.title, shortcut.url);
+    this.cachedSettings = null;
     this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   }
 
@@ -677,9 +685,13 @@ export class LocalDatabase {
   }
   setSitePermissionDefault(permission: SitePermissionName, setting: 'ask' | 'block'): void {
     this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(`site_permission_default:${permission}`, setting);
+    this.cachedSettings = null;
   }
   thirdPartyCookiesBlocked(): boolean { const row = this.db.prepare("SELECT value FROM settings WHERE key='block_third_party_cookies'").get() as { value: string } | undefined; return row?.value === 'true'; }
-  setThirdPartyCookiesBlocked(blocked: boolean): void { this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('block_third_party_cookies', String(blocked)); }
+  setThirdPartyCookiesBlocked(blocked: boolean): void {
+    this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('block_third_party_cookies', String(blocked));
+    this.cachedSettings = null;
+  }
   recordVisit(title: string, url: string, record = true): number | null {
     if (!record) return null;
     const result = this.db.prepare('INSERT INTO history(title,url) VALUES (?,?)').run(title, url);

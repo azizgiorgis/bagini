@@ -499,16 +499,40 @@ function installPasswordHooks() {
   let hasPasswordNode = false;
   let needsPresenceCheck = true;
   let scanTimer: ReturnType<typeof setTimeout> | null = null;
+  let observingVisibility = false;
+  const structuralOptions: MutationObserverInit = { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] };
+  const visibilityOptions: MutationObserverInit = { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'hidden', 'disabled', 'style', 'class'] };
+  const nodeListMayContainInput = (nodes: NodeList): boolean => {
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (node instanceof HTMLInputElement) return true;
+      if (node instanceof Element && node.getElementsByTagName('input').length > 0) return true;
+    }
+    return false;
+  };
+  let observer: MutationObserver;
+  const syncObserverMode = () => {
+    const wantVisibility = hasPasswordNode && !lastSignature;
+    if (wantVisibility === observingVisibility) return;
+    observingVisibility = wantVisibility;
+    observer.disconnect();
+    observer.observe(document, wantVisibility ? visibilityOptions : structuralOptions);
+  };
   const runScan = () => {
     hasPasswordNode = document.querySelectorAll('input[type="password"]').length > 0;
     needsPresenceCheck = false;
-    if (!hasPasswordNode) return;
+    if (!hasPasswordNode) {
+      lastSignature = '';
+      syncObserverMode();
+      return;
+    }
     const found = fields();
     const signature = `${Boolean(found.username)}:${Boolean(found.password)}`;
     if (found.password && signature !== lastSignature) {
       lastSignature = signature;
       ipcRenderer.send('bagini:login-form-ready');
     }
+    syncObserverMode();
   };
   const scheduleScan = () => {
     if (scanTimer !== null) return;
@@ -517,25 +541,32 @@ function installPasswordHooks() {
       runScan();
     }, 120);
   };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', runScan, { once: true }); else runScan();
-  const observer = new MutationObserver((records) => {
-    let structuralOrType = false;
+  observer = new MutationObserver((records) => {
+    let relevant = false;
     for (let i = 0; i < records.length; i++) {
       const record = records[i];
-      if ((record.type === 'childList' && (record.addedNodes.length > 0 || record.removedNodes.length > 0))
-        || (record.type === 'attributes' && record.attributeName === 'type')) {
-        structuralOrType = true;
-        break;
+      if (record.type === 'childList') {
+        if (nodeListMayContainInput(record.addedNodes) || (hasPasswordNode && nodeListMayContainInput(record.removedNodes))) {
+          needsPresenceCheck = true;
+          relevant = true;
+          break;
+        }
+      } else if (record.type === 'attributes') {
+        if (record.attributeName === 'type') {
+          needsPresenceCheck = true;
+          relevant = true;
+          break;
+        }
+        if (hasPasswordNode && !lastSignature) {
+          relevant = true;
+          break;
+        }
       }
     }
-    if (structuralOrType) {
-      needsPresenceCheck = true;
-      scheduleScan();
-      return;
-    }
-    if (hasPasswordNode || needsPresenceCheck) scheduleScan();
+    if (relevant || needsPresenceCheck) scheduleScan();
   });
-  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'hidden', 'disabled', 'style', 'class'] });
+  observer.observe(document, structuralOptions);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', runScan, { once: true }); else runScan();
   window.addEventListener('pagehide', () => {
     observer.disconnect();
     if (scanTimer !== null) { clearTimeout(scanTimer); scanTimer = null; }
@@ -563,6 +594,7 @@ function installPageTranslationHooks() {
   let observer: MutationObserver | null = null;
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   const pendingRoots = new Set<Node>();
+  let overflowedWhileHidden = false;
   let debugEnabled = false;
   const flushPending = () => {
     flushTimer = null;
@@ -586,7 +618,18 @@ function installPageTranslationHooks() {
     flushTimer = setTimeout(flushPending, 150);
   };
   const onTranslationVisibilityChange = () => {
-    if (!document.hidden && requestId && pendingRoots.size > 0) scheduleFlush();
+    if (document.hidden || !requestId) return;
+    if (overflowedWhileHidden) {
+      overflowedWhileHidden = false;
+      pendingRoots.clear();
+      const nodes: Text[] = [];
+      const walker = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_TEXT);
+      let current: Node | null;
+      while ((current = walker.nextNode())) if (current instanceof Text) nodes.push(current);
+      if (nodes.length > 0) sendNodes(nodes, requestId);
+      return;
+    }
+    if (pendingRoots.size > 0) scheduleFlush();
   };
   const dbg = (stage: string, detail?: string) => {
     if (!debugEnabled) return;
@@ -616,12 +659,25 @@ function installPageTranslationHooks() {
     sendNodes(nodes, id, true);
     observer?.disconnect();
     pendingRoots.clear();
+    overflowedWhileHidden = false;
     if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
     observer = new MutationObserver((recordsList) => {
       if (!requestId) return;
+      if (document.hidden && pendingRoots.size >= 500) {
+        overflowedWhileHidden = true;
+        pendingRoots.clear();
+        return;
+      }
       for (const record of recordsList) {
         for (const root of record.addedNodes) {
-          if (root instanceof Text || root instanceof Element) pendingRoots.add(root);
+          if (root instanceof Text || root instanceof Element) {
+            if (document.hidden && pendingRoots.size >= 500) {
+              overflowedWhileHidden = true;
+              pendingRoots.clear();
+              return;
+            }
+            pendingRoots.add(root);
+          }
         }
       }
       if (pendingRoots.size > 0) scheduleFlush();
@@ -653,6 +709,7 @@ function installPageTranslationHooks() {
     observer = null;
     requestId = null;
     pendingRoots.clear();
+    overflowedWhileHidden = false;
     if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
     document.removeEventListener('visibilitychange', onTranslationVisibilityChange);
   };

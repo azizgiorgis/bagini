@@ -88,7 +88,7 @@ const networkErrorPagePath = path.resolve(here, '../electron/network-error.html'
 let TOOLBAR_HEIGHT = 90;
 const PAGE_ZOOM_LEVELS = [0.25, 0.3, 0.4, 0.5, 0.6, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const sharedSessionPartition = 'persist:bagini';
-type BrowserTab = { info: TabInfo; view: WebContentsView; openerTabId?: string; isLoading: boolean; refreshSequence: number; localFile?: boolean };
+type BrowserTab = { info: TabInfo; view: WebContentsView; openerTabId?: string; isLoading: boolean; refreshSequence: number; localFile?: boolean; deferredUrl?: string };
 let tabs = new Map<string, BrowserTab>();
 type CertificateWarning = { tabId: string; url: string; error: string; errorCode: string; errorKind: 'offline' | 'dns' | 'tls' | 'other'; httpFallbackAllowed: boolean; host: string; fingerprint: string; previousUrl: string | null; kind: 'certificate' | 'connection' };
 type CertificateApproval = { fingerprint: string };
@@ -246,7 +246,7 @@ function reloadExternalWebTabsAcrossWindows(): number {
   let reloaded = 0;
   for (const context of browserWindowContexts.values()) {
     for (const tab of context.state.tabs.values()) {
-      if (!isExternalWebTabUrl(tab.info.url) || context.state.networkErrorPageTabs.has(tab.info.id)) continue;
+      if (tab.deferredUrl || !isExternalWebTabUrl(tab.info.url) || context.state.networkErrorPageTabs.has(tab.info.id)) continue;
       const contents = liveTabWebContents(tab);
       if (!contents) continue;
       contents.reloadIgnoringCache();
@@ -1140,18 +1140,22 @@ function watchNativeFrameIdentityReset(contents: Electron.WebContents) {
   });
 }
 
+const COMPOUND_COOKIE_SUFFIXES = new Set(['co.uk', 'org.uk', 'ac.uk', 'com.au', 'net.au', 'org.au', 'co.jp', 'com.br', 'com.tr', 'org.tr', 'net.tr', 'gov.tr', 'co.nz', 'co.in', 'com.cn']);
+
 function cookieSiteKey(value: string): string | null {
   try {
     const labels = new URL(value).hostname.toLowerCase().replace(/\.$/, '').split('.').filter(Boolean);
     if (labels.length < 2) return labels[0] ?? null;
     const suffix = labels.slice(-2).join('.');
-    const compoundSuffixes = new Set(['co.uk', 'org.uk', 'ac.uk', 'com.au', 'net.au', 'org.au', 'co.jp', 'com.br', 'com.tr', 'org.tr', 'net.tr', 'gov.tr', 'co.nz', 'co.in', 'com.cn']);
-    return labels.slice(-(compoundSuffixes.has(suffix) ? 3 : 2)).join('.');
+    return labels.slice(-(COMPOUND_COOKIE_SUFFIXES.has(suffix) ? 3 : 2)).join('.');
   } catch { return null; }
 }
 
 function installAdBlocker() {
   const webRequest = getBrowserSession().webRequest;
+  const nativeLowEntropyClientHints = buildNativeLowEntropyClientHints({ chromeVersion: process.versions.chrome, platform: process.platform });
+  const cachedAcceptLanguage = acceptLanguageHeaderForLocale(app.getLocale());
+  const baginUserAgentMetadata = metadataForIdentity(clientRuntime(), 'bagin').userAgentMetadata;
   webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
     const fromLocalFile = details.initiatorOrigin?.startsWith('file:') || details.frame?.url.startsWith('file:');
     if (!adBlockEnabled || details.resourceType === 'mainFrame' || fromLocalFile) {
@@ -1168,17 +1172,15 @@ function installAdBlocker() {
     const identity = clientIdentityForUrl(details.url);
     const fromLocalFile = details.initiatorOrigin?.startsWith('file:') || details.frame?.url.startsWith('file:');
     if (identity === 'bagin' && !fromLocalFile) {
-      const acceptLanguage = acceptLanguageHeaderForLocale(app.getLocale());
       for (const key of Object.keys(headers)) if (key.toLowerCase() === 'accept-language') delete headers[key];
-      headers['Accept-Language'] = acceptLanguage;
-      const metadata = metadataForIdentity(clientRuntime(), identity).userAgentMetadata;
-      headers = requestHeadersForUrl(details.url, headers, chromeCompatibleUserAgent, metadata);
+      headers['Accept-Language'] = cachedAcceptLanguage;
+      headers = requestHeadersForUrl(details.url, headers, chromeCompatibleUserAgent, baginUserAgentMetadata);
     } else if (identity === 'native' && !fromLocalFile) {
       headers = applyNativeRequestHeaders(
         details.url,
         headers,
-        buildNativeLowEntropyClientHints({ chromeVersion: process.versions.chrome, platform: process.platform }),
-        acceptLanguageHeaderForLocale(app.getLocale()),
+        nativeLowEntropyClientHints,
+        cachedAcceptLanguage,
         googleAuthFirefoxUserAgent,
       );
     }
@@ -1193,6 +1195,7 @@ function installAdBlocker() {
   });
   webRequest.onHeadersReceived({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
     let responseHeaders = details.responseHeaders;
+    let changed = false;
     if (thirdPartyCookiesBlockedEnabled && details.initiatorOrigin) {
       const initiator = cookieSiteKey(details.initiatorOrigin);
       const destination = cookieSiteKey(details.url);
@@ -1200,16 +1203,20 @@ function installAdBlocker() {
         responseHeaders = Object.fromEntries(
           Object.entries(responseHeaders ?? {}).filter(([key]) => key.toLowerCase() !== 'set-cookie' && key.toLowerCase() !== 'set-cookie2'),
         );
+        changed = true;
       }
     }
-    if (shouldApplyGoogleAuthWebAuthnPolicy({
-      webauthnEnabled: Boolean(database?.settings().webauthnEnabled),
-      isGoogleAuthUrl: isGoogleAuthNativeUrl(details.url),
-      resourceType: details.resourceType,
-    })) {
-      responseHeaders = applyWebAuthnPermissionsPolicy(responseHeaders);
+    if ((details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') && isGoogleAuthNativeUrl(details.url)) {
+      if (shouldApplyGoogleAuthWebAuthnPolicy({
+        webauthnEnabled: Boolean(database?.settings().webauthnEnabled),
+        isGoogleAuthUrl: true,
+        resourceType: details.resourceType,
+      })) {
+        responseHeaders = applyWebAuthnPermissionsPolicy(responseHeaders);
+        changed = true;
+      }
     }
-    callback({ responseHeaders });
+    callback(changed ? { responseHeaders } : {});
   });
 }
 
@@ -1762,9 +1769,24 @@ function restoreStartupTabs() {
     createTab('bagini://newtab', { focusAddressBar: true });
     return;
   }
-  const restored = saved.map((item) => createTab(item.url, { focusAddressBar: item.active && item.url === 'bagini://newtab' }));
-  const activeIndex = saved.findIndex((item) => item.active);
-  if (activeIndex >= 0 && restored[activeIndex]) activateTab(restored[activeIndex].id);
+  const savedActiveIndex = saved.findIndex((item) => item.active);
+  const activeIndex = savedActiveIndex >= 0 ? savedActiveIndex : saved.length - 1;
+  const restored = saved.map((item, index) => createTab(item.url, {
+    focusAddressBar: index === activeIndex && item.url === 'bagini://newtab',
+    deferred: index !== activeIndex && Boolean(isWebUrl(item.url)),
+  }));
+  if (restored[activeIndex] && activeTabId !== restored[activeIndex].id) activateTab(restored[activeIndex].id);
+}
+
+function loadDeferredTabIfNeeded(tab: BrowserTab): boolean {
+  if (!tab.deferredUrl) return false;
+  const contents = liveTabWebContents(tab);
+  if (!contents) return false;
+  const target = tab.deferredUrl;
+  tab.deferredUrl = undefined;
+  configureClientHints(contents, target);
+  void loadUrlWithClientIdentity(contents, target).catch((error) => emit('browser-error', { tabId: tab.info.id, message: String(error) }));
+  return true;
 }
 
 function showScreenshotPreview(image: string) {
@@ -1795,6 +1817,7 @@ function activateTab(id: string) {
   activeTabId = id;
   layoutTabs();
   emitTabs();
+  loadDeferredTabIfNeeded(next);
   notifyGeolocationStateChanged();
   retryOfflineNavigation(id);
 }
@@ -3313,7 +3336,7 @@ async function clearAllLocalData(): Promise<boolean> {
   return true;
 }
 
-function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string; openerTabId?: string; localFile?: boolean; restoreHistory?: { entries: { url: string; title: string }[]; index: number } } = {}): TabInfo {
+function createTab(input: string, options: { viewSource?: boolean; focusAddressBar?: boolean; insertAfterTabId?: string; openerTabId?: string; localFile?: boolean; deferred?: boolean; restoreHistory?: { entries: { url: string; title: string }[]; index: number } } = {}): TabInfo {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error('Ana pencere hazır değil.');
   closeAddressSuggestions();
   let localFileUrl: string | null = null;
@@ -3362,9 +3385,10 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   insertTabAfter(id, options.insertAfterTabId);
   const contents = view.webContents;
   contents.setBackgroundThrottling(true);
+  const deferLoad = Boolean(options.deferred && !isInternalPage && !options.localFile && !options.restoreHistory);
   if (!options.localFile) {
     watchNativeFrameIdentityReset(contents);
-    configureClientHints(contents, loadUrl);
+    if (!deferLoad) configureClientHints(contents, loadUrl);
   }
   // The address field lives in the main renderer while page content is a
   // separate WebContentsView. Clicking the page can move focus to this
@@ -3414,6 +3438,8 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
 
   contents.on('did-start-navigation', (_event, navigationUrl, _isInPlace, isMainFrame) => {
     if (!isMainFrame) return;
+    const navTab = tabs.get(id);
+    if (navTab) navTab.deferredUrl = undefined;
     closeSelectedTranslation(id);
     translationPairsByTab.delete(id);
     if (isNetworkErrorPageUrl(navigationUrl)) return;
@@ -3642,7 +3668,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   contents.on('page-favicon-updated', (_event, favicons) => {
     const tab = tabs.get(id);
     const favicon = favicons.find((candidate) => /^https:\/\//i.test(candidate) || /^data:image\//i.test(candidate));
-    if (!tab || !favicon) return;
+    if (!tab || !favicon || tab.info.favicon === favicon) return;
     tab.info.favicon = favicon;
     emitTabs();
   });
@@ -3651,8 +3677,10 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     if (!tab) return;
     if (networkErrorPageTabs.has(id)) {
       const warningHost = certificateWarnings.get(id)?.host;
-      if (warningHost) tab.info.title = warningHost;
-      emitTabs();
+      if (warningHost && tab.info.title !== warningHost) {
+        tab.info.title = warningHost;
+        emitTabs();
+      }
       return;
     }
     const internalTitle = parseSettingsPageUrl(tab.info.url)
@@ -3663,7 +3691,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
           ? (browserLanguage() === 'tr' ? 'Geçmiş' : 'History')
           : null;
     const fallbackTitle = new URL(tab.info.url).hostname || (tab.localFile ? path.basename(fileURLToPath(tab.info.url)) : '');
-    tab.info.title = internalTitle ?? (title.slice(0, 160) || fallbackTitle);
+    const nextTitle = internalTitle ?? (title.slice(0, 160) || fallbackTitle);
+    if (tab.info.title === nextTitle) return;
+    tab.info.title = nextTitle;
     database.updateVisitTitle(historyVisitByTab.get(id) ?? null, tab.info.title);
     emit('history-changed', null);
     emitTabs();
@@ -3750,6 +3780,13 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     } else emitTabs();
     if (!quitting && mainWindow && !mainWindow.isDestroyed()) persistOpenTabs();
   });
+
+  if (deferLoad) {
+    createdTab.deferredUrl = loadUrl;
+    view.setVisible(false);
+    emitTabs();
+    return info;
+  }
 
   const previous = activeTabId ? tabs.get(activeTabId) : undefined;
   if (previous && liveTabWebContents(previous)) {
@@ -3846,6 +3883,11 @@ function reloadTab(id: string) {
   const tab = tabs.get(id);
   const contents = liveTabWebContents(tab);
   if (!tab || !contents) return;
+  if (loadDeferredTabIfNeeded(tab)) {
+    tab.refreshSequence += 1;
+    emitTabs();
+    return;
+  }
   tab.refreshSequence += 1;
   emitTabs();
   contents.reload();
@@ -4625,7 +4667,14 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       closeAddressSuggestions();
       return;
     }
-    case 'set_panel_height': panelHeight = Math.max(80, Math.min(700, Number(args.height) || 80)); layoutTabs(); return;
+    case 'set_panel_height': {
+      const nextHeight = Math.max(80, Math.min(700, Number(args.height) || 80));
+      if (nextHeight !== panelHeight) {
+        panelHeight = nextHeight;
+        layoutTabs();
+      }
+      return;
+    }
     case 'set_toolbar_height': {
       const height = Math.round(Number(args.height) || 0);
       if (height >= 80 && height <= 160 && height !== TOOLBAR_HEIGHT) { TOOLBAR_HEIGHT = height; layoutTabs(); }
