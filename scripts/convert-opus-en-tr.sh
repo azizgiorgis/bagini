@@ -79,6 +79,7 @@ if ! command -v marian-conv >/dev/null 2>&1 || ! command -v marian-decoder >/dev
   fi
   cmake -S "${WORK_DIR}/src/marian-dev" -B "${WORK_DIR}/src/marian-dev/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCOMPILE_CUDA=off \
     -DCOMPILE_CPU=on \
     -DUSE_SENTENCEPIECE=on \
@@ -92,7 +93,9 @@ if ! command -v fast_align >/dev/null 2>&1 || ! command -v atools >/dev/null 2>&
   if [[ ! -d "${WORK_DIR}/src/fast_align/.git" ]]; then
     git clone --depth 1 "${FAST_ALIGN_REPO}" "${WORK_DIR}/src/fast_align"
   fi
-  cmake -S "${WORK_DIR}/src/fast_align" -B "${WORK_DIR}/src/fast_align/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake -S "${WORK_DIR}/src/fast_align" -B "${WORK_DIR}/src/fast_align/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5
   cmake --build "${WORK_DIR}/src/fast_align/build" -j"$(nproc)"
   cp "${WORK_DIR}/src/fast_align/build/fast_align" "${TOOLS_DIR}/"
   cp "${WORK_DIR}/src/fast_align/build/atools" "${TOOLS_DIR}/"
@@ -102,7 +105,9 @@ if ! command -v extract_lex >/dev/null 2>&1; then
   if [[ ! -d "${WORK_DIR}/src/extract-lex/.git" ]]; then
     git clone --depth 1 "${EXTRACT_LEX_REPO}" "${WORK_DIR}/src/extract-lex"
   fi
-  cmake -S "${WORK_DIR}/src/extract-lex" -B "${WORK_DIR}/src/extract-lex/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake -S "${WORK_DIR}/src/extract-lex" -B "${WORK_DIR}/src/extract-lex/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5
   cmake --build "${WORK_DIR}/src/extract-lex/build" -j"$(nproc)"
   cp "${WORK_DIR}/src/extract-lex/build/extract_lex" "${TOOLS_DIR}/"
 fi
