@@ -53,9 +53,50 @@ export function isGoogleAuthNativeUrl(value: string): boolean {
 
 export function sanitizeNativeUserAgent(rawUserAgent: string): string {
   return rawUserAgent
-    .replace(/\s+(?:Bagin|Electron)\/[^\s]+/gi, '')
+    .replace(/\s+(?:Bagin(?:i)?|Electron)\/[^\s]+/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+export function isGoogleDomainHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '');
+  return host === 'google.com' || host.endsWith('.google.com');
+}
+
+export function stripGoogleAuthClientHintResponseHeaders(
+  responseHeaders?: Record<string, string[]>,
+): { responseHeaders: Record<string, string[]>; changed: boolean } {
+  const updated: Record<string, string[]> = {};
+  let changed = false;
+  for (const [key, value] of Object.entries(responseHeaders ?? {})) {
+    const lower = key.toLowerCase();
+    if (lower === 'accept-ch' || lower === 'critical-ch') {
+      changed = true;
+      continue;
+    }
+    updated[key] = value;
+  }
+  return { responseHeaders: updated, changed };
+}
+
+export function sanitizeDefaultSessionRequestHeaders(
+  input: Record<string, string>,
+  fallbackUserAgent: string,
+): Record<string, string> {
+  const headers = { ...input };
+  let sawUserAgent = false;
+  for (const key of Object.keys(headers)) {
+    const lower = key.toLowerCase();
+    if (lower === 'user-agent') {
+      sawUserAgent = true;
+      const cleaned = sanitizeNativeUserAgent(headers[key]);
+      headers[key] = cleaned || fallbackUserAgent;
+    } else if (lower.startsWith('sec-ch-ua') && /(?:bagin|electron)/i.test(headers[key])) {
+      delete headers[key];
+    }
+  }
+  if (!sawUserAgent && fallbackUserAgent) headers['User-Agent'] = fallbackUserAgent;
+  return headers;
 }
 
 export function clientIdentityForUrl(value: string): ClientIdentity {
@@ -123,6 +164,7 @@ export function applyNativeRequestHeaders(
   clientHints: Record<string, string>,
   acceptLanguage: string,
   googleAuthUserAgent?: string,
+  nativeChromeUserAgent?: string,
 ): Record<string, string> {
   if (clientIdentityForUrl(value) !== 'native') return { ...input };
   let url: URL;
@@ -146,6 +188,27 @@ export function applyNativeRequestHeaders(
       headers['Accept-Language'] = acceptLanguage;
     }
     return headers;
+  }
+  const googleDomain = isGoogleDomainHost(url.hostname);
+  let sawUserAgent = false;
+  for (const key of Object.keys(headers)) {
+    const lower = key.toLowerCase();
+    if (lower === 'user-agent') {
+      sawUserAgent = true;
+      const cleaned = sanitizeNativeUserAgent(headers[key]);
+      if (googleDomain && (/firefox\//i.test(cleaned) || !cleaned) && nativeChromeUserAgent) {
+        headers[key] = nativeChromeUserAgent;
+      } else if (cleaned && cleaned !== headers[key]) {
+        headers[key] = cleaned;
+      }
+    } else if (lower.startsWith('sec-ch-ua') && /(?:bagin|electron)/i.test(headers[key])) {
+      delete headers[key];
+    } else if (googleDomain && (lower === 'sec-ch-ua' || lower === 'sec-ch-ua-mobile' || lower === 'sec-ch-ua-platform')) {
+      delete headers[key];
+    }
+  }
+  if (googleDomain && !sawUserAgent && nativeChromeUserAgent) {
+    headers['User-Agent'] = nativeChromeUserAgent;
   }
   if (acceptLanguage) {
     for (const key of Object.keys(headers)) {

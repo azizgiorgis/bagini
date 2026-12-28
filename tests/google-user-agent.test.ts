@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { applyNativeRequestHeaders, clientIdentityForUrl, firefoxUserAgentForPlatform, GOOGLE_AUTH_NATIVE_HOSTS, isGoogleAuthNativeHost, isGoogleAuthNativeUrl, metadataForIdentity, requestHeadersForIdentity, requestHeadersForUrl, sanitizeNativeUserAgent, shouldResetNativeFrameIdentity, transitionClientIdentity } from '../electron/google-user-agent.ts';
+import { applyNativeRequestHeaders, clientIdentityForUrl, firefoxUserAgentForPlatform, GOOGLE_AUTH_NATIVE_HOSTS, isGoogleAuthNativeHost, isGoogleAuthNativeUrl, metadataForIdentity, requestHeadersForIdentity, requestHeadersForUrl, sanitizeDefaultSessionRequestHeaders, sanitizeNativeUserAgent, shouldResetNativeFrameIdentity, stripGoogleAuthClientHintResponseHeaders, transitionClientIdentity } from '../electron/google-user-agent.ts';
+import { executeGoogleAuthRecoveryAction, GOOGLE_AUTH_RESET_ORIGINS, GOOGLE_SIGNIN_FALLBACK_URL, isAllowedGoogleContinueUrl, isGoogleAuthCookieDomain, isGoogleSigninRejectedUrl, resetGoogleAuthCookiesAndStorage, resolveGoogleAuthRecoveryTargets, validateExternalAuthRecoveryUrl, type GoogleAuthCookieRecord, type GoogleAuthSessionLike } from '../electron/google-auth-recovery.ts';
+import { buildNativeLowEntropyClientHints } from '../electron/user-agent-metadata.ts';
 import { authPopupAllowed, classifyWindowOpenForAuthPopup, parseAuthPopupFeatures, sanitizeUrlForDiagnostic } from '../electron/auth-popup.ts';
 
 const runtime = { chromeVersion: '156.0.8078.129', appVersion: '0.1.48', electronVersion: '45.7.0', platform: 'linux' as NodeJS.Platform, arch: 'x64' };
@@ -421,4 +424,305 @@ test('native and Google auth navigations never trigger setUserAgent transitions 
     navigate(url);
   }
   assert.deepEqual(setUserAgentCalls, []);
+});
+
+test('header sanitization prevents Electron/Bagin leaks and UA/Sec-CH-UA contradictions on *.google.com redirects', () => {
+  const hints = {
+    'Sec-CH-UA': '"Not:A-Brand";v="8", "Chromium";v="156"',
+    'Sec-CH-UA-Mobile': '?0',
+    'Sec-CH-UA-Platform': '"Linux"',
+  };
+  const chromeUa = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.129 Safari/537.36';
+  const firefoxUa = firefoxUserAgentForPlatform('linux', 'x64');
+
+  // Default session sanitizer strips Electron/Bagin/Bagini tokens and leaked Sec-CH-UA headers.
+  const sanitizedDefault = sanitizeDefaultSessionRequestHeaders({
+    'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) Bagini/0.1.98 Chrome/156.0.0.0 Electron/45.7.0 Safari/537.36',
+    'Sec-CH-UA': '"Chromium";v="156", "Bagin";v="0"',
+    Accept: '*/*',
+  }, chromeUa);
+  assert.equal(/bagin|electron/i.test(sanitizedDefault['User-Agent']), false);
+  assert.equal('Sec-CH-UA' in sanitizedDefault, false);
+  assert.equal(sanitizedDefault.Accept, '*/*');
+
+  // On *.google.com redirects outside GOOGLE_AUTH_NATIVE_HOSTS, Firefox UA or stale Bagin/Windows Sec-CH-UA is reconciled to native Chrome + Linux hints.
+  const googleRedirectHeaders = applyNativeRequestHeaders(
+    'https://mail.google.com/mail/u/0/',
+    {
+      'User-Agent': firefoxUa,
+      'Sec-CH-UA': '"Not_A Brand";v="8", "Chromium";v="156", "Bagin";v="0"',
+      'Sec-CH-UA-Platform': '"Windows"',
+    },
+    hints,
+    'tr-TR,tr;q=0.9',
+    firefoxUa,
+    chromeUa,
+  );
+  assert.equal(googleRedirectHeaders['User-Agent'], chromeUa);
+  assert.equal(googleRedirectHeaders['Sec-CH-UA'], hints['Sec-CH-UA']);
+  assert.equal(googleRedirectHeaders['Sec-CH-UA-Platform'], '"Linux"');
+
+  // Accept-CH and Critical-CH response headers are stripped on Google auth responses.
+  const stripped = stripGoogleAuthClientHintResponseHeaders({
+    'Accept-CH': ['Sec-CH-UA-Model, Sec-CH-UA-Full-Version-List'],
+    'critical-ch': ['Sec-CH-UA-Platform'],
+    'Content-Type': ['text/html'],
+  });
+  assert.equal(stripped.changed, true);
+  assert.deepEqual(stripped.responseHeaders, { 'Content-Type': ['text/html'] });
+});
+
+test('Google signin/rejected detection and open-redirect-safe recovery target resolution', () => {
+  assert.equal(isGoogleSigninRejectedUrl('https://accounts.google.com/v3/signin/rejected?dsh=S-123&rrk=47'), true);
+  assert.equal(isGoogleSigninRejectedUrl('https://accounts.google.com/signin/rejected'), true);
+  assert.equal(isGoogleSigninRejectedUrl('https://accounts.google.com/v3/signin/identifier'), false);
+  assert.equal(isGoogleSigninRejectedUrl('https://accounts.google.com.evil.example/v3/signin/rejected'), false);
+  assert.equal(isGoogleSigninRejectedUrl('javascript:alert(1)'), false);
+
+  // Allowed continue URLs are strictly HTTPS Google/YouTube origins without credentials.
+  assert.equal(isAllowedGoogleContinueUrl('https://mail.google.com/mail/u/0/'), true);
+  assert.equal(isAllowedGoogleContinueUrl('https://www.youtube.com/'), true);
+  assert.equal(isAllowedGoogleContinueUrl('https://evil.example/phish'), false);
+  assert.equal(isAllowedGoogleContinueUrl('http://mail.google.com/'), false);
+  assert.equal(isAllowedGoogleContinueUrl('https://user:pass@mail.google.com/'), false);
+  assert.equal(isAllowedGoogleContinueUrl('https://accounts.google.com/v3/signin/rejected'), false);
+
+  // Open-redirect attempts in continue= fall back safely to ServiceLogin.
+  const phishingRejected = 'https://accounts.google.com/v3/signin/rejected?continue=https%3A%2F%2Fevil.example%2Fsteal';
+  const safeFallback = resolveGoogleAuthRecoveryTargets({ rejectedUrl: phishingRejected });
+  assert.equal(safeFallback.retryUrl, GOOGLE_SIGNIN_FALLBACK_URL);
+  assert.equal(safeFallback.externalUrl, GOOGLE_SIGNIN_FALLBACK_URL);
+
+  // Valid Google continue= is preserved safely on ServiceLogin.
+  const gmailRejected = 'https://accounts.google.com/v3/signin/rejected?continue=https%3A%2F%2Fmail.google.com%2Fmail%2Fu%2F0%2F';
+  const gmailRecovery = resolveGoogleAuthRecoveryTargets({ rejectedUrl: gmailRejected });
+  assert.equal(gmailRecovery.retryUrl, 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmail.google.com%2Fmail%2Fu%2F0%2F');
+  assert.equal(gmailRecovery.externalUrl, gmailRecovery.retryUrl);
+
+  // Pre-rejected accounts.google.com OAuth URL + trusted opener URL in popup recovery.
+  const oauthEntry = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=abc&redirect_uri=https%3A%2F%2Fclaude.ai%2Fcallback';
+  const popupRecovery = resolveGoogleAuthRecoveryTargets({
+    rejectedUrl: phishingRejected,
+    lastPreRejectedUrl: oauthEntry,
+    openerUrl: 'https://claude.ai/login',
+  });
+  assert.equal(popupRecovery.retryUrl, oauthEntry);
+  assert.equal(popupRecovery.externalUrl, 'https://claude.ai/login');
+  assert.equal(popupRecovery.trustedOpenerOrigin, 'https://claude.ai');
+
+  // External URL validator rejects untrusted origins, non-HTTPS, credentials, and rejected URLs.
+  assert.equal(validateExternalAuthRecoveryUrl('https://claude.ai/login', { trustedOpenerOrigin: 'https://claude.ai' }), 'https://claude.ai/login');
+  assert.equal(validateExternalAuthRecoveryUrl('https://evil.example/login', { trustedOpenerOrigin: 'https://claude.ai' }), null);
+  assert.equal(validateExternalAuthRecoveryUrl('javascript:alert(1)'), null);
+  assert.equal(validateExternalAuthRecoveryUrl('https://accounts.google.com/v3/signin/rejected'), null);
+});
+
+test('cold-start Google & *.google.com requests never leak Electron/Bagin or contradict UA vs Sec-CH-UA across platforms', () => {
+  const platforms: Array<{ platform: NodeJS.Platform; arch: string; chromeUa: string; expectedPlatformHint: string }> = [
+    {
+      platform: 'linux',
+      arch: 'x64',
+      chromeUa: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.129 Safari/537.36',
+      expectedPlatformHint: '"Linux"',
+    },
+    {
+      platform: 'win32',
+      arch: 'x64',
+      chromeUa: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.129 Safari/537.36',
+      expectedPlatformHint: '"Windows"',
+    },
+    {
+      platform: 'darwin',
+      arch: 'arm64',
+      chromeUa: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.129 Safari/537.36',
+      expectedPlatformHint: '"macOS"',
+    },
+  ];
+  const googleRedirectUrls = [
+    'https://www.google.com/search?q=bagin',
+    'https://mail.google.com/mail/u/0/',
+    'https://drive.google.com/drive/my-drive',
+    'https://docs.google.com/document/u/0/',
+    'https://apis.google.com/js/api.js',
+  ];
+
+  for (const { platform, arch, chromeUa, expectedPlatformHint } of platforms) {
+    const hints = buildNativeLowEntropyClientHints({ chromeVersion: '156.0.8078.129', platform });
+    const firefoxUa = firefoxUserAgentForPlatform(platform, arch);
+    const electronTaintedUa = `${chromeUa} Bagin/0.1.98 Electron/45.7.0`;
+
+    // 1. Auth native hosts: Firefox UA, zero Sec-CH-UA*, zero Electron/Bagin tokens.
+    for (const host of GOOGLE_AUTH_NATIVE_HOSTS) {
+      const out = applyNativeRequestHeaders(
+        `https://${host}/v3/signin/identifier`,
+        {
+          'User-Agent': electronTaintedUa,
+          'Sec-CH-UA': '"Not_A Brand";v="8", "Chromium";v="156", "Bagin";v="0"',
+          'Sec-CH-UA-Platform': '"Windows"',
+          'Sec-CH-UA-Full-Version-List': '"Chromium";v="156.0.8078.129", "Electron";v="45.7.0"',
+        },
+        hints,
+        'tr-TR,tr;q=0.9',
+        firefoxUa,
+        chromeUa,
+      );
+      assert.equal(out['User-Agent'], firefoxUa);
+      assert.equal(/electron|bagin|chrome/i.test(out['User-Agent']), false);
+      assert.equal(Object.keys(out).some((key) => key.toLowerCase().startsWith('sec-ch-ua')), false);
+    }
+
+    // 2. *.google.com redirects: clean Chrome UA + matching Sec-CH-UA & Sec-CH-UA-Platform, zero Electron/Bagin leaks, even with empty or tainted headers.
+    for (const url of googleRedirectUrls) {
+      for (const rawInput of [
+        {},
+        { 'User-Agent': electronTaintedUa, 'Sec-CH-UA': '"Chromium";v="156", "Bagin";v="0"', 'Sec-CH-UA-Platform': '"Bogus"' },
+        { 'User-Agent': firefoxUa, 'Sec-CH-UA-Full-Version-List': '"Bagin";v="0.1.98"' },
+      ]) {
+        const out = applyNativeRequestHeaders(url, rawInput, hints, 'tr-TR,tr;q=0.9', firefoxUa, chromeUa);
+        assert.equal(out['User-Agent'], chromeUa, `${platform} ${url}`);
+        assert.equal(/electron|bagin|firefox/i.test(out['User-Agent']), false, `${platform} ${url}`);
+        assert.equal(out['Sec-CH-UA'], hints['Sec-CH-UA'], `${platform} ${url}`);
+        assert.equal(out['Sec-CH-UA-Mobile'], '?0', `${platform} ${url}`);
+        assert.equal(out['Sec-CH-UA-Platform'], expectedPlatformHint, `${platform} ${url}`);
+        assert.equal(
+          Object.entries(out).some(([key, val]) => key.toLowerCase().startsWith('sec-ch-ua') && /electron|bagin/i.test(val)),
+          false,
+          `${platform} ${url}`,
+        );
+      }
+    }
+  }
+});
+
+test('main.ts wires defaultSession and browserSession UA sanitization, Accept-CH stripping, and signin/rejected recovery for tabs and popups', () => {
+  const mainSource = readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8');
+  assert.match(mainSource, /app\.userAgentFallback\s*=\s*cleanNativeUserAgent/);
+  assert.match(mainSource, /browserSession\.setUserAgent\(cleanNativeUserAgent\)/);
+  assert.match(mainSource, /session\.defaultSession\.setUserAgent\(cleanNativeUserAgent\)/);
+  assert.match(mainSource, /session\.defaultSession\.webRequest\.onBeforeSendHeaders/);
+  assert.match(mainSource, /sanitizeDefaultSessionRequestHeaders/);
+  assert.match(mainSource, /stripGoogleAuthClientHintResponseHeaders/);
+  assert.match(mainSource, /trackGoogleAuthRecoveryForTab/);
+  assert.match(mainSource, /case 'recover_google_auth':/);
+  assert.match(mainSource, /promptPopupRecovery/);
+  assert.match(mainSource, /if \(isGoogleSigninRejectedUrl\(currentPopupUrl\)\) promptPopupRecovery\(currentPopupUrl\)/);
+});
+
+test('cold-start signin/rejected recovery works with zero cookies for both tab and popup flows', async () => {
+  const createMockSession = (initialCookies: GoogleAuthCookieRecord[]) => {
+    const cookies = [...initialCookies];
+    const removed: Array<{ url: string; name: string }> = [];
+    const clearedOrigins: string[] = [];
+    const session: GoogleAuthSessionLike = {
+      cookies: {
+        async get() { return [...cookies]; },
+        async remove(url: string, name: string) {
+          removed.push({ url, name });
+          const idx = cookies.findIndex((item) => item.name === name);
+          if (idx >= 0) cookies.splice(idx, 1);
+        },
+      },
+      async clearStorageData(options) {
+        clearedOrigins.push(options.origin);
+      },
+    };
+    return { session, cookies, removed, clearedOrigins };
+  };
+
+  // 1. Cold-start tab flow: 0 cookies, direct landing on signin/rejected with phishing continue=.
+  const coldTabSession = createMockSession([]);
+  const coldDefaultSession = createMockSession([]);
+  const tabTargets = resolveGoogleAuthRecoveryTargets({
+    rejectedUrl: 'https://accounts.google.com/v3/signin/rejected?continue=https%3A%2F%2Fevil.example%2Fphish&rrk=47',
+  });
+  const tabNavigated: string[] = [];
+  const tabExternal: string[] = [];
+  const tabRetry = await executeGoogleAuthRecoveryAction({
+    action: 'reset-retry',
+    target: tabTargets,
+    resetSession: () => resetGoogleAuthCookiesAndStorage([coldTabSession.session, coldDefaultSession.session]),
+    navigateRetry: async (url) => { tabNavigated.push(url); },
+    openExternal: async (url) => { tabExternal.push(url); },
+  });
+  assert.equal(tabRetry.ok, true);
+  assert.equal(tabRetry.url, GOOGLE_SIGNIN_FALLBACK_URL);
+  assert.deepEqual(tabNavigated, [GOOGLE_SIGNIN_FALLBACK_URL]);
+  assert.deepEqual(tabExternal, []);
+  assert.deepEqual(coldTabSession.clearedOrigins, [...GOOGLE_AUTH_RESET_ORIGINS]);
+  assert.deepEqual(coldDefaultSession.clearedOrigins, [...GOOGLE_AUTH_RESET_ORIGINS]);
+
+  // Cold-start tab external fallback opens only validated Google URL, never evil.example.
+  const tabExtResult = await executeGoogleAuthRecoveryAction({
+    action: 'open-external',
+    target: tabTargets,
+    resetSession: async () => assert.fail('open-external must not reset session'),
+    navigateRetry: async () => assert.fail('open-external must not navigate tab'),
+    openExternal: async (url) => { tabExternal.push(url); },
+  });
+  assert.equal(tabExtResult.ok, true);
+  assert.deepEqual(tabExternal, [GOOGLE_SIGNIN_FALLBACK_URL]);
+
+  // 2. Cold-start popup flow: 0 cookies, OAuth popup rejected with trusted opener https://claude.ai/login.
+  const coldPopupSession = createMockSession([]);
+  const oauthStart = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=abc&redirect_uri=https%3A%2F%2Fclaude.ai%2Fcallback';
+  const popupTargets = resolveGoogleAuthRecoveryTargets({
+    rejectedUrl: 'https://accounts.google.com/v3/signin/rejected?dsh=S-cold&rhlk=js',
+    lastPreRejectedUrl: oauthStart,
+    openerUrl: 'https://claude.ai/login',
+  });
+  const popupNavigated: string[] = [];
+  const popupExternal: string[] = [];
+  let popupClosed = 0;
+
+  const popupRetry = await executeGoogleAuthRecoveryAction({
+    action: 'reset-retry',
+    target: popupTargets,
+    resetSession: () => resetGoogleAuthCookiesAndStorage([coldPopupSession.session]),
+    navigateRetry: async (url) => { popupNavigated.push(url); },
+    openExternal: async (url) => { popupExternal.push(url); },
+    closePopup: () => { popupClosed += 1; },
+  });
+  assert.equal(popupRetry.ok, true);
+  assert.deepEqual(popupNavigated, [oauthStart]);
+  assert.equal(popupClosed, 0);
+  assert.deepEqual(coldPopupSession.clearedOrigins, [...GOOGLE_AUTH_RESET_ORIGINS]);
+
+  const popupExt = await executeGoogleAuthRecoveryAction({
+    action: 'open-external',
+    target: popupTargets,
+    resetSession: async () => undefined,
+    navigateRetry: async () => undefined,
+    openExternal: async (url) => { popupExternal.push(url); },
+    closePopup: () => { popupClosed += 1; },
+  });
+  assert.equal(popupExt.ok, true);
+  assert.deepEqual(popupExternal, ['https://claude.ai/login']);
+  assert.equal(popupClosed, 1);
+
+  // Tampered external target is refused even if someone forged target.externalUrl.
+  const blockedExt = await executeGoogleAuthRecoveryAction({
+    action: 'open-external',
+    target: { retryUrl: GOOGLE_SIGNIN_FALLBACK_URL, externalUrl: 'https://evil.example/steal', trustedOpenerOrigin: 'https://claude.ai' },
+    resetSession: async () => undefined,
+    navigateRetry: async () => undefined,
+    openExternal: async () => assert.fail('unvalidated external URL must never open'),
+    closePopup: () => assert.fail('popup must not close when validation fails'),
+  });
+  assert.equal(blockedExt.ok, false);
+
+  // 3. Selective cookie reset removes Google auth cookies while preserving unrelated site logins.
+  assert.equal(isGoogleAuthCookieDomain('.accounts.google.com'), true);
+  assert.equal(isGoogleAuthCookieDomain('.google.com'), true);
+  assert.equal(isGoogleAuthCookieDomain('github.com'), false);
+  const mixedSession = createMockSession([
+    { name: '__Host-GAPS', domain: 'accounts.google.com', path: '/', secure: true },
+    { name: 'SID', domain: '.google.com', path: '/', secure: true },
+    { name: 'CONSENT', domain: '.consent.google.com', path: '/', secure: true },
+    { name: 'gh_sess', domain: 'github.com', path: '/', secure: true },
+    { name: 'sessionKey', domain: '.claude.ai', path: '/', secure: true },
+  ]);
+  const resetSummary = await resetGoogleAuthCookiesAndStorage([mixedSession.session]);
+  assert.equal(resetSummary.removedCookies, 3);
+  assert.equal(resetSummary.clearedOrigins, GOOGLE_AUTH_RESET_ORIGINS.length);
+  assert.deepEqual(mixedSession.cookies.map((c) => c.name), ['gh_sess', 'sessionKey']);
 });

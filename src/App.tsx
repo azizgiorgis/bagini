@@ -186,6 +186,7 @@ function App() {
   const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
   const [sitePermissionPrompt, setSitePermissionPrompt] = useState<SitePermissionPrompt | null>(null);
   const [displaySourcePrompt, setDisplaySourcePrompt] = useState<DisplaySourcePrompt | null>(null);
+  const [googleAuthRecovery, setGoogleAuthRecovery] = useState<{ tabId: string; host: string; externalUrl: string } | null>(null);
   const [popupListOpen, setPopupListOpen] = useState(false);
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
   const [refreshAnimationTabId, setRefreshAnimationTabId] = useState<string | null>(null);
@@ -217,6 +218,7 @@ function App() {
     void invoke('close_address_suggestions', { generation }).catch(() => undefined);
   }, []);
   const addressEditingRef = useRef(false);
+  const selectAllOnMouseUpRef = useRef(false);
   const displayedActiveIdRef = useRef<string | null>(null);
   const addressAreaRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -268,6 +270,7 @@ function App() {
     void Promise.all([
       listen<SitePermissionPrompt | null>('site-permission-prompt', ({ payload }) => setSitePermissionPrompt(payload)),
       listen<DisplaySourcePrompt | null>('display-source-prompt', ({ payload }) => setDisplaySourcePrompt(payload)),
+      listen<{ tabId: string; host: string; externalUrl: string } | null>('google-auth-recovery', ({ payload }) => setGoogleAuthRecovery(payload)),
     ]).then((listeners) => { if (disposed) listeners.forEach((stop) => stop()); else stops = listeners; }).catch(() => undefined);
     return () => { disposed = true; stops.forEach((stop) => stop()); };
   }, []);
@@ -1054,7 +1057,7 @@ function App() {
     const observer = new ResizeObserver(syncPanelHeight);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [sitePermissionPrompt, displaySourcePrompt, notice, syncPanelHeight]);
+  }, [sitePermissionPrompt, displaySourcePrompt, googleAuthRecovery, notice, syncPanelHeight]);
 
   useEffect(() => {
     void refreshBar();
@@ -1348,7 +1351,8 @@ function App() {
               onChange={(event) => {
                 const value = event.target.value;
                 const inputType = (event.nativeEvent as InputEvent).inputType ?? '';
-                setInlineCompletionAllowed(inputType.startsWith('insert') && inputType !== 'insertFromPaste');
+                const caretAtEnd = event.target.selectionStart === value.length && event.target.selectionEnd === value.length;
+                setInlineCompletionAllowed(caretAtEnd && inputType.startsWith('insert') && inputType !== 'insertFromPaste');
                 setSelectedSuggestion(-1);
                 setUrl(value);
                 if (closesSuggestionList('input', { value })) { closeSuggestions(); return; }
@@ -1358,15 +1362,27 @@ function App() {
               onScroll={syncInlineGhost}
               onCompositionStart={() => setAddressComposing(true)}
               onCompositionEnd={() => setAddressComposing(false)}
-              onFocus={(event) => { addressSuggestionGate.current.begin(); addressEditingRef.current = true; setInlineCompletionAllowed(false); event.currentTarget.select(); setAddressSuggestionsOpen(true); }}
-              onMouseDown={() => { if (inlineSuffix) acceptAddressText(url + inlineSuffix); }}
+              onFocus={(event) => { addressEditingRef.current = true; setInlineCompletionAllowed(false); event.currentTarget.select(); }}
+              onMouseDown={() => {
+                if (inlineSuffix) acceptAddressText(url + inlineSuffix);
+                selectAllOnMouseUpRef.current = document.activeElement !== inputRef.current;
+              }}
+              onMouseUp={(event) => {
+                if (selectAllOnMouseUpRef.current) {
+                  selectAllOnMouseUpRef.current = false;
+                  if (event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === event.currentTarget.value.length) {
+                    event.preventDefault();
+                  }
+                }
+              }}
               onBlur={() => {
                 addressEditingRef.current = false;
+                selectAllOnMouseUpRef.current = false;
                 setAddressComposing(false);
                 setInlineCompletionAllowed(false);
                 window.setTimeout(() => {
                   if (document.activeElement !== inputRef.current) closeSuggestions();
-                }, 180);
+                }, 120);
               }}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || addressComposing) return;
@@ -1385,7 +1401,15 @@ function App() {
                   return;
                 }
                 if (inlineSuffix && (event.key === 'ArrowLeft' || event.key === 'Home' || event.key === 'End')) { acceptAddressText(url + inlineSuffix); return; }
-                if (!addressSuggestionsOpen || !addressSuggestions.length) return;
+                if (!addressSuggestionsOpen) {
+                  if (event.key === 'ArrowDown' && url.trim()) {
+                    event.preventDefault();
+                    if (!addressSuggestionGate.current.isOpen()) addressSuggestionGate.current.begin();
+                    setAddressSuggestionsOpen(true);
+                  }
+                  return;
+                }
+                if (!addressSuggestions.length) return;
                 if (event.key === 'ArrowDown') { event.preventDefault(); setSelectedSuggestion((value) => moveSuggestionSelection(value, 1, addressSuggestions.length)); }
                 else if (event.key === 'ArrowUp') { event.preventDefault(); setSelectedSuggestion((value) => moveSuggestionSelection(value, -1, addressSuggestions.length)); }
                 else if (event.key === 'Enter' && selectedSuggestion >= 0 && addressSuggestions[selectedSuggestion]) { event.preventDefault(); addressEditingRef.current = false; chooseSuggestion(addressSuggestions[selectedSuggestion]); }
@@ -1532,6 +1556,17 @@ function App() {
           <div className="site-permission-actions"><button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'block' })}>{settings.language === 'tr' ? 'Engelle' : 'Block'}</button>{sitePermissionPrompt.allowOnce && <button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'once' })}>{settings.language === 'tr' ? 'Bu sefer izin ver' : 'Allow this time'}</button>}<button type="button" className="primary-button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'allow' })}>{settings.language === 'tr' ? 'İzin ver' : 'Allow'}</button><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'dismiss' })}>×</button></div>
         </section>}
         {displaySourcePrompt && <section className="site-permission-prompt display-source-prompt" role="dialog" aria-modal="true" aria-labelledby="display-source-title"><div><strong id="display-source-title">{displaySourcePrompt.origin} — {settings.language === 'tr' ? 'paylaşılacak ekranı seçin' : 'choose a screen to share'}</strong><div className="display-source-list">{displaySourcePrompt.sources.map((source) => <button key={source.index} type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: source.index })}>{source.name}</button>)}</div></div><button type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: -1 })}>{settings.language === 'tr' ? 'İptal' : 'Cancel'}</button></section>}
+        {googleAuthRecovery && googleAuthRecovery.tabId === activeId && <section className="site-permission-prompt" role="alertdialog" aria-labelledby="google-auth-recovery-title">
+          <div>
+            <strong id="google-auth-recovery-title">{settings.language === 'tr' ? 'Google oturum açma reddedildi' : 'Google sign-in rejected'}</strong>
+            <p>{settings.language === 'tr' ? 'Google kimlik doğrulama çerezlerini sıfırlayıp yeniden deneyebilir veya oturumu sistem tarayıcınızda açabilirsiniz.' : 'Reset Google auth cookies and retry, or continue in your system browser.'}</p>
+          </div>
+          <div className="site-permission-actions">
+            <button type="button" className="primary-button" onClick={() => void invoke('recover_google_auth', { tabId: googleAuthRecovery.tabId, action: 'reset-retry' }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Çerezleri sıfırla ve yeniden dene' : 'Reset cookies & retry'}</button>
+            <button type="button" onClick={() => void invoke('recover_google_auth', { tabId: googleAuthRecovery.tabId, action: 'open-external' }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Sistem tarayıcısında aç' : 'Open in system browser'}</button>
+            <button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => void invoke('recover_google_auth', { tabId: googleAuthRecovery.tabId, action: 'dismiss' }).catch(() => setGoogleAuthRecovery(null))}>×</button>
+          </div>
+        </section>}
         {notice && <div className="notice-strip" role="status"><span>{notice}</span><button type="button" className="notice-strip-close" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => setNotice('')}>×</button></div>}
       </div>
       {popupListOpen && activeTab?.blockedPopupTargets?.length ? <aside className="popup-list-panel" role="dialog" aria-modal="true" aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'}><header><strong>{settings.language === 'tr' ? 'Açılır pencere engellendi' : 'Pop-up blocked'}</strong><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => setPopupListOpen(false)}>×</button></header><p>{settings.language === 'tr' ? 'Açılmayan bağlantılar:' : 'Blocked links:'}</p>{activeTab.blockedPopupTargets.map((target) => <div className="popup-target" key={target}><span title={target}>{target}</span><button type="button" onClick={() => void invoke('open_blocked_popup', { tabId: activeTab.id, url: target }).then(() => { setPopupListOpen(false); return refreshTabs(); }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bir kez aç' : 'Open once'}</button></div>)}<button type="button" onClick={() => void invoke('allow_site_popups').then(refreshTabs).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bu sitenin açılır pencerelerine her zaman izin ver' : 'Always allow pop-ups from this site'}</button></aside> : null}
