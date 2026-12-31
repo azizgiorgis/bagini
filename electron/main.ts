@@ -24,7 +24,7 @@ import { activeTabAfterClose, relatedTabOptions } from './tab-lifecycle.js';
 import { applyWebAuthnPermissionsPolicy, shouldApplyGoogleAuthWebAuthnPolicy } from './webauthn-policy.js';
 import { brandDisplayName, canExportPageUrl, exportBlockedNotice, formatSystemPrintError, normalizePrintPdfOptions, PRINT_DIALOG_WINDOW_BOUNDS, saveTypeForPath, suggestedExportFilename } from './page-export.js';
 import { addressSuggestionsViewBounds, contentTopOffset, findBarViewBounds, tabViewBounds } from './tab-bounds.js';
-import { barMenuSize, panelAnchorPosition, panelResizeBounds } from './panel-bounds.js';
+import { barMenuSize, panelAnchorPosition, panelResizeBounds, siteAlertViewBounds } from './panel-bounds.js';
 import { canOfferSelectedTextTranslation, debugTranslationLog, detectPageLanguage, detectSelectedTextLanguage, prepareSelectedText, prepareTranslationModels, setTranslationDebugLogPath, translateText, translationPairForLanguages, TRANSLATION_STALL_TIMEOUT_MS, unloadTranslationModel, type TranslationPair } from './page-translation.js';
 import { buildNavigationErrorCopy, classifyNavigationError } from './navigation-error.js';
 import { localFileUrlsFromArgs } from './open-file-args.js';
@@ -82,7 +82,7 @@ const googleAuthFirefoxUserAgent = firefoxUserAgentForPlatform(process.platform,
 const execFileAsync = promisify(execFile);
 const trustedUiFiles = new Set([
   path.resolve(here, '../dist/index.html'),
-  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html', 'update-window.html', 'print.html', 'network-error.html', 'network-error.js', 'network-error.css', 'network-error-theme.js']
+  ...['history.html', 'panel.html', 'capture-area.html', 'auxiliary.html', 'suggestions.html', 'about.html', 'support.html', 'certificate.html', 'newtab.html', 'login-save.html', 'find.html', 'site-alert.html', 'site-alert.js', 'site-alert.css', 'update-window.html', 'print.html', 'network-error.html', 'network-error.js', 'network-error.css', 'network-error-theme.js']
     .map((file) => path.resolve(here, `../electron/${file}`)),
 ]);
 const networkErrorPagePath = path.resolve(here, '../electron/network-error.html');
@@ -142,6 +142,13 @@ let barPanelGuide: { left: number; top: number; right: number; bottom: number; p
 const settingsCategoryByTab = new Map<string, string | null>();
 let findBarView: WebContentsView | null = null;
 let findBarTabId: string | null = null;
+let siteAlertView: WebContentsView | null = null;
+let siteAlertViewReady = false;
+let siteAlertAnchor: { left: number; bottom: number; width: number } | null = null;
+let siteAlertContentHeight = 0;
+let siteAlertDismissedPopupsByTab = new Set<string>();
+type PendingExternalSchemePrompt = { id: string; url: string; label: string; tabId: string | null; resolve: (allowed: boolean) => void };
+let pendingExternalSchemePrompt: PendingExternalSchemePrompt | null = null;
 let addressSuggestionsView: WebContentsView | null = null;
 let addressSuggestionsViewReady = false;
 let addressSuggestionsOpen = false;
@@ -338,7 +345,7 @@ function closeContextOwnedWindows(context: BrowserWindowContext) {
       try { owned.close(); } catch { /* best-effort close */ }
     }
   }
-  for (const ownedView of [state.panelView, state.findBarView, state.addressSuggestionsView]) {
+  for (const ownedView of [state.panelView, state.findBarView, state.siteAlertView, state.addressSuggestionsView]) {
     if (ownedView) {
       try {
         if (!context.window.isDestroyed()) context.window.contentView.removeChildView(ownedView);
@@ -349,6 +356,14 @@ function closeContextOwnedWindows(context: BrowserWindowContext) {
   state.panelView = null;
   state.findBarView = null;
   state.findBarTabId = null;
+  state.siteAlertView = null;
+  state.siteAlertViewReady = false;
+  state.siteAlertContentHeight = 0;
+  state.siteAlertDismissedPopupsByTab.clear();
+  if (state.pendingExternalSchemePrompt) {
+    state.pendingExternalSchemePrompt.resolve(false);
+    state.pendingExternalSchemePrompt = null;
+  }
   state.addressSuggestionsView = null;
   state.addressSuggestionsViewReady = false;
   state.addressSuggestionsOpen = false;
@@ -534,6 +549,8 @@ type WindowScopedState = {
   auxiliaryBrowsers: Map<number, AuxiliaryBrowser>;
   zoomByOrigin: Map<string, number>;
   historyWindow: BrowserWindow | null; panelView: WebContentsView | null; findBarView: WebContentsView | null; findBarTabId: string | null;
+  siteAlertView: WebContentsView | null; siteAlertViewReady: boolean; siteAlertAnchor: { left: number; bottom: number; width: number } | null; siteAlertContentHeight: number;
+  siteAlertDismissedPopupsByTab: Set<string>; pendingExternalSchemePrompt: PendingExternalSchemePrompt | null;
   addressSuggestionsView: WebContentsView | null; addressSuggestionsViewReady: boolean; addressSuggestionsOpen: boolean; certificateWindow: BrowserWindow | null;
   visibleAddressSuggestions: AddressSuggestion[]; addressSuggestionAnchor: { left: number; bottom: number; width: number } | null;
   addressSuggestionGeneration: number; addressSuggestionContentHeight: number; latestClientSuggestionGeneration: number; selectedAddressSuggestion: number;
@@ -606,7 +623,9 @@ function publishDownloadPanelUpdate(context: BrowserWindowContext, update: Downl
 
 function readWindowScopedState(): WindowScopedState {
   return {
-    mainWindow, tabs, activeTabId, auxiliaryBrowsers, zoomByOrigin, historyWindow, panelView, findBarView, findBarTabId, addressSuggestionsView,
+    mainWindow, tabs, activeTabId, auxiliaryBrowsers, zoomByOrigin, historyWindow, panelView, findBarView, findBarTabId,
+    siteAlertView, siteAlertViewReady, siteAlertAnchor, siteAlertContentHeight, siteAlertDismissedPopupsByTab, pendingExternalSchemePrompt,
+    addressSuggestionsView,
     addressSuggestionsViewReady, addressSuggestionsOpen, certificateWindow, visibleAddressSuggestions, addressSuggestionAnchor, addressSuggestionGeneration,
     addressSuggestionContentHeight, latestClientSuggestionGeneration, selectedAddressSuggestion, certificateWarnings,
     certificateApprovals, blockedCertificateTabs, lastCommittedUrls, networkErrorPageTabs, offlineRetryTabs,
@@ -619,7 +638,9 @@ function readWindowScopedState(): WindowScopedState {
 }
 
 function applyWindowScopedState(state: WindowScopedState) {
-  ({ mainWindow, tabs, activeTabId, auxiliaryBrowsers, zoomByOrigin, historyWindow, panelView, findBarView, findBarTabId, addressSuggestionsView,
+  ({ mainWindow, tabs, activeTabId, auxiliaryBrowsers, zoomByOrigin, historyWindow, panelView, findBarView, findBarTabId,
+    siteAlertView, siteAlertViewReady, siteAlertAnchor, siteAlertContentHeight, siteAlertDismissedPopupsByTab, pendingExternalSchemePrompt,
+    addressSuggestionsView,
     addressSuggestionsViewReady, addressSuggestionsOpen, certificateWindow, visibleAddressSuggestions, addressSuggestionAnchor, addressSuggestionGeneration,
     addressSuggestionContentHeight, latestClientSuggestionGeneration, selectedAddressSuggestion, certificateWarnings,
     certificateApprovals, blockedCertificateTabs, lastCommittedUrls, networkErrorPageTabs, offlineRetryTabs,
@@ -632,7 +653,9 @@ function applyWindowScopedState(state: WindowScopedState) {
 
 function resetWindowScopedState() {
   mainWindow = null; tabs = new Map(); activeTabId = null; auxiliaryBrowsers = new Map(); zoomByOrigin = new Map(); historyWindow = null; panelView = null;
-  findBarView = null; findBarTabId = null; addressSuggestionsView = null; addressSuggestionsViewReady = false; addressSuggestionsOpen = false; certificateWindow = null;
+  findBarView = null; findBarTabId = null; siteAlertView = null; siteAlertViewReady = false; siteAlertAnchor = null; siteAlertContentHeight = 0;
+  siteAlertDismissedPopupsByTab = new Set(); pendingExternalSchemePrompt = null;
+  addressSuggestionsView = null; addressSuggestionsViewReady = false; addressSuggestionsOpen = false; certificateWindow = null;
   visibleAddressSuggestions = []; addressSuggestionAnchor = null; addressSuggestionGeneration = 0;
   addressSuggestionContentHeight = 0; latestClientSuggestionGeneration = 0; selectedAddressSuggestion = -1;
   certificateWarnings = new Map(); certificateApprovals = new Map(); blockedCertificateTabs = new Set();
@@ -669,7 +692,7 @@ function contextForSender(sender: Electron.WebContents): BrowserWindowContext | 
       if (stateMainWindow && !stateMainWindow.isDestroyed() && !stateMainWindow.webContents.isDestroyed() && stateMainWindow.webContents === sender) return context;
       if ([...context.state.tabs.values()].some((tab) => liveTabWebContents(tab) === sender)) return context;
       if ([...context.state.auxiliaryBrowsers.values()].some((browser) => liveTabWebContents(browser) === sender)) return context;
-      for (const candidateView of [context.state.panelView, context.state.findBarView, context.state.addressSuggestionsView, context.state.selectionView]) {
+      for (const candidateView of [context.state.panelView, context.state.findBarView, context.state.siteAlertView, context.state.addressSuggestionsView, context.state.selectionView]) {
         if (liveViewWebContents(candidateView) === sender) return context;
       }
       for (const candidate of [context.state.historyWindow, context.state.certificateWindow]) {
@@ -799,6 +822,18 @@ async function promptExternalScheme(value: string) {
     if (!scheme) return;
     const isTurkish = browserLanguage() === 'tr';
     const label = scheme.replace(/:$/, '');
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      const allowed = await new Promise<boolean>((resolve) => {
+        if (pendingExternalSchemePrompt) {
+          pendingExternalSchemePrompt.resolve(false);
+          pendingExternalSchemePrompt = null;
+        }
+        pendingExternalSchemePrompt = { id: randomUUID(), url: value, label, tabId: activeTabId, resolve };
+        syncSiteAlertView({ focus: true });
+      });
+      if (allowed) await shell.openExternal(value);
+      return;
+    }
     const options: Electron.MessageBoxOptions = {
       type: 'question',
       title: isTurkish ? 'Dış bağlantı' : 'External link',
@@ -809,9 +844,7 @@ async function promptExternalScheme(value: string) {
       cancelId: 1,
       noLink: true,
     };
-    const answer = mainWindow && !mainWindow.isDestroyed()
-      ? await dialog.showMessageBox(mainWindow, options)
-      : await dialog.showMessageBox(options);
+    const answer = await dialog.showMessageBox(options);
     if (answer.response === 0) await shell.openExternal(value);
   } catch {
     // Prompt or hand-off failed; leave the page untouched.
@@ -1073,7 +1106,7 @@ function emit(channel: string, payload: unknown) {
   const sendView = (view: WebContentsView | null) => {
     liveViewWebContents(view)?.send(`bagini:event:${channel}`, payload);
   };
-  const broadcast = channel === 'settings-changed' || channel === 'update-status' || channel === 'history-changed';
+  const broadcast = channel === 'settings-changed' || channel === 'search-engines-changed' || channel === 'update-status' || channel === 'history-changed';
   saveActiveWindowContext();
   const contexts = broadcast ? [...browserWindowContexts.values()] : activeWindowContext ? [activeWindowContext] : [];
   for (const context of contexts) {
@@ -1082,6 +1115,7 @@ function emit(channel: string, payload: unknown) {
     send(state.historyWindow);
     sendView(state.panelView);
     sendView(state.findBarView);
+    sendView(state.siteAlertView);
     for (const browser of state.auxiliaryBrowsers.values()) send(browser.window);
     if (channel === 'settings-changed' || channel === 'update-status' || channel === 'history-changed') {
       for (const tab of state.tabs.values()) {
@@ -1835,6 +1869,7 @@ function showScreenshotPreview(image: string) {
 function emitGoogleAuthRecovery() {
   const active = activeTabId ? googleAuthRecoveryByTab.get(activeTabId) ?? null : null;
   emit('google-auth-recovery', active ? { tabId: active.tabId, host: active.host, externalUrl: active.externalUrl } : null);
+  syncSiteAlertView();
 }
 
 async function resetGoogleAuthSession(targetSession: Electron.Session): Promise<void> {
@@ -1877,6 +1912,7 @@ function activateTab(id: string) {
   if (previous && previous.info.id !== id) { closeAddressSuggestions(); closeSelectedTranslation(previous.info.id); }
   if (previous && previous.info.id !== id && findBarTabId === previous.info.id) closeFindBar();
   if (previous && previous.info.id !== id) cancelPermissionPromptForTab(previous.info.id);
+  if (previous && previous.info.id !== id) cancelExternalSchemePromptForTab(previous.info.id);
   if (previous && previous !== next && liveTabWebContents(previous)) {
     previous.view.setVisible(false);
     previous.view.webContents.setBackgroundThrottling(true);
@@ -1892,6 +1928,7 @@ function activateTab(id: string) {
   loadDeferredTabIfNeeded(next);
   notifyGeolocationStateChanged();
   emitGoogleAuthRecovery();
+  syncSiteAlertView();
   retryOfflineNavigation(id);
 }
 
@@ -2110,11 +2147,238 @@ function permissionPromptPayload(prompt: PendingPermissionPrompt) {
   };
 }
 
+function defaultSiteAlertAnchor(): { left: number; bottom: number; width: number } {
+  return { left: 132, bottom: Math.max(82, TOOLBAR_HEIGHT - 4), width: 36 };
+}
+
+function estimatedSiteAlertHeight(payload: Record<string, unknown>): number {
+  const kind = String(payload.kind ?? '');
+  if (kind === 'popup') {
+    const count = Array.isArray(payload.targets) ? payload.targets.length : 1;
+    return Math.min(340, 132 + Math.max(1, count) * 44);
+  }
+  if (kind === 'display-source') {
+    const count = Array.isArray(payload.sources) ? payload.sources.length : 1;
+    return Math.min(340, 128 + Math.max(1, count) * 40);
+  }
+  return 168;
+}
+
+function activeSiteAlertPayload(): Record<string, unknown> | null {
+  if (!activeTabId) return null;
+  const tab = tabs.get(activeTabId);
+  if (!tab || !liveTabWebContents(tab)) return null;
+  const settings = database?.settings();
+  const base = {
+    language: browserLanguage(),
+    theme: settings?.theme ?? 'system',
+    accentColor: settings?.accentColor ?? '#4849f5',
+  };
+
+  for (const [id, selection] of pendingDisplaySourceSelections) {
+    if (selection.tabId === activeTabId) {
+      return {
+        ...base,
+        kind: 'display-source',
+        id,
+        origin: normalizePermissionOrigin(tab.info.url) ?? tab.info.url,
+        audioRequested: false,
+        sources: selection.sources.map((source, index) => ({ index, name: source.name.slice(0, 120) })),
+      };
+    }
+  }
+
+  const origin = normalizePermissionOrigin(tab.info.url);
+  const activePrompt = [...pendingPermissionPrompts.values()].find((candidate) =>
+    candidate.requests.some((request) => request.tabId === activeTabId),
+  ) ?? (origin ? pendingPermissionPrompts.get(origin) : undefined);
+  if (activePrompt) {
+    return {
+      ...base,
+      kind: 'permission',
+      ...permissionPromptPayload(activePrompt),
+    };
+  }
+
+  if (pendingExternalSchemePrompt && (!pendingExternalSchemePrompt.tabId || pendingExternalSchemePrompt.tabId === activeTabId)) {
+    return {
+      ...base,
+      kind: 'external-scheme',
+      id: pendingExternalSchemePrompt.id,
+      label: pendingExternalSchemePrompt.label,
+      url: pendingExternalSchemePrompt.url,
+    };
+  }
+
+  const blockedTargets = blockedPopupTargets.get(activeTabId) ?? [];
+  if (blockedTargets.length > 0 && !siteAlertDismissedPopupsByTab.has(activeTabId)) {
+    return {
+      ...base,
+      kind: 'popup',
+      tabId: activeTabId,
+      origin: origin ?? tab.info.url,
+      targets: [...blockedTargets],
+      canAlwaysAllow: Boolean(origin),
+    };
+  }
+
+  const recovery = googleAuthRecoveryByTab.get(activeTabId);
+  if (recovery) {
+    return {
+      ...base,
+      kind: 'google-auth-recovery',
+      tabId: recovery.tabId,
+      host: recovery.host,
+      externalUrl: recovery.externalUrl,
+    };
+  }
+
+  return null;
+}
+
+function hideSiteAlertView() {
+  const view = siteAlertView;
+  siteAlertContentHeight = 0;
+  if (view && liveViewWebContents(view)) {
+    view.setVisible(false);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.contentView.removeChildView(view);
+    }
+  }
+}
+
+function repositionSiteAlertView() {
+  const view = siteAlertView;
+  if (!mainWindow || mainWindow.isDestroyed() || !view || !liveViewWebContents(view) || siteAlertContentHeight < 1) return;
+  if (htmlFullscreenTabId || capturePreviewVisible || rendererContentOverlayVisible || liveViewWebContents(panelView) || addressSuggestionsOpen) {
+    hideSiteAlertView();
+    return;
+  }
+  const content = mainWindow.getContentBounds();
+  const bounds = siteAlertViewBounds({
+    contentWidth: content.width,
+    contentHeight: content.height,
+    anchor: siteAlertAnchor ?? defaultSiteAlertAnchor(),
+    measuredHeight: siteAlertContentHeight,
+  });
+  if (!bounds) return;
+  const children = mainWindow.contentView.children;
+  if (children[children.length - 1] !== view) mainWindow.contentView.addChildView(view);
+  const current = view.getBounds();
+  if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
+    view.setBounds({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+  }
+  if (!view.getVisible()) view.setVisible(true);
+}
+
+function syncSiteAlertView(options: { focus?: boolean } = {}) {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+  if (htmlFullscreenTabId || capturePreviewVisible || rendererContentOverlayVisible || liveViewWebContents(panelView) || addressSuggestionsOpen) {
+    hideSiteAlertView();
+    return;
+  }
+  const payload = activeSiteAlertPayload();
+  if (!payload) {
+    hideSiteAlertView();
+    return;
+  }
+  const content = mainWindow.getContentBounds();
+  const initialHeight = siteAlertContentHeight > 0 ? siteAlertContentHeight : estimatedSiteAlertHeight(payload);
+  const previewBounds = siteAlertViewBounds({
+    contentWidth: content.width,
+    contentHeight: content.height,
+    anchor: siteAlertAnchor ?? defaultSiteAlertAnchor(),
+    measuredHeight: initialHeight,
+  });
+  const payloadWithArrow = previewBounds ? { ...payload, arrowLeft: previewBounds.arrowLeft } : payload;
+  const existingContents = liveViewWebContents(siteAlertView);
+  if (siteAlertView && existingContents) {
+    if (siteAlertViewReady && !existingContents.isLoading()) {
+      if (previewBounds) {
+        siteAlertContentHeight = previewBounds.height;
+        repositionSiteAlertView();
+      }
+      existingContents.send('bagini:event:site-alert-update', payloadWithArrow);
+      if (options.focus) existingContents.focus();
+    }
+    return;
+  }
+  const ownerWindow = mainWindow;
+  const view = new WebContentsView({
+    webPreferences: { preload: path.join(here, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
+  });
+  view.setBackgroundColor('#00000000');
+  if (previewBounds) {
+    view.setBounds({ x: previewBounds.x, y: previewBounds.y, width: previewBounds.width, height: previewBounds.height });
+  }
+  view.setVisible(false);
+  siteAlertView = view;
+  siteAlertViewReady = false;
+  view.webContents.on('destroyed', () => {
+    if (siteAlertView === view) {
+      siteAlertView = null;
+      siteAlertViewReady = false;
+      siteAlertContentHeight = 0;
+    }
+  });
+  view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  view.webContents.on('will-navigate', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  view.webContents.on('will-redirect', (event, target) => { if (!isTrustedAppUiUrl(target)) event.preventDefault(); });
+  void view.webContents.loadFile(path.join(here, '../electron/site-alert.html'), {
+    query: { language: browserLanguage(), theme: database.settings().theme },
+  }).then(() => {
+    const liveAlert = liveViewWebContents(view);
+    if (ownerWindow.isDestroyed() || !liveAlert) return;
+    const ownerContext = browserWindowContexts.get(ownerWindow.id);
+    if (!ownerContext) return;
+    const isActive = activeWindowContext === ownerContext;
+    if (isActive) {
+      if (siteAlertView !== view) return;
+      siteAlertViewReady = true;
+      const latest = activeSiteAlertPayload();
+      if (!latest || htmlFullscreenTabId || capturePreviewVisible || rendererContentOverlayVisible || liveViewWebContents(panelView) || addressSuggestionsOpen) {
+        hideSiteAlertView();
+        return;
+      }
+      const c = ownerWindow.getContentBounds();
+      const b = siteAlertViewBounds({ contentWidth: c.width, contentHeight: c.height, anchor: siteAlertAnchor ?? defaultSiteAlertAnchor(), measuredHeight: estimatedSiteAlertHeight(latest) });
+      if (b) {
+        siteAlertContentHeight = b.height;
+        repositionSiteAlertView();
+      }
+      liveAlert.send('bagini:event:site-alert-update', b ? { ...latest, arrowLeft: b.arrowLeft } : latest);
+      if (options.focus) liveAlert.focus();
+    } else if (ownerContext.state.siteAlertView === view) {
+      ownerContext.state.siteAlertViewReady = true;
+    }
+  }).catch(() => {
+    liveViewWebContents(view)?.close();
+  });
+}
+
+function cancelExternalSchemePromptForTab(tabId: string) {
+  if (!pendingExternalSchemePrompt || pendingExternalSchemePrompt.tabId !== tabId) return;
+  const current = pendingExternalSchemePrompt;
+  pendingExternalSchemePrompt = null;
+  current.resolve(false);
+  syncSiteAlertView();
+}
+
+function respondToExternalSchemePrompt(id: unknown, allow: unknown) {
+  if (!pendingExternalSchemePrompt || pendingExternalSchemePrompt.id !== id) return;
+  const current = pendingExternalSchemePrompt;
+  pendingExternalSchemePrompt = null;
+  current.resolve(allow === true);
+  syncSiteAlertView();
+}
+
 function publishPermissionPrompt(prompt: PendingPermissionPrompt | null) {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
   permissionPromptOpen = !!prompt;
   layoutTabs();
   mainWindow.webContents.send('bagini:event:site-permission-prompt', prompt ? permissionPromptPayload(prompt) : null);
+  emitTabs();
+  syncSiteAlertView({ focus: !!prompt });
 }
 
 function cancelPermissionPromptForTab(tabId: string) {
@@ -2152,6 +2416,7 @@ async function requestDisplaySourceSelection(contents: Electron.WebContents, ori
         id, origin, audioRequested: request.audioRequested,
         sources: sources.map((source, index) => ({ index, name: source.name.slice(0, 120) })),
       });
+      syncSiteAlertView({ focus: true });
     }).catch(() => callback(null));
   });
 }
@@ -2165,6 +2430,7 @@ function respondToDisplaySource(id: unknown, index: unknown) {
     permissionPromptOpen = false;
     layoutTabs();
     mainWindow?.webContents.send('bagini:event:display-source-prompt', null);
+    syncSiteAlertView();
     return;
   }
   const source = selection.sources[Number(index)];
@@ -2172,6 +2438,7 @@ function respondToDisplaySource(id: unknown, index: unknown) {
   permissionPromptOpen = false;
   layoutTabs();
   mainWindow?.webContents.send('bagini:event:display-source-prompt', null);
+  syncSiteAlertView();
 }
 
 function askForSitePermissions(contents: Electron.WebContents, origin: string, permissions: SitePermissionName[], callback: (allowed: boolean) => void) {
@@ -2278,7 +2545,10 @@ function closePanelView(target: WebContentsView | null = panelView) {
     mainWindow.contentView.removeChildView(target);
   }
   liveViewWebContents(target)?.close();
-  if (closedActive) emit('panel-closed', null);
+  if (closedActive) {
+    emit('panel-closed', null);
+    syncSiteAlertView();
+  }
 }
 
 function closeMenuPanel() {
@@ -2286,8 +2556,9 @@ function closeMenuPanel() {
   if (panelViewMode(panelView) === 'menu') closePanelView(panelView);
 }
 
-function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads' | 'bookmark-editor' | 'menu' | 'bar-context' | 'bar-dropdown' | 'bar-overflow', anchor: { left: number; bottom: number; width: number; place?: 'below' | 'above' }, notification = false, extra?: { width?: number; height?: number; data?: string }) {
+function openPanel(mode: 'bookmarks' | 'settings' | 'site-settings' | 'site-info' | 'passwords' | 'screenshots' | 'downloads' | 'bookmark-editor' | 'menu' | 'bar-context' | 'bar-dropdown' | 'bar-overflow', anchor: { left: number; bottom: number; width: number; place?: 'below' | 'above'; align?: 'left' | 'right' }, notification = false, extra?: { width?: number; height?: number; data?: string }) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  hideSiteAlertView();
   if (liveViewWebContents(panelView)) {
     const existingMode = panelViewMode(panelView);
     closePanelView(panelView);
@@ -3656,25 +3927,30 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     });
   });
 
-  contents.on('did-start-navigation', (_event, navigationUrl, _isInPlace, isMainFrame) => {
+  contents.on('did-start-navigation', (_event, navigationUrl, isInPlace, isMainFrame) => {
     if (!isMainFrame) return;
     const navTab = tabs.get(id);
     if (navTab) navTab.deferredUrl = undefined;
     closeSelectedTranslation(id);
     translationPairsByTab.delete(id);
     if (isNetworkErrorPageUrl(navigationUrl)) return;
-    mainNavigationGeneration.set(id, (mainNavigationGeneration.get(id) ?? 0) + 1);
-    if (certificateWarnings.has(id) || networkErrorPageTabs.has(id)) {
-      certificateWarnings.delete(id);
-      blockedCertificateTabs.delete(id);
-      networkErrorPageTabs.delete(id);
-      offlineRetryTabs.delete(id);
+    if (!isInPlace) {
+      mainNavigationGeneration.set(id, (mainNavigationGeneration.get(id) ?? 0) + 1);
+      if (certificateWarnings.has(id) || networkErrorPageTabs.has(id)) {
+        certificateWarnings.delete(id);
+        blockedCertificateTabs.delete(id);
+        networkErrorPageTabs.delete(id);
+        offlineRetryTabs.delete(id);
+      }
+      clearPageTranslation(id, true);
+      if (activeTabId === id) closeAddressSuggestions();
+      if (findBarTabId === id) closeFindBar();
+      cancelPermissionPromptForTab(id);
+      cancelExternalSchemePromptForTab(id);
+      blockedPopupTargets.delete(id);
+      siteAlertDismissedPopupsByTab.delete(id);
+      if (activeTabId === id) syncSiteAlertView();
     }
-    clearPageTranslation(id, true);
-    if (activeTabId === id) closeAddressSuggestions();
-    if (findBarTabId === id) closeFindBar();
-    cancelPermissionPromptForTab(id);
-    blockedPopupTargets.delete(id);
   });
 
   // Do not attach a certificate-error callback to individual WebContents.
@@ -3704,7 +3980,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     handleBrowserShortcut(event, inputEvent, id);
   });
   contents.on('input-event', (event, inputEvent) => {
-    if (inputEvent.type === 'mouseDown' || inputEvent.type === 'mouseUp') recentUserGestureAt.set(id, Date.now());
+    if (inputEvent.type === 'mouseDown' || inputEvent.type === 'mouseUp' || inputEvent.type === 'touchStart' || inputEvent.type === 'touchEnd' || inputEvent.type === 'gestureTap') recentUserGestureAt.set(id, Date.now());
     if (inputEvent.type !== 'mouseWheel') return;
     const wheel = inputEvent as Electron.MouseWheelInputEvent;
     const deltaX = wheel.deltaX ?? 0;
@@ -3785,6 +4061,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
       const existing = blockedPopupTargets.get(id) ?? [];
       if (!existing.includes(target.toString())) blockedPopupTargets.set(id, [...existing, target.toString()].slice(-20));
       emitTabs();
+      if (activeTabId === id) syncSiteAlertView();
     } else if (!target && classification.generalUserGesture && externalSchemeFromUrl(details.url)) {
       void promptExternalScheme(details.url);
     }
@@ -3982,7 +4259,9 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
     settingsCategoryByTab.delete(id);
     cancelPermissionPromptForTab(id);
     blockedPopupTargets.delete(id);
+    siteAlertDismissedPopupsByTab.delete(id);
     recentUserGestureAt.delete(id);
+    if (activeTabId === id) syncSiteAlertView();
     historyVisitByTab.delete(id);
     certificateWarnings.delete(id);
     certificateApprovals.delete(id);
@@ -4018,6 +4297,7 @@ function createTab(input: string, options: { viewSource?: boolean; focusAddressB
   mainWindow.contentView.addChildView(view);
   activeTabId = id;
   layoutTabs();
+  syncSiteAlertView();
   const load = isSupportPage
     ? contents.loadFile(path.join(here, '../electron/support.html'), { query: { theme: database.settings().theme } })
     : isAboutPage
@@ -4086,7 +4366,9 @@ function closeTab(id: string) {
   translationPairsByTab.delete(id);
   closeSelectedTranslation(id);
   cancelPermissionPromptForTab(id);
+  cancelExternalSchemePromptForTab(id);
   blockedPopupTargets.delete(id);
+  siteAlertDismissedPopupsByTab.delete(id);
   recentUserGestureAt.delete(id);
   historyVisitByTab.delete(id);
   googleAuthRecoveryByTab.delete(id);
@@ -4116,6 +4398,17 @@ function reloadTab(id: string) {
   tab.refreshSequence += 1;
   emitTabs();
   contents.reload();
+}
+
+function stopTab(id: string) {
+  const tab = tabs.get(id);
+  const contents = liveTabWebContents(tab);
+  if (!tab || !contents) return;
+  contents.stop();
+  if (tab.isLoading) {
+    tab.isLoading = false;
+    emitTabs();
+  }
 }
 
 function inspectTlsCertificate(value: string): Promise<Record<string, unknown>> {
@@ -4168,6 +4461,7 @@ function closeAddressSuggestions(clientGeneration?: number) {
     }
   }
   if (wasOpen) emit('address-suggestions-closed', { generation: latestClientSuggestionGeneration });
+  syncSiteAlertView();
 }
 
 function repositionAddressSuggestions() {
@@ -4204,6 +4498,7 @@ function showAddressSuggestions(items: AddressSuggestion[], anchor: { left: numb
   addressSuggestionAnchor = anchor;
   selectedAddressSuggestion = selected;
   addressSuggestionsOpen = true;
+  hideSiteAlertView();
   const generation = ++addressSuggestionGeneration;
   const payload = { items: visibleAddressSuggestions, selected, language: browserLanguage(), theme: resolvedColorTheme(), generation };
   const existingSuggestions = liveViewWebContents(addressSuggestionsView);
@@ -4320,21 +4615,23 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
   const downloadsTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://downloads' && tab.view.webContents === event.sender);
   const historyTab = [...tabs.values()].find((tab) => tab.info.url === 'bagini://history' && tab.view.webContents === event.sender);
   const findBar = viewHasSender(findBarView);
+  const siteAlert = viewHasSender(siteAlertView);
   const suggestions = viewHasSender(addressSuggestionsView);
   const senderKind = windowHasSender(mainWindow) ? 'main'
     : windowHasSender(historyWindow) || historyTab ? 'history'
       : viewHasSender(selectionView) ? 'selection'
         : viewHasSender(panelView) ? 'panel'
-          : windowHasSender(updateWindow) ? 'updateWindow'
-            : windowHasSender(printWindow) ? 'printDialog'
-            : auxiliary ? 'auxiliary'
-          : settingsTab ? 'settings'
-            : downloadsTab ? 'panel'
-            : suggestions ? 'suggestions'
-              : loginPrompt ? 'loginPrompt'
-                : findBar ? 'findBar'
-                  : networkErrorPage ? 'networkErrorPage'
-                  : launcherTab ? 'launcher' : null;
+          : siteAlert ? 'siteAlert'
+            : windowHasSender(updateWindow) ? 'updateWindow'
+              : windowHasSender(printWindow) ? 'printDialog'
+                : auxiliary ? 'auxiliary'
+              : settingsTab ? 'settings'
+                : downloadsTab ? 'panel'
+                  : suggestions ? 'suggestions'
+                    : loginPrompt ? 'loginPrompt'
+                      : findBar ? 'findBar'
+                        : networkErrorPage ? 'networkErrorPage'
+                          : launcherTab ? 'launcher' : null;
   const reject = (reason: string, message: string): never => {
     if (!app.isPackaged) {
       console.warn(`[IPC] rejected command=${command} sender=${senderKind ?? 'unknown'} reason=${reason}`);
@@ -4360,9 +4657,9 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
 
   const capabilities: Record<string, ReadonlySet<string>> = {
     main: new Set([
-      'window:minimize', 'window:toggle-maximize', 'window:toggle-fullscreen', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab', 'open_settings_tab', 'open_internal_page', 'open_bookmarks_tab', 'settings_hash_changed', 'open_find_bar', 'find_next_active', 'open_active_bookmark_editor',
+      'window:minimize', 'window:toggle-maximize', 'window:toggle-fullscreen', 'window:close', 'list_tabs', 'respond_site_permission_prompt', 'respond_display_source', 'respond_external_scheme_prompt', 'set_site_alert_anchor', 'toggle_popup_alert', 'open_site_alert', 'dismiss_site_alert', 'get_site_info', 'set_site_permission', 'clear_site_data', 'reset_site_permissions', 'open_site_settings', 'site_settings_summary', 'set_global_site_permission', 'delete_site_permission_exception', 'reset_all_site_permissions', 'set_third_party_cookies_blocked', 'open_blocked_popup', 'allow_site_popups', 'block_site_popups', 'create_tab', 'activate_tab', 'close_tab', 'reorder_tab', 'open_settings_tab', 'open_internal_page', 'open_bookmarks_tab', 'settings_hash_changed', 'open_find_bar', 'find_next_active', 'open_active_bookmark_editor',
       'open_panel', 'close_panel', 'navigate_tab', 'open_history', 'open_support', 'open_about', 'list_history', 'delete_history_entry', 'delete_history_entries', 'clear_history', 'open_downloads_tab', 'reopen_closed_tab',
-      'print_tab', 'save_page', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'clipboard_read',
+      'print_tab', 'save_page', 'open_new_window', 'open_default_browser_settings', 'is_default_browser', 'set_default_browser', 'open_tab_url', 'go_back', 'go_forward', 'reload_tab', 'stop_tab', 'clipboard_read',
       'clipboard_write', 'get_certificate_info', 'open_certificate_info', 'show_address_suggestions', 'close_address_suggestions',
       'dismiss_security_warning', 'continue_certificate_warning', 'retry_failed_navigation', 'continue_insecure_http', 'network_online', 'recover_google_auth',
       'choose_address_suggestion', 'dismiss_address_suggestions', 'set_panel_height', 'set_toolbar_height', 'set_browser_content_visible', 'set_capture_preview',
@@ -4389,6 +4686,7 @@ function validateSender(event: Electron.IpcMainInvokeEvent, command: string) {
     ]),
     settings: new Set(SETTINGS_PAGE_COMMANDS),
     findBar: new Set(['find_in_page', 'close_find_bar']),
+    siteAlert: new Set(['get_active_site_alert', 'site_alert_measured', 'dismiss_site_alert', 'respond_site_permission_prompt', 'respond_display_source', 'respond_external_scheme_prompt', 'open_blocked_popup', 'allow_site_popups', 'block_site_popups', 'recover_google_auth']),
     auxiliary: new Set(['aux_state', 'aux_navigate', 'aux_back', 'aux_forward', 'aux_reload']),
     loginPrompt: new Set(['login_save_confirm', 'login_save_dismiss']),
     suggestions: new Set(['choose_address_suggestion', 'dismiss_address_suggestions', 'address_suggestions_measured']),
@@ -4482,6 +4780,10 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (!SITE_PERMISSION_NAMES.includes(args.permission) || !['ask', 'allow', 'block'].includes(args.setting)) throw new Error('Site izni geçersiz.');
       const origin = activeSiteOrigin();
       database.setSitePermission(origin, args.permission as SitePermissionName, args.setting);
+      if (args.permission === 'popups' && args.setting === 'allow' && activeTabId) {
+        blockedPopupTargets.delete(activeTabId);
+        siteAlertDismissedPopupsByTab.delete(activeTabId);
+      }
       notifyPermissionStatesChanged(origin);
       notifyGeolocationStateChanged(origin);
       emitTabs();
@@ -4549,19 +4851,123 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       thirdPartyCookiesBlockedEnabled = args.blocked;
       return;
     case 'open_blocked_popup': {
-      const tabId = String(args.tabId ?? '');
+      const tabId = String(args.tabId ?? activeTabId ?? '');
       const requested = isWebUrl(String(args.url ?? ''))?.toString();
       const pending = blockedPopupTargets.get(tabId) ?? [];
       if (!requested || !pending.includes(requested) || !tabs.has(tabId)) throw new Error('Açılır pencere artık kullanılamıyor.');
-      blockedPopupTargets.set(tabId, pending.filter((url) => url !== requested));
+      const remaining = pending.filter((url) => url !== requested);
+      if (remaining.length) blockedPopupTargets.set(tabId, remaining);
+      else {
+        blockedPopupTargets.delete(tabId);
+        siteAlertDismissedPopupsByTab.delete(tabId);
+      }
+      hideSiteAlertView();
       createTab(requested, relatedTabOptions(tabId));
       emitTabs();
       return;
     }
     case 'allow_site_popups': {
-      const origin = activeSiteOrigin();
+      const tabId = String(args.tabId ?? activeTabId ?? '');
+      const tab = tabs.get(tabId);
+      const origin = tab ? normalizePermissionOrigin(tab.info.url) : activeSiteOrigin();
+      if (!origin) throw new Error('Bu sayfa için site ayarları kullanılamıyor.');
       database.setSitePermission(origin, 'popups', 'allow');
+      const pending = [...(blockedPopupTargets.get(tabId) ?? [])];
+      blockedPopupTargets.delete(tabId);
+      siteAlertDismissedPopupsByTab.delete(tabId);
+      hideSiteAlertView();
+      for (const targetUrl of pending.slice(-5)) {
+        createTab(targetUrl, relatedTabOptions(tabId));
+      }
       emitTabs();
+      syncSiteAlertView();
+      return;
+    }
+    case 'block_site_popups': {
+      const tabId = String(args.tabId ?? activeTabId ?? '');
+      const tab = tabs.get(tabId);
+      const origin = tab ? normalizePermissionOrigin(tab.info.url) : null;
+      if (origin) database.setSitePermission(origin, 'popups', 'block');
+      if (tabId) siteAlertDismissedPopupsByTab.add(tabId);
+      emitTabs();
+      syncSiteAlertView();
+      return;
+    }
+    case 'set_site_alert_anchor': {
+      const anchor = args.anchor;
+      if (anchor && ['left', 'bottom', 'width'].every((key) => Number.isFinite(Number(anchor[key])) && Math.abs(Number(anchor[key])) <= 10000)) {
+        const nextAnchor = { left: Number(anchor.left), bottom: Number(anchor.bottom), width: Number(anchor.width) };
+        const changed = !siteAlertAnchor || Math.abs(siteAlertAnchor.left - nextAnchor.left) > 0.5 || Math.abs(siteAlertAnchor.bottom - nextAnchor.bottom) > 0.5 || Math.abs(siteAlertAnchor.width - nextAnchor.width) > 0.5;
+        siteAlertAnchor = nextAnchor;
+        if (changed && siteAlertView && liveViewWebContents(siteAlertView) && siteAlertView.getVisible()) {
+          syncSiteAlertView();
+        }
+      }
+      return;
+    }
+    case 'get_active_site_alert': {
+      if (event.sender !== liveViewWebContents(siteAlertView)) throw new Error('Uyarı penceresi bulunamadı.');
+      const payload = activeSiteAlertPayload();
+      if (!payload || !mainWindow || mainWindow.isDestroyed()) return null;
+      const content = mainWindow.getContentBounds();
+      const b = siteAlertViewBounds({
+        contentWidth: content.width,
+        contentHeight: content.height,
+        anchor: siteAlertAnchor ?? defaultSiteAlertAnchor(),
+        measuredHeight: siteAlertContentHeight || estimatedSiteAlertHeight(payload),
+      });
+      return b ? { ...payload, arrowLeft: b.arrowLeft } : payload;
+    }
+    case 'site_alert_measured': {
+      if (event.sender !== liveViewWebContents(siteAlertView)) throw new Error('Uyarı penceresi bulunamadı.');
+      const height = Math.round(Number(args.height) || 0);
+      if (height >= 40 && height <= 600) {
+        siteAlertContentHeight = height;
+        repositionSiteAlertView();
+      }
+      return;
+    }
+    case 'toggle_popup_alert': {
+      const anchor = args.anchor;
+      if (anchor && ['left', 'bottom', 'width'].every((key) => Number.isFinite(Number(anchor[key])) && Math.abs(Number(anchor[key])) <= 10000)) {
+        siteAlertAnchor = { left: Number(anchor.left), bottom: Number(anchor.bottom), width: Number(anchor.width) };
+      }
+      if (!activeTabId) return;
+      const hasPopups = (blockedPopupTargets.get(activeTabId)?.length ?? 0) > 0;
+      if (!hasPopups) { hideSiteAlertView(); return; }
+      if (liveViewWebContents(panelView)) closePanelView(panelView);
+      const isShowingPopup = Boolean(siteAlertView?.getVisible()) && activeSiteAlertPayload()?.kind === 'popup';
+      if (isShowingPopup) {
+        siteAlertDismissedPopupsByTab.add(activeTabId);
+        hideSiteAlertView();
+      } else {
+        siteAlertDismissedPopupsByTab.delete(activeTabId);
+        syncSiteAlertView({ focus: true });
+      }
+      return;
+    }
+    case 'open_site_alert': {
+      const anchor = args.anchor;
+      if (anchor && ['left', 'bottom', 'width'].every((key) => Number.isFinite(Number(anchor[key])) && Math.abs(Number(anchor[key])) <= 10000)) {
+        siteAlertAnchor = { left: Number(anchor.left), bottom: Number(anchor.bottom), width: Number(anchor.width) };
+      }
+      if (liveViewWebContents(panelView)) closePanelView(panelView);
+      if (activeTabId) siteAlertDismissedPopupsByTab.delete(activeTabId);
+      syncSiteAlertView({ focus: true });
+      return;
+    }
+    case 'dismiss_site_alert': {
+      const kind = String(args.kind ?? '');
+      const tabId = String(args.tabId ?? activeTabId ?? '');
+      if (kind === 'popup' && tabId) {
+        siteAlertDismissedPopupsByTab.add(tabId);
+      }
+      hideSiteAlertView();
+      syncSiteAlertView();
+      return;
+    }
+    case 'respond_external_scheme_prompt': {
+      respondToExternalSchemePrompt(args.id, args.allow);
       return;
     }
     case 'create_tab': {
@@ -4849,7 +5255,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     }
     case 'recover_google_auth': {
-      if (event.sender !== mainWindow?.webContents) throw new Error('Kurtarma işlemi yalnızca ana pencereden başlatılabilir.');
+      if (event.sender !== mainWindow?.webContents && event.sender !== liveViewWebContents(siteAlertView)) throw new Error('Kurtarma işlemi yalnızca ana pencereden başlatılabilir.');
       const tabId = String(args.tabId ?? activeTabId ?? '');
       const action = String(args.action ?? '');
       const state = googleAuthRecoveryByTab.get(tabId);
@@ -4895,6 +5301,7 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return;
     }
     case 'reload_tab': reloadTab(String(args.id)); return;
+    case 'stop_tab': stopTab(String(args.id ?? activeTabId ?? '')); return;
     case 'get_page_zoom': return getActivePageZoom();
     case 'adjust_page_zoom': {
       const direction = Number(args.direction);
@@ -4967,10 +5374,11 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       if (height >= 80 && height <= 160 && height !== TOOLBAR_HEIGHT) { TOOLBAR_HEIGHT = height; layoutTabs(); }
       return;
     }
-    case 'set_browser_content_visible': rendererContentOverlayVisible = args.visible === false; layoutTabs(); return;
+    case 'set_browser_content_visible': rendererContentOverlayVisible = args.visible === false; layoutTabs(); syncSiteAlertView(); return;
     case 'set_capture_preview': {
       capturePreviewVisible = Boolean(args.visible);
       layoutTabs();
+      syncSiteAlertView();
       return;
     }
     case 'get_settings': return appSettings();
@@ -5180,8 +5588,17 @@ async function invokeCommand(event: Electron.IpcMainInvokeEvent, command: string
       return true;
     }
     case 'list_search_engines': return database.searchEngines();
-    case 'add_search_engine': return database.addSearchEngine(String(args.name), String(args.template));
-    case 'remove_search_engine': database.removeSearchEngine(String(args.id)); return;
+    case 'add_search_engine': {
+      const added = database.addSearchEngine(String(args.name), String(args.template));
+      emit('search-engines-changed', database.searchEngines());
+      return added;
+    }
+    case 'remove_search_engine': {
+      database.removeSearchEngine(String(args.id));
+      emit('search-engines-changed', database.searchEngines());
+      emit('settings-changed', appSettings());
+      return;
+    }
     case 'list_bookmarks': return database.bookmarks(String(args.search ?? ''));
     case 'bookmark_editor_state': {
       if (event.sender !== panelView?.webContents) throw new Error('Yer imi paneli bulunamadı.');
@@ -5743,7 +6160,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
   activeWindowContext = context;
   openedMainWindow.on('focus', () => activateWindowContext(context));
   openedMainWindow.on('resize', closeMenuPanel);
-  const repositionSuggestions = () => repositionAddressSuggestions();
+  const repositionSuggestions = () => { repositionAddressSuggestions(); repositionSiteAlertView(); };
   screen.on('display-metrics-changed', repositionSuggestions);
   openedMainWindow.on('move', repositionSuggestions);
   const getContextActiveTab = () => {
@@ -5809,6 +6226,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
     htmlFullscreenTabId = activeTabId;
     closeAddressSuggestions();
     closePanelView();
+    hideSiteAlertView();
     closeFindBar(false);
     layoutTabs();
   });
@@ -5817,6 +6235,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
     layoutTabs();
     repositionAddressSuggestions();
     repositionFindBar();
+    syncSiteAlertView();
   });
   openedMainWindow.on('resize', () => {
     if (openedMainWindow.isDestroyed()) return;
@@ -5824,6 +6243,7 @@ function createMainWindow(bounds: Partial<Electron.Rectangle> = {}): BrowserWind
     layoutTabs();
     repositionAddressSuggestions();
     repositionFindBar();
+    repositionSiteAlertView();
   });
   openedMainWindow.on('app-command', (_event, command) => {
     const contents = activeTabId ? tabs.get(activeTabId)?.view.webContents : undefined;

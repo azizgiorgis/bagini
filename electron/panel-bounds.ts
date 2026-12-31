@@ -10,6 +10,7 @@ export interface PanelAnchor {
   bottom: number;
   width: number;
   place?: 'below' | 'above';
+  align?: 'left' | 'right';
 }
 
 export interface PanelGuide {
@@ -23,9 +24,10 @@ export interface PanelGuide {
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
 // Converts a renderer-provided anchor (coordinates relative to the main window's
-// top-left corner) into integer screen coordinates for a panel window. The panel's
-// right edge is aligned to anchor.left + anchor.width and its top edge sits 4px
-// below anchor.bottom, clamped inside the display work area.
+// top-left corner) into integer screen coordinates for a panel window. By default
+// the panel's right edge is aligned to anchor.left + anchor.width; when
+// anchor.align === 'left' the panel's left edge aligns to anchor.left instead.
+// Its top edge sits 4px below anchor.bottom, clamped inside the display work area.
 export function panelAnchorPosition(input: {
   mainBounds: { x: number; y: number };
   workArea: PanelWorkArea;
@@ -34,9 +36,12 @@ export function panelAnchorPosition(input: {
   panelHeight: number;
 }): { x: number; y: number } {
   const { mainBounds, workArea, anchor, panelWidth, panelHeight } = input;
+  const rawX = anchor.align === 'left'
+    ? mainBounds.x + anchor.left
+    : mainBounds.x + anchor.left + anchor.width - panelWidth;
   return {
     x: Math.round(clamp(
-      mainBounds.x + anchor.left + anchor.width - panelWidth,
+      rawX,
       workArea.x,
       workArea.x + workArea.width - panelWidth,
     )),
@@ -46,6 +51,33 @@ export function panelAnchorPosition(input: {
       workArea.y + workArea.height - panelHeight,
     )),
   };
+}
+
+// Computes bounds for the unified site alert dropdown anchored directly beneath
+// the address bar lock/key icon, plus the horizontal caret offset inside the
+// dropdown so the arrow points at the center of the icon.
+export function siteAlertViewBounds(input: {
+  contentWidth: number;
+  contentHeight: number;
+  anchor: { left: number; bottom: number; width: number };
+  measuredHeight: number;
+  desiredWidth?: number;
+  gap?: number;
+}): { x: number; y: number; width: number; height: number; arrowLeft: number } | null {
+  const { contentWidth, contentHeight, anchor, measuredHeight } = input;
+  if (contentWidth < 1 || contentHeight < 1 || measuredHeight < 1) return null;
+  const margin = 8;
+  const gap = input.gap ?? 4;
+  const maxWidth = Math.max(1, Math.floor(contentWidth - margin * 2));
+  const width = Math.max(1, Math.min(input.desiredWidth ?? 376, maxWidth));
+  const rawX = Math.round(anchor.left - 8);
+  const x = Math.round(clamp(rawX, margin, Math.max(margin, contentWidth - width - margin)));
+  const y = Math.round(clamp(anchor.bottom + gap, 0, Math.max(0, contentHeight - margin)));
+  const availableBelow = Math.max(1, Math.floor(contentHeight - y - margin));
+  const height = Math.max(1, Math.min(Math.ceil(measuredHeight), Math.min(520, availableBelow)));
+  const iconCenterX = anchor.left + anchor.width / 2;
+  const arrowLeft = Math.round(clamp(iconCenterX - x, 18, Math.max(18, width - 18)));
+  return { x, y, width, height, arrowLeft };
 }
 
 // Repositions a bar menu panel after its content was measured. The guide captures

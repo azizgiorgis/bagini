@@ -5,6 +5,8 @@ import blackLogo from './assets/bagin-logo-black.png';
 import whiteLogo from './assets/bagin-logo-white.png';
 import colorLogo from './assets/bagin-logo.png';
 import { Icon } from './components/Icon';
+import { SearchEngineLogo } from './components/SearchEngineLogo';
+import { resolveActiveSearchEngine, searchEnginePlaceholder } from './lib/search-engine-ui';
 import { AddressSuggestionGate } from './lib/address-suggestion-gate';
 import { SEARCH_SUGGESTION_DEBOUNCE_MS, SuggestionQuerySequence, applyLocalSuggestions, applyRemoteSuggestions, closesSuggestionList, inlineCompletion, moveSuggestionSelection, suggestionInputText, type AddressSuggestion } from './lib/address-suggestions';
 import { DEFAULT_CHECK_UPDATES_ON_STARTUP, DEFAULT_CLEAR_DATA_ON_CLOSE, DEFAULT_SEARCH_ENGINE } from '../shared/default-settings';
@@ -19,8 +21,6 @@ import {
 } from './downloadBadgeState';
 
 type Tab = { id: string; title: string; url: string; favicon?: string; security?: 'secure' | 'insecure' | 'certificate-bypass' | 'tls-error' | 'network-error'; zoom?: number; loading?: boolean; canGoBack?: boolean; canGoForward?: boolean; bookmarkable?: boolean; bookmarked?: boolean; errorPage?: boolean; refreshSequence?: number; permissionPending?: boolean; permissionBlocked?: boolean; blockedPopups?: number; blockedPopupTargets?: string[]; translationStatus?: 'available' | 'downloading' | 'translating' | 'translated' | 'failed'; translationProgress?: number };
-type SitePermissionPrompt = { id: string; origin: string; permissions: string[]; allowOnce: boolean };
-type DisplaySourcePrompt = { id: string; origin: string; audioRequested: boolean; sources: { index: number; name: string }[] };
 type Settings = {
   searchEngine: string;
   recordingPaused: boolean;
@@ -74,7 +74,7 @@ const defaults: Settings = {
 
 const translations = {
   tr: {
-    tabs: 'Sekmeler', newTab: 'Yeni sekme', closeTab: 'Sekmeyi kapat', back: 'Geri', forward: 'İleri', reload: 'Yenile', copyAddress: 'Adres bağlantısını kopyala', copiedAddress: 'Adres panoya kopyalandı.', credentialSaved: 'Giriş bilgisi parola kasasına kaydedildi.',
+    tabs: 'Sekmeler', newTab: 'Yeni sekme', closeTab: 'Sekmeyi kapat', back: 'Geri', forward: 'İleri', reload: 'Yenile', stopLoading: 'Yüklemeyi durdur', copyAddress: 'Adres bağlantısını kopyala', copiedAddress: 'Adres panoya kopyalandı.', credentialSaved: 'Giriş bilgisi parola kasasına kaydedildi.',
     minimizeWindow: 'Küçült', maximizeWindow: 'Büyüt', closeWindow: 'Pencereyi kapat',
     historyView: 'Geçmiş', clearHistory: 'Geçmişi temizle', searchHistory: 'Geçmişte ara', noHistory: 'Kayıtlı gezinme yok.', deleteHistory: 'Geçmiş kaydını sil', newWindow: 'Yeni pencere', printPage: 'Sayfayı yazdır',
     about: 'Hakkında', donate: 'Destek Ol', privacyPromise: 'Bagin, tarama verilerini cihazında tutar. Telemetri veya bulut eşitlemesi kullanmaz. Sayfa çevirisi cihazda çalışır; sayfa metni dışarı gönderilmez. Çeviri modelleri uygulamaya gömülüdür.',
@@ -92,7 +92,7 @@ const translations = {
     setupTitle: 'Bagin’i kişiselleştirin', setupIntro: 'Tercihleriniz yalnızca bu cihazda saklanır. İstediğiniz zaman ayarlardan değiştirebilirsiniz.', defaultBrowserChoice: 'Bagin’ı varsayılan tarayıcı yap', defaultBrowserHint: 'İşletim sisteminin varsayılan uygulama ekranı açılır; son onayı siz verirsiniz.', checkUpdatesChoice: 'Başlangıçta güncellemeleri denetle', checkUpdatesHint: 'Varsayılan olarak açıktır. Güncelleme indirme veya kurulum için onayınız gerekir.', startUsing: 'Bagin’ı kullanmaya başla',
   },
   en: {
-    tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload', copyAddress: 'Copy page address', copiedAddress: 'Address copied to clipboard.', credentialSaved: 'Sign-in saved in the password vault.',
+    tabs: 'Tabs', newTab: 'New tab', closeTab: 'Close tab', back: 'Back', forward: 'Forward', reload: 'Reload', stopLoading: 'Stop loading', copyAddress: 'Copy page address', copiedAddress: 'Address copied to clipboard.', credentialSaved: 'Sign-in saved in the password vault.',
     minimizeWindow: 'Minimize', maximizeWindow: 'Maximize', closeWindow: 'Close window',
     historyView: 'History', clearHistory: 'Clear history', searchHistory: 'Search history', noHistory: 'No history entries.', deleteHistory: 'Delete history entry', newWindow: 'New window', printPage: 'Print page',
     about: 'About', donate: 'Donate', privacyPromise: 'Bagin keeps browsing data on your device. It does not use telemetry or cloud sync. Page translation runs on this device; page text is not sent elsewhere. Translation models are bundled with the app.',
@@ -184,12 +184,8 @@ function App() {
   const [notice, setNotice] = useState('');
   const [updateBadge, setUpdateBadge] = useState<{ state: 'available' | 'downloading' | 'downloaded'; version?: string; percent?: number } | null>(null);
   const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
-  const [sitePermissionPrompt, setSitePermissionPrompt] = useState<SitePermissionPrompt | null>(null);
-  const [displaySourcePrompt, setDisplaySourcePrompt] = useState<DisplaySourcePrompt | null>(null);
-  const [googleAuthRecovery, setGoogleAuthRecovery] = useState<{ tabId: string; host: string; externalUrl: string } | null>(null);
-  const [popupListOpen, setPopupListOpen] = useState(false);
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
-  const [refreshAnimationTabId, setRefreshAnimationTabId] = useState<string | null>(null);
+  const [refreshAnimation, setRefreshAnimation] = useState<{ tabId: string; sequence: number } | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [barBookmarks, setBarBookmarks] = useState<Bookmark[]>([]);
   const [barFolders, setBarFolders] = useState<BookmarkFolder[]>([]);
@@ -227,6 +223,16 @@ function App() {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const bookmarkImportRef = useRef<HTMLInputElement>(null);
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeId) ?? null, [tabs, activeId]);
+  const activeSearchEngine = useMemo(() => resolveActiveSearchEngine(settings.searchEngine, engines), [settings.searchEngine, engines]);
+  const isNewTab = !bookmarkPage && (!activeTab || activeTab.url === 'bagini://newtab');
+  const addressSearchPlaceholder = searchEnginePlaceholder(activeSearchEngine.name, settings.language);
+  const getSiteAlertAnchor = useCallback(() => {
+    const iconEl = addressAreaRef.current?.querySelector<HTMLElement>('.address-security, .address-engine-logo, .address-state')
+      ?? addressAreaRef.current?.querySelector<HTMLElement>('.address-form');
+    const rect = iconEl?.getBoundingClientRect();
+    if (!rect) return { left: 132, bottom: Math.max(82, toolbarHeightRef.current - 4), width: 36 };
+    return { left: rect.left, bottom: rect.bottom, width: Math.min(rect.width, 40) };
+  }, []);
   const selectedSuggestionItem = selectedSuggestion >= 0 ? addressSuggestions[selectedSuggestion] : undefined;
   const previewText = selectedSuggestionItem ? suggestionInputText(selectedSuggestionItem) : null;
   const inlineSuffix = addressSuggestionsOpen && !selectedSuggestionItem
@@ -250,50 +256,18 @@ function App() {
   useEffect(() => {
     if (!activeTab) {
       seenRefreshSequence.current = null;
-      setRefreshAnimationTabId(null);
+      setRefreshAnimation(null);
       return;
     }
     const previous = seenRefreshSequence.current;
-    if (previous?.tabId === activeTab.id && (activeTab.refreshSequence ?? 0) > previous.sequence) {
-      setRefreshAnimationTabId(activeTab.id);
-    } else if (activeTab.loading) {
-      setRefreshAnimationTabId(activeTab.id);
-    } else if (refreshAnimationTabId !== activeTab.id) {
-      setRefreshAnimationTabId(null);
+    const sequence = activeTab.refreshSequence ?? 0;
+    if (previous?.tabId === activeTab.id && sequence > previous.sequence) {
+      setRefreshAnimation({ tabId: activeTab.id, sequence });
+    } else if (previous?.tabId !== activeTab.id) {
+      setRefreshAnimation(null);
     }
-    seenRefreshSequence.current = { tabId: activeTab.id, sequence: activeTab.refreshSequence ?? 0 };
-  }, [activeId, activeTab?.id, activeTab?.loading, activeTab?.refreshSequence]);
-
-  useEffect(() => {
-    let disposed = false;
-    let stops: UnlistenFn[] = [];
-    void Promise.all([
-      listen<SitePermissionPrompt | null>('site-permission-prompt', ({ payload }) => setSitePermissionPrompt(payload)),
-      listen<DisplaySourcePrompt | null>('display-source-prompt', ({ payload }) => setDisplaySourcePrompt(payload)),
-      listen<{ tabId: string; host: string; externalUrl: string } | null>('google-auth-recovery', ({ payload }) => setGoogleAuthRecovery(payload)),
-    ]).then((listeners) => { if (disposed) listeners.forEach((stop) => stop()); else stops = listeners; }).catch(() => undefined);
-    return () => { disposed = true; stops.forEach((stop) => stop()); };
-  }, []);
-
-  useEffect(() => {
-    if (!sitePermissionPrompt && !displaySourcePrompt) return;
-    const dialog = document.querySelector<HTMLElement>('.site-permission-prompt');
-    dialog?.querySelector<HTMLElement>('button')?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (sitePermissionPrompt) void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'dismiss' });
-        if (displaySourcePrompt) void invoke('respond_display_source', { id: displaySourcePrompt.id, index: -1 });
-      } else if (event.key === 'Tab' && dialog) {
-        const buttons = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled)')];
-        if (!buttons.length) return;
-        const first = buttons[0]; const last = buttons.at(-1)!;
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sitePermissionPrompt, displaySourcePrompt]);
+    seenRefreshSequence.current = { tabId: activeTab.id, sequence };
+  }, [activeId, activeTab?.id, activeTab?.refreshSequence]);
 
   const applySnapshot = useCallback((snapshot: TabSnapshot) => {
     setTabs(snapshot.tabs);
@@ -472,6 +446,7 @@ function App() {
     let stops: UnlistenFn[] = [];
     void Promise.all([
       listen<Settings>('settings-changed', (event) => setSettings(event.payload)),
+      listen<SearchEngine[]>('search-engines-changed', (event) => setEngines(event.payload)),
       listen<{ generation?: number } | null>('address-suggestions-closed', (event) => {
         const closedGeneration = Number(event.payload?.generation);
         if (Number.isSafeInteger(closedGeneration) && closedGeneration < addressSuggestionGate.current.currentGeneration()) return;
@@ -573,8 +548,15 @@ function App() {
   }, [settings.theme]);
 
   useEffect(() => {
+    if (!settingsLoaded) return;
+    if (!engines.some((engine) => engine.id === settings.searchEngine)) {
+      void refreshEngines().catch(() => undefined);
+    }
+  }, [settingsLoaded, settings.searchEngine, engines, refreshEngines]);
+
+  useEffect(() => {
     const firstRun = settingsLoaded && !settings.setupComplete;
-    void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun && !securityInfoOpen && !popupListOpen && !bookmarkEditor }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')));
+    void invoke('set_browser_content_visible', { visible: !bookmarkPage && !firstRun && !securityInfoOpen && !bookmarkEditor }).catch(() => setNotice(tr(settings.language, 'securityWarningTitle')));
     const activeChanged = displayedActiveIdRef.current !== activeId;
     displayedActiveIdRef.current = activeId;
     if (bookmarkPage) {
@@ -582,7 +564,7 @@ function App() {
       void Promise.all([refreshBookmarks(bookmarkPageSearch), refreshBookmarkFolders()]).catch((error) => setNotice(String(error)));
     } else if (activeTab && (activeChanged || !addressEditingRef.current)) setUrl(activeTab.url.startsWith('bagini://settings') ? activeTab.url : addressDisplay(activeTab.url));
     else if (!activeTab && !addressEditingRef.current) setUrl('');
-  }, [bookmarkPage, activeId, activeTab?.url, settingsLoaded, settings.setupComplete, securityInfoOpen, popupListOpen, bookmarkEditor, settings.language]);
+  }, [bookmarkPage, activeId, activeTab?.url, settingsLoaded, settings.setupComplete, securityInfoOpen, bookmarkEditor, settings.language]);
 
   useEffect(() => {
     setBookmarkPage(activeTab?.url === 'bagini://bookmarks');
@@ -740,7 +722,7 @@ function App() {
   const canGoBack = Boolean(activeTab && !bookmarkPage && activeTab.canGoBack);
   const canGoForward = Boolean(activeTab && !bookmarkPage && activeTab.canGoForward);
 
-  const navigateAction = (command: 'go_back' | 'go_forward' | 'reload_tab') => {
+  const navigateAction = (command: 'go_back' | 'go_forward' | 'reload_tab' | 'stop_tab') => {
     if (!activeId) return;
     if (command === 'go_back' && !canGoBack) return;
     if (command === 'go_forward' && !canGoForward) return;
@@ -900,7 +882,9 @@ function App() {
     const rect = addressAreaRef.current?.querySelector<HTMLElement>('.address-security')?.getBoundingClientRect();
     void invoke('open_panel', {
       mode: 'site-info',
-      anchor: rect ? { left: rect.left, bottom: rect.bottom, width: rect.width } : { left: 0, bottom: 80, width: 32 },
+      anchor: rect
+        ? { left: rect.left, bottom: rect.bottom, width: rect.width, align: 'left' }
+        : { left: 132, bottom: 80, width: 32, align: 'left' },
     }).catch((error) => setNotice(String(error)));
   };
 
@@ -1042,13 +1026,22 @@ function App() {
       toolbarHeightRef.current = height;
       document.documentElement.style.setProperty('--toolbar-height', `${height}px`);
       void invoke('set_toolbar_height', { height }).catch(() => undefined);
+      void invoke('set_site_alert_anchor', { anchor: getSiteAlertAnchor() }).catch(() => undefined);
       syncPanelHeight();
     };
     report();
     const observer = new ResizeObserver(report);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [syncPanelHeight]);
+    window.addEventListener('resize', report);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', report);
+    };
+  }, [syncPanelHeight, getSiteAlertAnchor]);
+
+  useLayoutEffect(() => {
+    void invoke('set_site_alert_anchor', { anchor: getSiteAlertAnchor() }).catch(() => undefined);
+  }, [activeId, activeTab?.security, activeTab?.url, bookmarkPage, barShown, getSiteAlertAnchor]);
 
   useEffect(() => {
     const el = topBannerRef.current;
@@ -1057,7 +1050,7 @@ function App() {
     const observer = new ResizeObserver(syncPanelHeight);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [sitePermissionPrompt, displaySourcePrompt, googleAuthRecovery, notice, syncPanelHeight]);
+  }, [notice, syncPanelHeight]);
 
   useEffect(() => {
     void refreshBar();
@@ -1320,7 +1313,7 @@ function App() {
           <div className="navigation">
           <button className="icon-button navigation-history-button" type="button" title={tr(settings.language, 'back')} aria-label={tr(settings.language, 'back')} aria-disabled={!canGoBack} disabled={!canGoBack} onClick={() => navigateAction('go_back')}><Icon name="back" /></button>
           <button className="icon-button navigation-history-button" type="button" title={tr(settings.language, 'forward')} aria-label={tr(settings.language, 'forward')} aria-disabled={!canGoForward} disabled={!canGoForward} onClick={() => navigateAction('go_forward')}><Icon name="forward" /></button>
-          <button className={`icon-button refresh-button${activeTab && (activeTab.loading || refreshAnimationTabId === activeTab.id) ? ' is-loading' : ''}`} type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')} onAnimationIteration={() => { if (!activeTab?.loading) setRefreshAnimationTabId(null); }}><Icon name="reload" /></button>
+          <button className={`icon-button refresh-button${activeTab && refreshAnimation?.tabId === activeTab.id ? ' is-spinning' : ''}`} type="button" title={tr(settings.language, 'reload')} aria-label={tr(settings.language, 'reload')} disabled={!activeId} onClick={() => navigateAction('reload_tab')}><Icon key={activeTab && refreshAnimation?.tabId === activeTab.id ? `spin-${refreshAnimation.sequence}` : 'idle'} name="reload" onAnimationEnd={() => setRefreshAnimation(null)} /></button>
           </div>
 
         <div className="address-area" data-no-drag ref={addressAreaRef}>
@@ -1335,9 +1328,11 @@ function App() {
                     ? <button className="address-security" type="button" title={tr(settings.language, 'insecureLabel')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="warning" /></button>
                     : !bookmarkPage && activeTab?.security === 'secure' && activeTab.url.startsWith('https:')
                       ? <button className="address-security" type="button" title={tr(settings.language, 'sslInfo')} aria-label={tr(settings.language, 'sslInfo')} onClick={openSiteInfo}><Icon name="lock" /></button>
-                      : <Icon name="search" className="address-state" />}
-            {!bookmarkPage && activeTab && (activeTab.permissionPending || activeTab.permissionBlocked) && <button className={`address-security permission-indicator ${activeTab.permissionPending ? 'permission-pending' : ''}`} type="button" title={settings.language === 'tr' ? activeTab.permissionPending ? 'Bekleyen site izni' : 'Engellenen site izni' : activeTab.permissionPending ? 'Pending site permission' : 'Blocked site permission'} aria-label={settings.language === 'tr' ? 'Site bilgisi ve izinler' : 'Site information and permissions'} onClick={openSiteInfo}><Icon name={activeTab.permissionPending ? 'warning' : 'shield'} /></button>}
-            {!bookmarkPage && activeTab?.blockedPopups ? <button className="address-security permission-indicator" type="button" title={settings.language === 'tr' ? `${activeTab.blockedPopups} açılır pencere engellendi` : `${activeTab.blockedPopups} pop-ups blocked`} aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'} onClick={() => setPopupListOpen((open) => !open)}><Icon name="warning" /><span>{activeTab.blockedPopups}</span></button> : null}
+                      : isNewTab
+                        ? <SearchEngineLogo engine={activeSearchEngine} title={addressSearchPlaceholder} />
+                        : <Icon name="search" className="address-state" />}
+            {!bookmarkPage && activeTab && (activeTab.permissionPending || activeTab.permissionBlocked) && <button className={`address-security permission-indicator ${activeTab.permissionPending ? 'permission-pending' : ''}`} type="button" title={settings.language === 'tr' ? activeTab.permissionPending ? 'Bekleyen site izni' : 'Engellenen site izni' : activeTab.permissionPending ? 'Pending site permission' : 'Blocked site permission'} aria-label={settings.language === 'tr' ? 'Site bilgisi ve izinler' : 'Site information and permissions'} onClick={() => { if (activeTab.permissionPending) void invoke('open_site_alert', { anchor: getSiteAlertAnchor() }).catch((error) => setNotice(String(error))); else openSiteInfo(); }}><Icon name={activeTab.permissionPending ? 'warning' : 'shield'} /></button>}
+            {!bookmarkPage && activeTab?.blockedPopups ? <button className="address-security permission-indicator" type="button" title={settings.language === 'tr' ? `${activeTab.blockedPopups} açılır pencere engellendi` : `${activeTab.blockedPopups} pop-ups blocked`} aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'} onClick={() => void invoke('toggle_popup_alert', { anchor: getSiteAlertAnchor() }).catch((error) => setNotice(String(error)))}><Icon name="warning" /><span>{activeTab.blockedPopups}</span></button> : null}
             <span className="address-input-wrap">
             {inlineSuffix && <span className="address-inline-ghost" aria-hidden="true" ref={inlineGhostRef}><span><span>{url}</span><mark>{inlineSuffix}</mark></span></span>}
             <input
@@ -1414,7 +1409,7 @@ function App() {
                 else if (event.key === 'ArrowUp') { event.preventDefault(); setSelectedSuggestion((value) => moveSuggestionSelection(value, -1, addressSuggestions.length)); }
                 else if (event.key === 'Enter' && selectedSuggestion >= 0 && addressSuggestions[selectedSuggestion]) { event.preventDefault(); addressEditingRef.current = false; chooseSuggestion(addressSuggestions[selectedSuggestion]); }
               }}
-              placeholder={tr(settings.language, 'address')}
+              placeholder={addressSearchPlaceholder}
             />
             </span>
             {!bookmarkPage && activeTab && (activeTab.zoom ?? 100) !== 100 && <button
@@ -1439,7 +1434,7 @@ function App() {
               {(activeTab.translationStatus === 'downloading' || activeTab.translationStatus === 'translating') && <button className="translation-stop" type="button" title={settings.language === 'tr' ? 'Çeviriyi iptal et' : 'Cancel translation'} aria-label={settings.language === 'tr' ? 'Çeviriyi iptal et' : 'Cancel translation'} onClick={() => void run(() => invoke('cancel_page_translation').then(() => undefined))}>×</button>}
               {(activeTab.translationStatus === 'available' || activeTab.translationStatus === 'translated' || activeTab.translationStatus === 'failed') && <button className="translation-stop" type="button" title={settings.language === 'tr' ? 'Bu siteyi çevirme' : 'Never translate this site'} aria-label={settings.language === 'tr' ? 'Bu siteyi çevirme' : 'Never translate this site'} onClick={() => void run(() => invoke('ignore_translation_site').then(() => undefined))}>×</button>}
             </>}
-            {url && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
+            {url && !activeTab?.loading && <button className="address-clear" type="button" aria-label={settings.language === 'tr' ? 'Adresi temizle' : 'Clear address'} onClick={() => { setUrl(''); inputRef.current?.focus(); }}>×</button>}
             <button
               className={`icon-button address-bookmark${activeTab?.bookmarked ? ' is-bookmarked' : ''}`}
               type="button"
@@ -1449,6 +1444,15 @@ function App() {
               disabled={!activeTab?.bookmarkable}
               onClick={openAddressBookmarkEditor}
             ><Icon name="star" /></button>
+            {!bookmarkPage && activeTab?.loading && (
+              <button
+                className="icon-button address-stop"
+                type="button"
+                title={tr(settings.language, 'stopLoading')}
+                aria-label={tr(settings.language, 'stopLoading')}
+                onClick={() => navigateAction('stop_tab')}
+              ><Icon name="close" /></button>
+            )}
           </form>
         </div>
 
@@ -1551,25 +1555,8 @@ function App() {
         )}
       </header>
       <div className="top-banner-stack" ref={topBannerRef}>
-        {sitePermissionPrompt && <section className="site-permission-prompt" role="alertdialog" aria-modal="true" aria-labelledby="permission-prompt-title">
-          <div><strong id="permission-prompt-title">{sitePermissionPrompt.origin}</strong><p>{settings.language === 'tr' ? 'şunu yapmak istiyor:' : 'wants to:'} {sitePermissionPrompt.permissions.map((permission) => ({ notifications: settings.language === 'tr' ? 'bildirim göndermek' : 'send notifications', geolocation: settings.language === 'tr' ? 'konumunuzu görmek' : 'access your location', camera: settings.language === 'tr' ? 'kamerayı kullanmak' : 'use the camera', microphone: settings.language === 'tr' ? 'mikrofonu kullanmak' : 'use the microphone', 'clipboard-read': settings.language === 'tr' ? 'panoyu okumak' : 'read the clipboard', midi: 'MIDI', 'display-capture': settings.language === 'tr' ? 'ekranı paylaşmak' : 'share your screen' } as Record<string, string>)[permission] ?? permission).join(', ')}</p></div>
-          <div className="site-permission-actions"><button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'block' })}>{settings.language === 'tr' ? 'Engelle' : 'Block'}</button>{sitePermissionPrompt.allowOnce && <button type="button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'once' })}>{settings.language === 'tr' ? 'Bu sefer izin ver' : 'Allow this time'}</button>}<button type="button" className="primary-button" onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'allow' })}>{settings.language === 'tr' ? 'İzin ver' : 'Allow'}</button><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => void invoke('respond_site_permission_prompt', { id: sitePermissionPrompt.id, choice: 'dismiss' })}>×</button></div>
-        </section>}
-        {displaySourcePrompt && <section className="site-permission-prompt display-source-prompt" role="dialog" aria-modal="true" aria-labelledby="display-source-title"><div><strong id="display-source-title">{displaySourcePrompt.origin} — {settings.language === 'tr' ? 'paylaşılacak ekranı seçin' : 'choose a screen to share'}</strong><div className="display-source-list">{displaySourcePrompt.sources.map((source) => <button key={source.index} type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: source.index })}>{source.name}</button>)}</div></div><button type="button" onClick={() => void invoke('respond_display_source', { id: displaySourcePrompt.id, index: -1 })}>{settings.language === 'tr' ? 'İptal' : 'Cancel'}</button></section>}
-        {googleAuthRecovery && googleAuthRecovery.tabId === activeId && <section className="site-permission-prompt" role="alertdialog" aria-labelledby="google-auth-recovery-title">
-          <div>
-            <strong id="google-auth-recovery-title">{settings.language === 'tr' ? 'Google oturum açma reddedildi' : 'Google sign-in rejected'}</strong>
-            <p>{settings.language === 'tr' ? 'Google kimlik doğrulama çerezlerini sıfırlayıp yeniden deneyebilir veya oturumu sistem tarayıcınızda açabilirsiniz.' : 'Reset Google auth cookies and retry, or continue in your system browser.'}</p>
-          </div>
-          <div className="site-permission-actions">
-            <button type="button" className="primary-button" onClick={() => void invoke('recover_google_auth', { tabId: googleAuthRecovery.tabId, action: 'reset-retry' }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Çerezleri sıfırla ve yeniden dene' : 'Reset cookies & retry'}</button>
-            <button type="button" onClick={() => void invoke('recover_google_auth', { tabId: googleAuthRecovery.tabId, action: 'open-external' }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Sistem tarayıcısında aç' : 'Open in system browser'}</button>
-            <button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => void invoke('recover_google_auth', { tabId: googleAuthRecovery.tabId, action: 'dismiss' }).catch(() => setGoogleAuthRecovery(null))}>×</button>
-          </div>
-        </section>}
         {notice && <div className="notice-strip" role="status"><span>{notice}</span><button type="button" className="notice-strip-close" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => setNotice('')}>×</button></div>}
       </div>
-      {popupListOpen && activeTab?.blockedPopupTargets?.length ? <aside className="popup-list-panel" role="dialog" aria-modal="true" aria-label={settings.language === 'tr' ? 'Engellenen açılır pencereler' : 'Blocked pop-ups'}><header><strong>{settings.language === 'tr' ? 'Açılır pencere engellendi' : 'Pop-up blocked'}</strong><button type="button" aria-label={settings.language === 'tr' ? 'Kapat' : 'Close'} onClick={() => setPopupListOpen(false)}>×</button></header><p>{settings.language === 'tr' ? 'Açılmayan bağlantılar:' : 'Blocked links:'}</p>{activeTab.blockedPopupTargets.map((target) => <div className="popup-target" key={target}><span title={target}>{target}</span><button type="button" onClick={() => void invoke('open_blocked_popup', { tabId: activeTab.id, url: target }).then(() => { setPopupListOpen(false); return refreshTabs(); }).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bir kez aç' : 'Open once'}</button></div>)}<button type="button" onClick={() => void invoke('allow_site_popups').then(refreshTabs).catch((error) => setNotice(String(error)))}>{settings.language === 'tr' ? 'Bu sitenin açılır pencerelerine her zaman izin ver' : 'Always allow pop-ups from this site'}</button></aside> : null}
       {settingsLoaded && !settings.setupComplete && <div className="first-run-backdrop">
         <section className="first-run-dialog" role="dialog" aria-modal="true" aria-labelledby="first-run-title">
           <div className="first-run-brand"><ThemeLogo alt="Bagin" /><span>Bagin</span></div>

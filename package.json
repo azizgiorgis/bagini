@@ -1,7 +1,7 @@
 {
   "name": "bagin",
   "private": true,
-  "version": "0.1.99",
+  "version": "0.2.0",
   "license": "MIT",
   "author": "Atilla Yılmaz <aziz.giorgis@gmail.com>",
   "description": "Yerel ve gizlilik odaklı masaüstü tarayıcısı",
@@ -137,6 +137,9 @@
       "electron/find.html",
       "electron/find.css",
       "electron/find.js",
+      "electron/site-alert.html",
+      "electron/site-alert.css",
+      "electron/site-alert.js",
       "electron/newtab.js",
       "electron/translation-popover.html",
       "electron/translation-popover.css",

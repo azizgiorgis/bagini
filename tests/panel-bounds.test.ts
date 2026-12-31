@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { barMenuSize, panelAnchorPosition, panelResizeBounds } from '../electron/panel-bounds.ts';
+import { barMenuSize, panelAnchorPosition, panelResizeBounds, siteAlertViewBounds } from '../electron/panel-bounds.ts';
 
 const workArea = { x: 0, y: 0, width: 1280, height: 766 };
 
@@ -71,4 +71,57 @@ test('barMenuSize caps the overflow menu at 480px and never covers the toolbar',
   // With a top near the bottom of the work area the cap shrinks further.
   const low = barMenuSize({ width: 300, height: 900, workArea, top: 700, overflow: true });
   assert.equal(low.height, Math.min(480, workArea.y + workArea.height - 700 - 12));
+});
+
+test('panelAnchorPosition left-aligns panels under the address bar lock icon when align is left', () => {
+  assert.deepEqual(
+    panelAnchorPosition({
+      mainBounds: { x: 0, y: 0 },
+      workArea,
+      anchor: { left: 132, bottom: 84, width: 36, align: 'left' },
+      panelWidth: 390,
+      panelHeight: 400,
+    }),
+    { x: 132, y: 88 },
+  );
+  // Near the right edge, left-aligned panel still clamps inside the work area.
+  assert.deepEqual(
+    panelAnchorPosition({
+      mainBounds: { x: 0, y: 0 },
+      workArea,
+      anchor: { left: 1100, bottom: 84, width: 36, align: 'left' },
+      panelWidth: 390,
+      panelHeight: 400,
+    }),
+    { x: 890, y: 88 },
+  );
+});
+
+test('siteAlertViewBounds anchors directly beneath the lock icon and points arrow at icon center', () => {
+  const bounds = siteAlertViewBounds({
+    contentWidth: 1280,
+    contentHeight: 766,
+    anchor: { left: 132, bottom: 84, width: 36 },
+    measuredHeight: 164,
+  });
+  assert.deepEqual(bounds, {
+    x: 124,
+    y: 88,
+    width: 376,
+    height: 164,
+    arrowLeft: 26,
+  });
+
+  // Narrow viewport clamps width and keeps arrow inside card bounds.
+  const narrow = siteAlertViewBounds({
+    contentWidth: 320,
+    contentHeight: 240,
+    anchor: { left: 12, bottom: 84, width: 36 },
+    measuredHeight: 400,
+  });
+  assert.ok(narrow);
+  assert.equal(narrow.x, 8);
+  assert.equal(narrow.width, 304);
+  assert.equal(narrow.y + narrow.height <= 232, true);
+  assert.equal(narrow.arrowLeft >= 18 && narrow.arrowLeft <= narrow.width - 18, true);
 });
